@@ -5,12 +5,14 @@ use super::{Result, Value};
 pub type FieldId = u32;
 
 /// Logical type and its parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataType {
     pub name: String,
     pub parameters: Vec<String>,
 }
 
 /// A schema field.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub id: FieldId,
     pub name: String,
@@ -21,18 +23,21 @@ pub struct Field {
 }
 
 /// Sort direction.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Direction {
     Ascending,
     Descending,
 }
 
 /// Sort key component.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortKey {
     pub field: FieldId,
     pub direction: Direction,
 }
 
 /// Versioned schema and its contract hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub name: String,
     pub version: u64,

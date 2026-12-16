@@ -4,8 +4,15 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/aliaksandr-master/mpblazebase"
-publish = false
-description = "Interfaces for a partitioned analytical storage engine"
+authors = ["Aliaksandr Master"]
+license = "MIT"
+publish = ["crates-io"]
+include = [
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE",
+    "/src/**/*.rs", "/tests/**/*.rs", "/clients/rust/examples/**/*.rs",
+    "/clients/conformance/*.golden", "/clients/**/README.md", "/docs/**/*.md",
+]
+description = "Embedded columnar storage with durable append-only partitions"
 readme = "README.md"
 
 [lib]
@@ -34,3 +41,25 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 1
+
+[dependencies]
+blake3 = "=1.8.7"
+rustix = { version = "=1.1.6", features = ["fs"] }
+thiserror = "=2.0.21"
+zerocopy = { version = "=0.8.63", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[[example]]
+name = "durable"
+path = "clients/rust/examples/durable.rs"
+
+[[example]]
+name = "measure"
+path = "clients/rust/examples/measure.rs"
+
+[profile.dist]
+inherits = "release"
+lto = "thin"
+overflow-checks = true

@@ -10,3 +10,9 @@ check:
 	cargo deny --locked --offline --frozen check
 	cmp AGENTS.md CLAUDE.md
 	cmp AGENTS.md GEMINI.md
+
+.PHONY: coverage
+coverage:
+	cargo llvm-cov $(CARGO_FLAGS) --fail-under-lines 95 --fail-under-file-lines 95 \
+		--fail-under-functions 95 --fail-under-regions 95 \
+		--ignore-filename-regex '(/tests/|/tests\.rs|/examples/)'

@@ -6,6 +6,5 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 
-# The root package has publish = false and no license grant yet.
-[licenses.private]
-ignore = true
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]

@@ -1,6 +1,6 @@
 //! Contracts for an embedded, partitioned analytical storage engine.
 //!
-//! This crate defines interfaces only. It does not provide an engine.
+//! See [`engine`] for synchronous, append-only storage.
 
 /// Stable identifier for a partition.
 pub type PartitionId = u64;
@@ -14,19 +14,32 @@ pub type Key = Vec<u8>;
 pub type Value = Vec<u8>;
 /// Classifiable contract failures for Rust callers and adapters.
 #[non_exhaustive]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("InvalidSchema")]
     InvalidSchema,
+    #[error("ContractMismatch")]
     ContractMismatch,
+    #[error("Unsupported")]
     Unsupported,
+    #[error("Corrupt")]
     Corrupt,
+    #[error("Conflict")]
     Conflict,
+    #[error("Backpressure")]
     Backpressure,
+    #[error("OutOfSpace")]
     OutOfSpace,
+    #[error("Sealed")]
     Sealed,
+    #[error("StaleOwner")]
     StaleOwner,
+    #[error("InvalidSnapshot")]
     InvalidSnapshot,
+    #[error("UnknownOutcome")]
     UnknownOutcome,
-    Io(std::io::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 /// Result returned by implementation interfaces.
 pub type Result<T> = core::result::Result<T, Error>;
@@ -93,3 +106,6 @@ pub mod bindings;
 
 /// Single-file core and optional execution contracts.
 pub mod accelerators;
+
+/// Synchronous single-file storage.
+pub mod engine;

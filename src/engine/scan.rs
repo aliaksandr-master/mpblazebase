@@ -1,0 +1,264 @@
+use super::{
+    Partition, Row, Usage,
+    data::{self, Buffer, Fixed},
+    disk::{Frames, Prefix},
+};
+use crate::{
+    Error, Key, Result,
+    accelerators::{BatchCursor, ColumnarReader, ReadBatch, ScanHint},
+    concurrency::{Snapshot, Snapshots},
+    maintenance::Diagnostic,
+    query::{Order, Query, Reader, Versioned},
+    schema::Record,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) const BATCH_ROWS: usize = 1024;
+const _: () = assert!(BATCH_ROWS.is_multiple_of(8));
+
+#[derive(Clone, Debug)]
+enum Collected {
+    Fixed(Fixed),
+    General(std::vec::IntoIter<Row>),
+}
+
+impl Query {
+    /// Read all fields in schema order and all rows in declared ascending order.
+    #[must_use]
+    pub fn all(schema: &Record) -> Self {
+        Self {
+            range: None,
+            filter: None,
+            projection: schema.fields.iter().map(|field| field.id).collect(),
+            order: Order::Ascending,
+            limit: None,
+            index: None,
+        }
+    }
+}
+
+/// A committed prefix of exactly one open handle. Its pages are never overwritten.
+pub struct Guard<'a> {
+    owner: &'a Partition,
+    pub(super) prefix: Prefix,
+    pub(super) usage: Usage,
+    pub(super) ordered: AtomicBool,
+}
+
+impl Snapshot for Guard<'_> {
+    fn visible_through(&self) -> u64 {
+        self.prefix.generation
+    }
+    fn generation(&self) -> u64 {
+        self.prefix.generation
+    }
+    fn partition(&self) -> u64 {
+        self.owner.header.partition
+    }
+}
+
+impl Snapshots for Partition {
+    type Guard<'a> = Guard<'a>;
+    fn snapshot(&self) -> Result<Guard<'_>> {
+        let state = self.state()?;
+        Ok(Guard {
+            owner: self,
+            prefix: state.disk.prefix(),
+            usage: state.usage,
+            ordered: AtomicBool::new(state.usage.rows == 0 || self.schema().sort_key.is_empty()),
+        })
+    }
+}
+
+impl Partition {
+    pub(super) fn check_guard(&self, guard: &Guard<'_>) -> Result<()> {
+        if std::ptr::eq(self, guard.owner) {
+            Ok(())
+        } else {
+            Err(Error::InvalidSnapshot)
+        }
+    }
+
+    pub(super) fn check_query(&self, guard: &Guard<'_>, query: &Query) -> Result<()> {
+        self.check_guard(guard)?;
+        let schema = self.schema();
+        if query.range.is_some()
+            || query.filter.is_some()
+            || query.limit.is_some()
+            || query.index.is_some()
+            || !matches!(query.order, Order::Ascending)
+            || query
+                .projection
+                .iter()
+                .copied()
+                .ne(schema.fields.iter().map(|field| field.id))
+        {
+            return Err(Error::Unsupported);
+        }
+        Ok(())
+    }
+
+    pub(super) fn frames(&self, guard: &Guard<'_>) -> Result<Frames> {
+        // Clone the handle under the mutex. Committed bytes are immutable.
+        self.state()?.disk.frames(guard.prefix)
+    }
+
+    fn collect(&self, guard: &Guard<'_>, query: &Query) -> Result<Collected> {
+        self.check_query(guard, query)?;
+        let schema = self.schema();
+        let mut fixed = Fixed::new(schema, guard.usage.rows)?;
+        let mut rows = Vec::new();
+        let mut usage = super::Usage::default();
+        let mut frames = self.frames(guard)?;
+        while frames.advance()? {
+            let payload = frames.payload();
+            let count = if let Some(buffer) = &mut fixed {
+                buffer.append(schema, payload, guard.usage.rows)?
+            } else {
+                let group = data::decode(schema, payload)?;
+                let count = group.len();
+                rows.try_reserve(count).map_err(|_| Error::Backpressure)?;
+                rows.extend(group);
+                count
+            };
+            usage = usage
+                .extend(schema.fields.len(), count, payload.len())
+                .map_err(|_| Error::Corrupt)?;
+        }
+        if usage != guard.usage {
+            return Err(Error::Corrupt);
+        }
+        if let Some(mut buffer) = fixed {
+            if buffer.is_sorted() {
+                guard.ordered.store(true, Ordering::Relaxed);
+            } else {
+                buffer.sort();
+            }
+            Ok(Collected::Fixed(buffer))
+        } else {
+            data::sort(schema, &mut rows);
+            Ok(Collected::General(rows.into_iter()))
+        }
+    }
+
+    /// Materialize a scan with observable diagnostics for ignored optimizations.
+    ///
+    /// # Errors
+    /// Rejects foreign snapshots, unsupported queries and damaged data.
+    pub fn cursor<'a>(
+        &'a self,
+        guard: &'a Guard<'a>,
+        query: &Query,
+        hints: &[ScanHint],
+    ) -> Result<Cursor<'a>> {
+        Ok(Cursor {
+            schema: self.schema(),
+            data: self.collect(guard, query)?,
+            buffer: None,
+            diagnostics: hints
+                .iter()
+                .map(|hint| Diagnostic {
+                    component: "scan".into(),
+                    message: format!("ignored {hint:?}, using full scalar scan"),
+                })
+                .collect(),
+        })
+    }
+}
+
+/// An owned scan result. Dense columns materialize individual rows on demand.
+#[derive(Clone, Debug)]
+pub struct Rows {
+    data: Collected,
+    remaining: std::ops::Range<usize>,
+}
+
+impl Iterator for Rows {
+    type Item = Result<Row>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = self.remaining.next()?;
+        match &mut self.data {
+            Collected::Fixed(buffer) => Some(Ok(buffer.row(index))),
+            Collected::General(rows) => rows.next().map(Ok),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.remaining.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for Rows {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let index = self.remaining.next_back()?;
+        match &mut self.data {
+            Collected::Fixed(buffer) => Some(Ok(buffer.row(index))),
+            Collected::General(rows) => rows.next_back().map(Ok),
+        }
+    }
+}
+
+impl ExactSizeIterator for Rows {}
+impl std::iter::FusedIterator for Rows {}
+
+impl Reader for Partition {
+    type Row = Row;
+    type Rows<'a> = Rows;
+
+    fn get(&self, guard: &Guard<'_>, _key: &Key) -> Result<Option<Versioned<Row>>> {
+        self.check_guard(guard)?;
+        Err(Error::Unsupported)
+    }
+
+    fn read<'a>(&'a self, guard: &'a Guard<'a>, query: &Query) -> Result<Self::Rows<'a>> {
+        Ok(Rows {
+            data: self.collect(guard, query)?,
+            remaining: 0..guard.usage.rows,
+        })
+    }
+}
+
+/// Lending cursor. Batches remain valid until the next call.
+pub struct Cursor<'a> {
+    schema: &'a Record,
+    data: Collected,
+    buffer: Option<Buffer>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl Cursor<'_> {
+    /// Optional execution hints ignored by this scalar scan.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+}
+
+impl BatchCursor for Cursor<'_> {
+    fn next_batch(&mut self) -> Result<Option<ReadBatch<'_>>> {
+        let rows = match &mut self.data {
+            Collected::Fixed(buffer) => return Ok(buffer.next()),
+            Collected::General(rows) => rows,
+        };
+        let n = rows.len().min(BATCH_ROWS);
+        if n == 0 {
+            return Ok(None);
+        }
+        let buffer = Buffer::new(self.schema, &rows.as_slice()[..n])?;
+        rows.by_ref().take(n).for_each(drop);
+        Ok(Some(self.buffer.insert(buffer).batch()))
+    }
+}
+
+impl ColumnarReader for Partition {
+    type Cursor<'a> = Cursor<'a>;
+    fn scan_batches<'a>(
+        &'a self,
+        guard: &'a Guard<'a>,
+        query: &Query,
+        hints: &[ScanHint],
+    ) -> Result<Cursor<'a>> {
+        self.cursor(guard, query, hints)
+    }
+}

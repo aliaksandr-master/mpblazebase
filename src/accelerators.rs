@@ -22,6 +22,7 @@ use std::{
 
 /// Support is scoped to the current file, schema, mode and storage profile.
 #[non_exhaustive]
+#[derive(PartialEq, Eq, Debug)]
 pub enum Capability {
     AppendOnly,
     Versioned,
@@ -54,6 +55,7 @@ pub enum Capability {
 }
 
 /// Persistent feature identifiers are independent of Rust enum discriminants.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureRequirement {
     pub id: u32,
     pub version: u16,
@@ -61,6 +63,7 @@ pub struct FeatureRequirement {
 
 /// Required decoding and mutation features travel with every published root.
 /// Unknown optional fields are skippable on read and must survive a rewrite.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileProfile {
     pub format_major: u16,
     pub format_minor: u16,
@@ -283,6 +286,7 @@ pub trait IndexedReader: Reader {
 
 /// Execution preferences for the existing query, including its order and limit.
 #[non_exhaustive]
+#[derive(Debug)]
 pub enum ScanHint {
     SelectionVector,
     PageOffsetIndex,

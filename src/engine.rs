@@ -1,0 +1,410 @@
+//! Strict, single-owner storage. Each successful submission has crossed both file barriers.
+//! Reconcile an uncertain write by reopening before deciding whether to replay it.
+//! Strict scans materialize a bounded snapshot and sort it stably in memory.
+//! A separate streaming API reads ordered snapshots one frame at a time.
+
+mod data;
+mod disk;
+mod metadata;
+mod scan;
+mod streaming;
+
+pub use data::{Cell, Row};
+pub use disk::LocalFs;
+pub use scan::{Cursor, Guard, Rows};
+pub use streaming::StreamCursor;
+
+use crate::{
+    Error, Result, Ticket,
+    accelerators::{
+        Capabilities, Capability, ColumnarBatch, ColumnarWriter, FileFactory, FileOptions,
+        FileProfile, IngestOrder, InsertOptions, RetryPolicy, Values,
+    },
+    commit::Progress,
+    maintenance::{Command, CommandControl, Diagnostic, Mode},
+    query::OpenPartition,
+    write::{Batch, Durability, Ordering, Status, Writer},
+};
+use disk::Disk;
+use metadata::Header;
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
+
+/// Opens one local partition by path. The file lock lives as long as the handle.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Local;
+
+/// One file and one publication order, including for callers sharing the handle.
+pub struct Partition {
+    header: Header,
+    state: Mutex<State>,
+}
+
+struct State {
+    disk: Disk,
+    usage: Usage,
+    access: Access,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Reader,
+    Writer,
+    Failed,
+    Closed,
+}
+
+// Keep the entire committed prefix scannable, including the oldest pinned snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Usage {
+    rows: usize,
+    bytes: usize,
+}
+
+impl Usage {
+    fn extend(self, width: usize, rows: usize, bytes: usize) -> Result<Self> {
+        let rows = self.rows.checked_add(rows).ok_or(Error::Backpressure)?;
+        let bytes = self.bytes.checked_add(bytes).ok_or(Error::Backpressure)?;
+        if rows.saturating_mul(width) > 4 * data::MAX_CELLS || bytes > 4 * data::MAX_BYTES {
+            return Err(Error::Backpressure);
+        }
+        Ok(Self { rows, bytes })
+    }
+}
+
+impl FileFactory for Local {
+    type File = Partition;
+
+    fn create_file(&self, path: &Path, options: &FileOptions) -> Result<Partition> {
+        let header = Header::requested(options)?;
+        if options.storage.read_only {
+            return Err(Error::Unsupported);
+        }
+        let disk = Disk::create(path, &header.encode()?)?;
+        Ok(Partition::new(header, disk, Usage::default(), false))
+    }
+
+    fn open_file(&self, path: &Path, options: &FileOptions) -> Result<Partition> {
+        let expected = Header::requested(options)?;
+        let disk = Disk::open(path, options.storage.read_only)?;
+        let (header, usage) = validate_open(&disk, &expected, options.storage.read_only)?;
+        Ok(Partition::new(
+            header,
+            disk,
+            usage,
+            options.storage.read_only,
+        ))
+    }
+}
+
+fn validate_open(
+    disk: &Disk<impl disk::Backend>,
+    expected: &Header,
+    read_only: bool,
+) -> Result<(Header, Usage)> {
+    let header = Header::decode(disk.header(), read_only)?;
+    if !header.matches_contract(expected) {
+        return Err(Error::ContractMismatch);
+    }
+    let usage = inspect_usage(disk, &header)?;
+    if !read_only {
+        // Confirm publication, without claiming to have checked historical pages.
+        disk.confirm_recovery()?;
+    }
+    Ok((header, usage))
+}
+
+fn inspect_usage(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usage> {
+    let usage = disk.usage()?;
+    let width = header.schema.fields.len();
+    let generation = usize::try_from(disk.generation()).map_err(|_| Error::Corrupt)?;
+    if usage.rows > generation.saturating_mul(data::MAX_CELLS / width) {
+        return Err(Error::Corrupt);
+    }
+    Usage::default()
+        .extend(width, usage.rows, usage.bytes)
+        .map_err(|_| Error::Corrupt)
+}
+
+fn verify(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usage> {
+    let expected = inspect_usage(disk, header)?;
+    let mut usage = Usage::default();
+    disk.visit_prefix(disk.prefix(), |previous, payload| {
+        disk.check_spare(previous, usage)?;
+        let rows = data::validate_payload(&header.schema, payload)?;
+        usage = usage
+            .extend(header.schema.fields.len(), rows, payload.len())
+            .map_err(|_| Error::Corrupt)?;
+        Ok(())
+    })?;
+    if usage != expected {
+        return Err(Error::Corrupt);
+    }
+    Ok(usage)
+}
+
+impl Partition {
+    fn new(header: Header, disk: Disk, usage: Usage, read_only: bool) -> Self {
+        let access = if read_only {
+            Access::Reader
+        } else {
+            Access::Writer
+        };
+        Self {
+            header,
+            state: Mutex::new(State {
+                disk,
+                usage,
+                access,
+            }),
+        }
+    }
+
+    fn state(&self) -> Result<MutexGuard<'_, State>> {
+        self.state.lock().map_err(|_| Error::UnknownOutcome)
+    }
+
+    fn publish(
+        &self,
+        rows: usize,
+        size: usize,
+        encode: impl FnOnce() -> Result<Vec<u8>>,
+    ) -> Result<Ticket> {
+        let width = self.schema().fields.len();
+        // This check reserves nothing. Release the mutex before encoding and
+        // hashing, then account against the latest root under the writer lock.
+        self.state()?.admit(width, rows, size)?;
+        let payload = encode()?;
+        debug_assert_eq!(payload.len(), size);
+        let mut state = self.state()?;
+        let usage = state.admit(width, rows, payload.len())?;
+        state.persist(|disk| disk.append(&payload, rows))?;
+        state.usage = usage;
+        Ok(state.disk.generation())
+    }
+
+    /// The canonical, fingerprinted schema of this partition.
+    #[must_use]
+    pub fn schema(&self) -> &crate::schema::Record {
+        &self.header.schema
+    }
+}
+
+impl State {
+    fn admit(&self, width: usize, rows: usize, size: usize) -> Result<Usage> {
+        self.writable()?;
+        self.usage.extend(width, rows, size)
+    }
+
+    fn writable(&self) -> Result<()> {
+        match self.access {
+            Access::Reader => Err(Error::Unsupported),
+            Access::Failed => Err(Error::UnknownOutcome),
+            Access::Closed => Err(Error::StaleOwner),
+            Access::Writer => Ok(()),
+        }
+    }
+
+    fn persist(&mut self, op: impl FnOnce(&mut Disk) -> Result<()>) -> Result<()> {
+        self.writable()?;
+        op(&mut self.disk).inspect_err(|_| self.access = Access::Failed)
+    }
+
+    fn known(&self, ticket: Ticket) -> Result<()> {
+        // A shared reader can see a complete root still in the OS cache.
+        if self.access == Access::Reader {
+            return Err(Error::Unsupported);
+        }
+        if ticket == 0 || ticket > self.disk.generation() {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    fn progress(&self) -> Result<Progress> {
+        self.writable()?;
+        // Strict admission is serialized. Exactly one successful ticket owns each root.
+        let generation = self.disk.generation();
+        Ok(Progress {
+            accepted: generation,
+            durable_through: (generation != 0).then_some(generation),
+            committed: generation,
+            durable: generation,
+        })
+    }
+}
+
+fn admitted<T>(batch: &Batch<T>) -> Result<()> {
+    if !matches!(batch.ordering, Ordering::Ordered)
+        || !matches!(batch.durability, Durability::Durable)
+        || batch.retry_id.is_some()
+    {
+        return Err(Error::Unsupported);
+    }
+    if batch.operations.is_empty() {
+        return Err(Error::ContractMismatch);
+    }
+    Ok(())
+}
+
+impl OpenPartition for Partition {}
+
+impl Writer for Partition {
+    type Operation = Row;
+
+    fn accept(&self, batch: Batch<Row>) -> Result<Ticket> {
+        admitted(&batch)?;
+        let rows = &batch.operations;
+        let size = data::encoded_size(self.schema(), rows)?;
+        self.publish(rows.len(), size, || {
+            data::encode_rows(self.schema(), rows, size)
+        })
+    }
+
+    fn status(&self, ticket: Ticket) -> Result<Status> {
+        self.state()?.known(ticket)?;
+        Ok(Status::Durable(ticket))
+    }
+
+    fn cancel(&self, ticket: Ticket) -> Result<bool> {
+        self.state()?.known(ticket)?;
+        Ok(false)
+    }
+
+    fn barrier(&self, through: Ticket) -> Result<Progress> {
+        let state = self.state()?;
+        state.known(through)?;
+        state.progress()
+    }
+
+    fn force_sync(&self) -> Result<Progress> {
+        // There is no buffered tail. The second sync precedes visibility under this lock.
+        self.state()?.progress()
+    }
+
+    fn flush(&self) -> Result<()> {
+        self.state()?.writable()
+    }
+
+    fn sync_data(&self) -> Result<()> {
+        self.state()?.persist(|disk| disk.sync_data())
+    }
+
+    fn sync_all(&self) -> Result<()> {
+        self.state()?.persist(|disk| disk.sync_all())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        let mut state = self.state()?;
+        state.writable()?;
+        state.access = Access::Closed;
+        Ok(())
+    }
+}
+
+// Bound all borrowed variable data, including bytes at NULL positions.
+// The canonical page budget is independent and counts only retained bytes.
+fn preflight(fragments: &[ColumnarBatch<'_>], width: usize) -> Result<usize> {
+    let max_rows = data::MAX_CELLS
+        .checked_div(width)
+        .ok_or(Error::InvalidSchema)?;
+    let mut remaining = max_rows;
+    let mut available = data::MAX_BYTES;
+    for fragment in fragments {
+        remaining = remaining
+            .checked_sub(fragment.rows)
+            .ok_or(Error::ContractMismatch)?;
+        for column in &fragment.columns {
+            let bytes = match column.values {
+                Values::Binary { data, .. } => data.len(),
+                Values::Utf8 { data, .. } => data.len(),
+                _ => continue,
+            };
+            available = available
+                .checked_sub(bytes)
+                .ok_or(Error::ContractMismatch)?;
+        }
+    }
+    Ok(max_rows - remaining)
+}
+
+impl ColumnarWriter for Partition {
+    fn insert_columns(
+        &self,
+        batch: Batch<ColumnarBatch<'_>>,
+        options: &InsertOptions,
+    ) -> Result<Ticket> {
+        admitted(&batch)?;
+        if !matches!(options.order, IngestOrder::General)
+            || !matches!(options.retry, RetryPolicy::Disabled)
+            || options.reorder.is_some()
+            || !options.layout.is_empty()
+        {
+            return Err(Error::Unsupported);
+        }
+        let plan = data::ColumnPlan::new(self.schema(), batch.operations)?;
+        self.publish(plan.rows, plan.size, || plan.encode())
+    }
+}
+
+impl Capabilities for Partition {
+    fn file_profile(&self) -> Result<FileProfile> {
+        Ok(self.header.profile.clone())
+    }
+
+    fn negotiate(&self, required: &[Capability]) -> Result<Vec<Capability>> {
+        let mut supported = vec![
+            Capability::AppendOnly,
+            Capability::BatchScan,
+            Capability::Uncompressed,
+        ];
+        if self.state()?.access == Access::Writer {
+            supported.extend([Capability::ColumnarInsert, Capability::ForceSync]);
+        }
+        if required.iter().all(|feature| supported.contains(feature)) {
+            Ok(supported)
+        } else {
+            Err(Error::Unsupported)
+        }
+    }
+}
+
+/// Read-only access for tools that do not know the application descriptor.
+pub struct Inspector {
+    disk: Disk,
+    header: Header,
+}
+
+impl Inspector {
+    /// Open an existing file without accepting writes.
+    ///
+    /// # Errors
+    /// Reports conflicting owners, malformed roots and unsupported reader features.
+    pub fn open(path: &Path) -> Result<Self> {
+        let disk = Disk::open(path, true)?;
+        let header = Header::decode(disk.header(), true)?;
+        Ok(Self { disk, header })
+    }
+}
+
+impl CommandControl for Inspector {
+    fn execute(&self, command: Command, mode: Mode, _dry_run: bool) -> Result<Vec<Diagnostic>> {
+        if !matches!(mode, Mode::ReadOnly) || !matches!(command, Command::Inspect | Command::Check)
+        {
+            return Err(Error::Unsupported);
+        }
+        let usage = if matches!(command, Command::Check) {
+            verify(&self.disk, &self.header)?
+        } else {
+            inspect_usage(&self.disk, &self.header)?
+        };
+        let mut report = self.header.diagnostics(self.disk.generation(), usage.rows);
+        report.extend(self.disk.root_diagnostics());
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests;
