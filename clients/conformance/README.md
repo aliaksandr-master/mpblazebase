@@ -2,7 +2,9 @@
 
 [Client matrix](../README.md) · [Acceptance plan](../../docs/test-plan/TP-001-acceptance.md)
 
-Planned home for small deterministic golden files, producer descriptors and expected logical records. No runtime fixtures exist yet. Keep the fixture version, schema, file profile, generating release, digest, expected rows and expected typed errors together. Never regenerate old fixtures in place.
+Keep the [unreleased revision 1 fixture](raw-v1.golden) as a rejection case. Current readers and writers must return `Unsupported` without modifying it.
+
+The [raw 2.0 fixture](raw-v2.golden) was produced by `mpblaze-base` 1.0.0 with the [trade schema](../rust/examples/trades.rs) and [durable example](../rust/examples/durable.rs). Its SHA-256 is `488ee45d1eb6ffdbf0c84fe74c791bab9d1ef4beae9eb10903dfd1a9fe2a12bf`. Expect (3,92), (7,100), (7,105), (9,111) at generation 2 on partition 7. The [Rust tests](../../tests/durable.rs) append to a disposable copy, reopen and check for `Corrupt` on damaged data. Never regenerate old fixtures in place.
 
 | Case | Expected observation |
 | --- | --- |
@@ -19,4 +21,4 @@ Use a separate replacing partition containing one trade with ID 9007199254740993
 
 For each case, record which producer, consumer and core versions ran it and which compatibility profile they negotiated. An unsupported test is distinct from a passing one.
 
-Verified: proposed cases only | Assumptions: future fixtures | Check before sharing: executable results.
+Verified: Rust raw 2.0 fixture | Assumptions: future versioned cases | Check before sharing: other adapters.

@@ -2,11 +2,11 @@
 
 [Roadmap](../README.md) · [Compatibility contract](../docs/compatibility.md) · [Language bindings](../docs/features/21-bindings.md)
 
-This repository owns the core, client packages and shared conformance cases. Each client is planned. These folders document package boundaries and contain no installable packages.
+This repository owns the core, client packages and shared conformance cases. The native Rust client is experimental. Other language adapters remain planned.
 
 | Client | Implementation home | First planned workflow | Status |
 | --- | --- | --- | --- |
-| [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Durable storage](../docs/stages/1.0.0.md) | Planned |
+| [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Durable storage](../docs/stages/1.0.0.md) | Experimental |
 | [Python](python/README.md) | `clients/python/` | [Python release](../docs/stages/1.17.0.md) | Planned |
 | [Node.js](nodejs/README.md) | `clients/nodejs/` | [Node.js release](../docs/stages/1.18.0.md) | Planned |
 | Additional languages | `clients/<language>/` | First adapter release with conformance evidence | Planned |

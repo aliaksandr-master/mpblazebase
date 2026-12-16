@@ -1,0 +1,266 @@
+# User Guide
+
+[Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
+
+MPBlazeBase 1.0.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
+
+The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
+
+- [Create and open files](#create-and-open-files)
+- [Design a schema](#design-a-schema)
+- [Write rows or columns](#write-rows-or-columns)
+- [Confirm a commit](#confirm-a-commit)
+- [Choose a read path](#choose-a-read-path)
+- [Inspect and check](#inspect-and-check)
+- [Recover after a failure](#recover-after-a-failure)
+- [Size and tune a workload](#size-and-tune-a-workload)
+- [Troubleshooting](#troubleshooting)
+
+## Create and open files
+
+Use `accelerators::FileFactory` with `engine::Local`. Build `FileOptions::append_only(table_id, partition, schema)` with a 16-byte table ID and a `u64` partition number. Keep those IDs and the schema with your application configuration. A path alone does not identify a partition.
+
+| Task | Call | Contract |
+| --- | --- | --- |
+| Start a partition | `Local.create_file(path, &options)` | A new regular file in an existing directory. Never replaces an existing path. |
+| Resume appends | `Local.open_file(path, &options)` | One exclusive writer. Validates metadata, then synchronizes the file and parent directory. |
+| Open a reader | Set `options.storage.read_only = true` before `open_file` | Several handles can share a read lock. A reader cannot confirm a writer's tickets. |
+| Look up an unfamiliar file | `mpblaze inspect FILE` | Reports the embedded identity, schema, generation and root slots without caller-supplied options. |
+
+Use the `local` profile with `Access::Positioned` or `Access::Auto`, strict sync and uncompressed pages. Writers require local APFS on macOS or the ext4 driver on Linux. Use a regular file, never a final symlink. Do not rename, unlink or replace a file behind a live handle. The lock protects cooperating access. It does not protect against a process bypassing the protocol.
+
+Lock acquisition is nonblocking. An independent reader, writer or diagnostic command can return `Conflict` while the writer is alive. Share the open `Partition` inside the process and pin snapshots on it to read during appends. A snapshot holds its original prefix while publication continues. Drop cursors, guards and the last handle before independent inspection.
+
+An open reads the descriptor and selects the newest intact root. It checks compatibility, extent and bounded usage without reading data pages. Opening successfully does not certify earlier writes. Use [check](#inspect-and-check) for that.
+
+### Check capabilities
+
+Before creating a partition, probe the intended file path using the [filesystem API](../src/storage.rs). The parent must exist. This probe does not create the file or reserve the path. Creation still checks access and takes the lock.
+
+```rust
+fn supports_durable_writes(path: &str) -> mpblaze_base::Result<bool> {
+    use mpblaze_base::{
+        engine::LocalFs,
+        storage::{Capability, FilesystemFactory},
+    };
+    let capabilities = LocalFs.capabilities(path)?;
+    Ok(capabilities.iter().any(|c| matches!(c, Capability::DurablePublication)))
+}
+```
+
+For applications managing their **own raw files**, `LocalFs` implements `FilesystemFactory::create` and `Filesystem::open` with a `storage::Profile`. Import `storage::File` for positioned operations. A `read_at` can return fewer bytes than requested. Advance the offset by the actual count and handle EOF. A successful `write_at` covers the entire slice. `set_len` can grow a file but refuses truncation. The local backend uses full file synchronization for both `sync_data` and `sync_all`. Use `LocalFs.sync_parent(path)` to persist the directory entry after creation. Raw writes bypass the partition commit protocol. Never use them to update a partition.
+
+For an open **partition**, check the engine features separately.
+
+Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. This implementation supplies `AppendOnly`, `Uncompressed` and `BatchScan`. A writable handle also supplies `ColumnarInsert` and `ForceSync`. Unsupported requirements fail explicitly.
+
+Version 1.0.0 writes [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+
+## Design a schema
+
+Use a nonempty `schema::Record` with a nonblank name and a nonzero version. Declare unique field IDs and unique nonblank names. Row positions follow the field list. Columns are identified by ID. Leave `schema_hash` and `contract_hash` empty to compute them. Read the resulting fingerprints from `file.schema()`. Reopen with the same descriptor, including names and order.
+
+| DataType name | Parameters | Row value | Column values |
+| --- | --- | --- | --- |
+| `bool` | none | `Cell::Bool(true)` | `Values::Bool(&[true])` |
+| `i8`, `i16`, `i32`, `i64`, `i128` | none | Matching signed variant, e.g. `Cell::I32(-7)` | `Values::I32(&[-7])` and corresponding widths |
+| `u8`, `u16`, `u32`, `u64`, `u128` | none | Matching unsigned variant, e.g. `Cell::U64(9)` | `Values::U64(&[9])` and corresponding widths |
+| `f32`, `f64` | none | `Cell::F32(1.5)` or `Cell::F64(1.5)` | `Values::F32` or `Values::F64` |
+| `decimal` | One canonical scale string `"0"` through `"38"` | `Cell::I128(12345)` at scale 2 represents 123.45 | `Values::I128(&[12345])` |
+| `timestamp` | `"ns"` | `Cell::I64(1_700_000_000_000_000_001)` | `Values::I64` in nanoseconds |
+| `binary` | none | `Cell::Binary(vec![0, 255])` | `Values::Binary { offsets, data }` |
+| `utf8` | none | `Cell::Utf8("ABC".into())` | `Values::Utf8 { offsets, data }` |
+
+Set `nullable: true` for fields that accept `Cell::Null`. For raw pages use `codecs: vec![]` or an explicit `"raw"` entry. Keep `historical_default` and `revision_field` at `None`. The application supplies decimal coefficients and timestamp units. The writer does not round or rescale input.
+
+- `key_fields` declares identity. It neither deduplicates nor orders rows. Identity fields cannot be nullable.
+- `sort_key` defines ascending lexicographic order. NULL sorts first. Equal keys retain input order, including across commits. An empty list preserves append order.
+- Use each ID at most once in each list. Floating-point fields cannot participate in either list.
+
+## Write rows or columns
+
+A row is a `Vec<Cell>` in schema order. Submit one or more rows in `Batch::durable`. To add two observations of the same trade, call this function inside the writer block.
+
+```rust
+fn append_prices(file: &mpblaze_base::engine::Partition)
+    -> mpblaze_base::Result<mpblaze_base::Ticket>
+{
+    use mpblaze_base::{engine::Cell, write::{Batch, Writer}};
+    file.accept(Batch::durable(vec![
+        vec![Cell::U64(7), Cell::I64(100)],
+        vec![Cell::U64(7), Cell::I64(105)],
+    ]))
+}
+```
+
+When the producer already has typed arrays, group them into `ColumnarBatch` fragments. The following call publishes three rows in one commit with one ticket. Every fragment must contain every field exactly once with the same nonzero row count within the fragment. Different fragments can have different lengths. Input slices are borrowed only during the call.
+
+```rust
+fn append_fragments(file: &mpblaze_base::engine::Partition)
+    -> mpblaze_base::Result<mpblaze_base::Ticket>
+{
+    use mpblaze_base::{
+        accelerators::{Column, ColumnarBatch, ColumnarWriter, InsertOptions, Values},
+        write::Batch,
+    };
+    fn fragment<'a>(ids: &'a [u64], prices: &'a [i64]) -> ColumnarBatch<'a> {
+        ColumnarBatch {
+            rows: ids.len(),
+            columns: vec![
+                Column { field: 1, values: Values::U64(ids), validity: None },
+                Column { field: 2, values: Values::I64(prices), validity: None },
+            ],
+        }
+    }
+    file.insert_columns(
+        Batch::durable(vec![fragment(&[8, 9], &[110, 111]), fragment(&[10], &[115])]),
+        &InsertOptions::default(),
+    )
+}
+```
+
+Keep the default general ingest order, disabled retries and empty layout hints. The physical order is the order of the submitted rows, even for an unsorted batch. A validation failure in any fragment rejects the whole submission. An I/O failure during publication requires [reconciliation](#recover-after-a-failure).
+
+### Encode NULL, empty text and bytes
+
+Use `validity: None` for all present values. Otherwise supply exactly `ceil(rows / 8)` bytes. Bit zero of byte zero represents the first row. A set bit means present. Each fixed-width array still has one entry per row. Values at NULL positions are ignored when encoding.
+
+For a **nullable UTF-8 field 3** on a different schema, this column means `"é"`, NULL and an empty string. Both empty ranges have length zero. The bitmap distinguishes them.
+
+```rust
+fn labels() -> mpblaze_base::accelerators::Column<'static> {
+    use mpblaze_base::accelerators::{Column, Values};
+    Column {
+        field: 3,
+        values: Values::Utf8 { offsets: &[0, 2, 2, 2], data: "é" },
+        validity: Some(&[0b0000_0101]),
+    }
+}
+```
+
+For `Values::Binary` use a byte slice in place of text. Both formats use `rows + 1` nondecreasing `u64` byte offsets, starting at zero and ending at the byte length. UTF-8 offsets must fall on character boundaries.
+
+## Confirm a commit
+
+A successful submission under the strict profile returns a durable ticket. The engine synchronizes the data, writes the inactive root, then synchronizes the root before returning. Several threads can submit through the same handle. Ticket order reflects serialized publication. Keep the partition identity with each ticket.
+
+| Writer operation | When to use it |
+| --- | --- |
+| `status(ticket)` | Verify a known ticket. Successful tickets report `Status::Durable(ticket)`. Zero and future tickets return `Conflict`. |
+| `barrier(ticket)` | Confirm the prefix through a particular ticket. Test `progress.durable_through >= Some(ticket)` when other callers might have appended. |
+| `force_sync()` | Read progress for all previously published batches. The empty partition has `durable_through == None`. There is no pending write buffer. |
+| `flush()`, `sync_data()`, `sync_all()` | Flush checks writable state. The sync calls explicitly request data or full file synchronization. |
+| `cancel(ticket)` | A known committed ticket returns `false`. No committed rows are removed. |
+| `shutdown()` | Fence subsequent writes through this handle. Drop it to release the lock. |
+
+A retry with the same application ID can append a duplicate. There is no built-in retry key, replacement or cancellation of a durable batch.
+
+## Choose a read path
+
+Pin a `Guard` with `file.snapshot()?`. Its `partition()`, `generation()` and `visible_through()` methods come from `concurrency::Snapshot`. Reuse it for a repeatable read. Obtain a fresh guard to see later commits. A guard belongs to the exact handle that created it.
+
+| Need | API | Before the first result |
+| --- | --- | --- |
+| Owned rows | `file.read(&guard, &query)?` | Verifies the pinned prefix and prepares the full result in memory. |
+| Borrowed columns | `file.scan_batches(&guard, &query, &[])?` | Same verification and ordering. Each batch lends up to 1,024 rows. |
+| Bounded memory on ordered input | `file.prepare_ordered(&guard)?` then `file.stream_batches(&guard, &query)?` | Establishes order once per guard. The stream verifies frames as it advances. |
+
+Use `Query::all(file.schema())`. Full ascending scans return all columns in schema order. Point lookup, ranges, projection, filters, limits and indexes are outside this version. Optional scan hints may be ignored. Use `file.cursor(&guard, &query, hints)?.diagnostics()` to see which ones.
+
+This function handles unsorted data by falling back to a full scan only when preparation reports an inversion. It consumes each borrowed batch before asking for the next one.
+
+```rust
+fn count_rows(file: &mpblaze_base::engine::Partition) -> mpblaze_base::Result<usize> {
+    use mpblaze_base::{
+        Error, Result,
+        accelerators::{BatchCursor, ColumnarReader},
+        concurrency::Snapshots,
+        query::Query,
+    };
+    fn count(mut cursor: impl BatchCursor) -> Result<usize> {
+        let mut rows = 0;
+        while let Some(batch) = cursor.next_batch()? {
+            rows += batch.data.rows;
+        }
+        Ok(rows)
+    }
+    let guard = file.snapshot()?;
+    let query = Query::all(file.schema());
+    match file.prepare_ordered(&guard) {
+        Ok(()) => count(file.stream_batches(&guard, &query)?),
+        Err(Error::ContractMismatch) => count(file.scan_batches(&guard, &query, &[])?),
+        Err(error) => Err(error),
+    }
+}
+```
+
+Order must hold across frame boundaries. For example, `[7, 7]` followed by `[9, 3]` requires a default scan. Preparation can read the entire snapshot once. Empty snapshots and schemas with no sort key require no order pass. A default fixed-width scan can also establish physical order for the same guard.
+
+A streaming error is terminal and can occur after earlier data has been consumed. Treat the whole result as verified only after `Ok(None)`. When downstream actions cannot be undone, use the default scan or stage results until the stream ends. Copy borrowed values before advancing if they must outlive the batch.
+
+## Inspect and check
+
+Close independent writers before running either command from the repository root.
+
+```sh
+cargo run --locked --bin mpblaze -- inspect trades.mpart
+cargo run --locked --bin mpblaze -- check trades.mpart
+```
+
+`inspect` reports identity, schema, generation, row count and both slots without reading pages. `check` also verifies frame hashes, page layouts, values, cumulative counts and the intact spare root against the preceding prefix. Both are read-only and preserve any uncommitted tail.
+
+The spare slot is normally empty at generation zero. An invalid or unexpectedly empty slot produces a warning. Inspection can succeed with this warning. The CLI check exits unsuccessfully on a warning or error. Rust callers should check warning diagnostics explicitly.
+
+```rust
+fn check_file(path: &std::path::Path) -> mpblaze_base::Result<bool> {
+    use mpblaze_base::{
+        engine::Inspector,
+        maintenance::{Command, CommandControl, Mode},
+    };
+    let report = Inspector::open(path)?.execute(Command::Check, Mode::ReadOnly, false)?;
+    Ok(!report.iter().any(|entry| entry.component == "warning"))
+}
+```
+
+## Recover after a failure
+
+1. Stop submitting through a handle that reported a persistence error. Preserve the input batch and last known durable ticket. Drop the handle.
+2. Run `inspect` and `check`. If a slot is degraded or verification fails, preserve the file and investigate using a separate copy or known-good backup. Neither command repairs it.
+3. For a healthy file, reopen for writing with the same descriptor. This confirms the selected root on the storage backend. Read a fresh snapshot and reconcile application identifiers and values with the source.
+4. Replay only records known to be absent. A failed root publication can still become visible after reopening. A read-only observation alone cannot certify durability.
+
+If creation failed, the path may already exist. Identify and verify it before deciding how to proceed. Never truncate a file to make creation succeed.
+
+## Size and tune a workload
+
+| Limit | Scope |
+| --- | --- |
+| 1 MiB | Encoded descriptor |
+| 1,000,000 cells and 64 MiB | One encoded batch including its directory |
+| 64 MiB | Separate budget for borrowed variable-length input, including NULL placeholders |
+| 4,000,000 cells and 256 MiB | Cumulative encoded batches in a partition |
+
+Cells equal rows times fields. For example, two fields allow at most 500,000 rows per batch and 2,000,000 rows per partition, subject to byte limits. Rotate to a new partition under application control before either partition limit. Smaller batches cannot free capacity already consumed.
+
+Group writes to amortize both syncs. Keep columns in schema order to avoid a field lookup. For repeated scans in physical order reuse a prepared guard. The default scan can need additional memory for arrays, decoded values and sorting. Streaming memory depends on the largest frame and conversions, not just the 1,024-row output batch.
+
+Run `cargo run --locked --profile dist --example measure` from the repository on a supported local temporary filesystem. Compare like-for-like row counts, order, sync policy and cache conditions. See the [measured workloads](stages/1.0.0.md#paired-performance-measurements).
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| `InvalidSchema` | Check duplicate IDs or names, nonzero version and key restrictions. |
+| `ContractMismatch` | Compare table, partition, schema and fingerprints. On insert check types, lengths, offsets, masks and budgets. During order preparation use the default scan for unsorted data. |
+| `Unsupported` | Check file revision, required features, writable filesystem, type parameters, ascending sort direction, access mode, query shape and stream preparation. |
+| `Conflict` | Release a competing lock or verify the ticket belongs to the committed prefix. |
+| `InvalidSnapshot` | Obtain the guard from the same open handle. |
+| `Backpressure` | Check remaining partition capacity and available memory. |
+| `OutOfSpace` or `Io` | Check the underlying error, path, permissions and free space. Reconcile any uncertain write. |
+| `StaleOwner` | A shut-down writer cannot admit another batch. Drop it and reopen deliberately. |
+| `UnknownOutcome` | Follow [recovery](#recover-after-a-failure) before replaying. |
+| `Corrupt` or an incomplete root pair | Preserve the file and run the [diagnostic commands](#inspect-and-check). Never assume a successful open verified the body. |
+
+For executable edge cases see [durability tests](../tests/durable.rs), [CLI tests](../tests/cli.rs) and [simulated I/O failures](../src/engine/disk/tests.rs). The [roadmap](../README.md) distinguishes the experimental Rust implementation from future features and language adapters.
+
+Verified: [Rust example](../clients/rust/examples/durable.rs) and [local verification](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access and honored storage barriers | Check before sharing: target hardware.

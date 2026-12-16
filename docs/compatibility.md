@@ -4,7 +4,7 @@
 
 ## First production contract
 
-The first working Rust release is [1.0.0](stages/1.0.0.md). Its acceptance boundary is a complete synchronous round trip on a qualified local backend. The Rust application owns a typed append-only partition, can acknowledge durable batches, recover it and read the original data. A standalone diagnostic tool must be able to inspect it. Additional languages, automatic routing, indexing, compression and replacement can ship later. The current development manifest and compile-only examples do not constitute that release.
+The first working Rust release is [1.0.0](stages/1.0.0.md). Its acceptance boundary is a complete synchronous round trip on a qualified local backend. The Rust application owns a typed append-only partition, can acknowledge durable batches, recover it and read the original data. A standalone diagnostic tool must be able to inspect it. Additional languages, automatic routing, indexing, compression and replacement can ship later. The experimental package implements the local workflow. Production qualification and release are separate steps.
 
 Each later stage adds a usable workflow. The version in the roadmap is the earliest planned core milestone for that workflow. Package versions, file revisions, schema generations and the active reader and writer profiles are separate values. Client releases can move independently. Publishing a core patch never depends on waiting for a future client.
 
@@ -17,7 +17,11 @@ Each later stage adds a usable workflow. The version in the roadmap is the earli
 
 ## Opening a file
 
-Before the first release, fix a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
+The experimental 1.0.0 build uses [file revision 2.0](stages/1.0.0.md#file-format-20). It rejects the unreleased revision 1 prototype with `Unsupported` and never migrates it in place. The prototype's serialization traits have been removed and the concrete row iterator is now `Rows`. The release guarantee starts with published files.
+
+Opening validates the header and selected root, including the extent and usage counters. Opening for write or appending does not certify old pages. Run `check` to verify the committed chain before relying on its contents. Default scans verify their pinned prefix before yielding any values. The opt-in [streaming cursor](features/32-batch-reader.md) validates each frame before lending its batches and can fail later in the scan.
+
+Use a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.
 

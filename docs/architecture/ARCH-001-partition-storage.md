@@ -108,7 +108,7 @@ The [library root](../../src/lib.rs) exports declarations. A [table factory](../
 <!-- codeit-doc:section data -->
 ## Data
 
-The following logical layout specifies ownership and validation boundaries. Slot sizes, alignment and hash algorithms remain open. No Rust memory layout is part of the file contract.
+The following logical layout specifies ownership and validation boundaries. See the [experimental format](../stages/1.0.0.md#file-format-20) for the concrete raw layout. No Rust memory layout is part of the file contract.
 
 ```text
 fixed area      format identity | root slot A | root slot B
@@ -145,6 +145,6 @@ Long pins can prevent recycling. Heavy mutation can eliminate pruning opportunit
 <!-- codeit-doc:section open-questions -->
 ## Open questions
 
-- OPEN: Choose the binary framing, slot geometry, integrity algorithms and qualification matrix before publishing a format version.
+- OPEN: Qualify the experimental framing, root geometry and persistence guarantees on deployment hardware before freezing the format.
 
 Verified: design scope only | Assumptions: planned behavior | Check before sharing: implementation status.

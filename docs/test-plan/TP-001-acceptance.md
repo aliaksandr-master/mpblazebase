@@ -15,7 +15,7 @@ approved_on:
 <!-- codeit-doc:section scope -->
 ## Scope
 
-The current gate covers declaration compilation, documentation and links. Use the [per-stage workflows](../../README.md), [compatibility matrix](../compatibility.md) and [cross-client cases](../../clients/conformance/README.md) as release checks. The following acceptance cases require an engine. No runtime tests, benchmarks or filesystem qualifications are claimed.
+Run `make check` and `make coverage` (minimum 95% production lines). Use the [per-stage workflows](../../README.md), [compatibility matrix](../compatibility.md) and [cross-client cases](../../clients/conformance/README.md) as release checks. The [experimental Rust workflow](../stages/1.0.0.md#local-verification) records the tested profile, fixtures, benchmarks and remaining qualification limits.
 
 <!-- codeit-doc:section strategy -->
 ## Strategy

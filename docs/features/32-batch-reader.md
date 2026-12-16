@@ -6,8 +6,9 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.0.0](../stages/1.0.0.md) | Planned | Iterate over full typed column batches from a synchronous snapshot scan. |
 | [1.2.0](../stages/1.2.0.md) | Planned | Select output columns by field ID and apply a query filter. |
+
+## Design and usage
 
 `ColumnarReader::scan_batches` uses a pinned [snapshot](09-scan.md). The cursor reads aligned column slices and exposes one row count shared by every field. The initial reader returns the complete schema and preserves repeated identities. Later projection can omit fields from the output while retaining dependencies needed for filtering.
 
@@ -22,6 +23,16 @@ For example, five rows scanned with a two-row cap can produce batches of sizes `
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Experimental | Iterate over full typed column batches from a synchronous snapshot scan. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+The [default cursor](../../src/engine/scan.rs) lends up to 1,024 rows from a verified, materialized snapshot. Fixed-width scans keep typed arrays and validity bitmaps, including nullable columns and multiple sort keys. Only inversions require a permutation. Original positions break ties. `Partition::cursor` also reports ignored optimization hints. Only full ascending queries are supported.
+
+For the [streaming cursor](../../src/engine/streaming.rs), call `Partition::prepare_ordered` once per guard. It verifies physical order across batches and frames with NULL first and ties allowed. An inversion returns `ContractMismatch`. Use the default scan to sort such data. A strict fixed-width scan can establish the same proof before sorting. Empty snapshots and schemas with no sort key require no pass. A new guard does not inherit proof from an older one.
+
+`Partition::stream_batches` rejects missing proof with `Unsupported`. The first call to `next_batch` reads a frame with bounded read-ahead. Batches do not cross frames. The cursor borrows aligned little-endian arrays and variable payloads. Misaligned arrays and endian conversions use frame-local storage. Variable offsets are rebased per batch. A read or verification failure terminates the cursor. Subsequent calls return `Corrupt`. Only successful EOF verifies the entire pinned scan. Early exit leaves unread frames unchecked. Use the default cursor when partial results cannot be accepted.
+
+Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

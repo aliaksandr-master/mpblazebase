@@ -6,10 +6,11 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.0.0](../stages/1.0.0.md) | Planned | Store raw column pages with checksums and bounded offsets. |
 | [1.2.0](../stages/1.2.0.md) | Planned | Add per-group statistics and optional indexes for pruning. |
 | [1.3.0](../stages/1.3.0.md) | Planned | Select reversible transforms and compression per page. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Record mutation coverage and invalidate affected summaries. |
+
+## Design and usage
 
 ### Follow a batch into a page
 
@@ -39,6 +40,12 @@ For example, a new price of 140 following a recorded maximum of 120 prevents pru
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Experimental | Store raw column pages with checksums and bounded offsets. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+The [raw encoder](../../src/engine/data/pages.rs) writes one checksummed page per field in a bounded frame. No compression, indexes or transformations are enabled. See the [malformed page tests](../../src/engine/data/tests.rs).
+
+Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

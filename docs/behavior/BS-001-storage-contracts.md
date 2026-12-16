@@ -15,7 +15,7 @@ approved_on:
 <!-- codeit-doc:section status -->
 ## Status
 
-Draft acceptance contract. The [stage pages](../../README.md) set the first supported scope of each behavior. A later API declaration carries no availability guarantee. Every behavior describes a future implementation. The [architecture](../architecture/ARCH-001-partition-storage.md) explains how the engine could enforce these rules.
+Draft acceptance contract. The [stage pages](../../README.md) set the first supported scope of each behavior. A later API declaration carries no availability guarantee. The [first stage](../stages/1.0.0.md) records the verified subset. The [architecture](../architecture/ARCH-001-partition-storage.md) explains how the engine could enforce these rules.
 
 <!-- codeit-doc:section id-rules -->
 ## ID rules

@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.0.0](../stages/1.0.0.md) | Planned | Submit aligned typed columns as one synchronous partition batch. |
+## Usage
 
 A Rust caller passes typed arrays to `ColumnarWriter::insert_columns` for one open `.mpart` file. Each field ID identifies one typed array. Position `i` in every array belongs to the same input row. The writer validates the complete batch against the embedded [schema](01-schema.md) before publishing any rows.
 
@@ -21,6 +17,14 @@ The writer splits all columns at common row boundaries, writes raw pages and pub
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Experimental | Submit aligned typed columns as one synchronous partition batch. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+[Partition](../../src/engine.rs) validates all borrowed fragments and publishes one raw batch. The [encoder](../../src/engine/data/pages.rs) merges validity bits, rebases variable offsets and writes one page per column in fragment order. A NULL has zero fixed bytes or an empty variable range. Splitting the input does not change the encoded bytes or the two size limits. Up to 64 MiB of variable input counts even at NULL positions. The independent 64 MiB encoded limit includes the directory and excludes discarded NULL data.
+
+Validation precedes access and quota checks. Encoding runs outside the publication lock. Publication rechecks access and quota against the latest state. Invalid or rejected input leaves the previous root intact.
+
+Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

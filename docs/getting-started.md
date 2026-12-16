@@ -1,0 +1,108 @@
+# Getting Started
+
+[MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
+
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.0.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+
+## Before you start
+
+Use Rust 1.100 or later with a native C compiler. The repository pins Rust 1.100.1. Choose an existing directory on local APFS on macOS or ext4 on Linux. The writer checks the filesystem. The [verification record](stages/1.0.0.md#local-verification) describes which machines have actually run the tests.
+
+Use a new file name for each example. Creation never replaces an existing file. Only a writer that has released its handle can be followed by an independent reader or CLI inspection.
+
+## Try the repository example
+
+From the repository root, run these commands in order.
+
+```sh
+cargo run --locked --example durable -- trades.mpart
+cargo run --locked --bin mpblaze -- inspect trades.mpart
+cargo run --locked --bin mpblaze -- check trades.mpart
+```
+
+The [example](../clients/rust/examples/durable.rs) first commits two rows with ID 7. It streams that snapshot, then writes two columns containing IDs 9 and 3. The first snapshot still sees two rows. After reopening, the program prints four rows sorted by trade ID.
+
+```text
+[[U64(3), I64(92)], [U64(7), I64(100)], [U64(7), I64(105)], [U64(9), I64(111)]]
+```
+
+Both commands report partition 7, generation 2 and four rows. `inspect` reads metadata. `check` also reads and verifies the committed data. For this fresh example both should exit successfully. Keep the file if you want to explore it. To repeat the example, use a fresh name in all three commands.
+
+## Use the library in your own application
+
+In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
+
+```toml
+mpblaze-base = "=1.0.0"
+```
+
+For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
+
+Put this complete program in `src/main.rs`. The price is an integer number of ticks. Field IDs stay fixed across opens. The application supplies the same table ID, partition number and schema every time.
+
+```rust
+use mpblaze_base::{
+    Result,
+    accelerators::{FileFactory, FileOptions},
+    concurrency::Snapshots,
+    engine::{Cell, Local},
+    query::{Query, Reader},
+    schema::{DataType, Direction, Field, Record, SortKey},
+    write::{Batch, Writer},
+};
+use std::path::Path;
+
+fn main() -> Result<()> {
+    let path = Path::new("first-trades.mpart");
+    let field = |id, name: &str, ty: &str| Field {
+        id,
+        name: name.into(),
+        data_type: DataType { name: ty.into(), parameters: vec![] },
+        nullable: false,
+        codecs: vec![],
+        historical_default: None,
+    };
+    let schema = Record {
+        name: "Trade".into(),
+        version: 1,
+        fields: vec![field(1, "trade_id", "u64"), field(2, "price_ticks", "i64")],
+        key_fields: vec![1],
+        sort_key: vec![SortKey { field: 1, direction: Direction::Ascending }],
+        revision_field: None,
+        schema_hash: vec![],
+        contract_hash: vec![],
+    };
+    let mut options = FileOptions::append_only([42; 16], 7, schema);
+    {
+        let file = Local.create_file(path, &options)?;
+        let ticket = file.accept(Batch::durable(vec![
+            vec![Cell::U64(9), Cell::I64(111)],
+            vec![Cell::U64(3), Cell::I64(92)],
+        ]))?;
+        let progress = file.barrier(ticket)?;
+        assert_eq!(progress.durable_through, Some(ticket));
+    } // Dropping the writer releases the lock.
+
+    options.storage.read_only = true;
+    let file = Local.open_file(path, &options)?;
+    let guard = file.snapshot()?;
+    let query = Query::all(file.schema());
+    let rows = file.read(&guard, &query)?.collect::<Result<Vec<_>>>()?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], vec![Cell::U64(3), Cell::I64(92)]);
+    println!("{rows:?}");
+    Ok(())
+}
+```
+
+Run `cargo run` from your application directory. Expect `[[U64(3), I64(92)], [U64(9), I64(111)]]`. Both rows belong to one commit. Reading returns ID 3 first because the schema orders by field 1.
+
+For later runs, replace `Local.create_file(path, &options)?` with `Local.open_file(path, &options)?` in the writer block. Adjust the expected row count if you append again. Repeating the same write adds duplicates. To read without appending, remove the writer block and keep the read-only open.
+
+## Where to go next
+
+- [Write typed columns](user-guide.md#write-rows-or-columns) to avoid constructing one vector per input row.
+- [Choose a read path](user-guide.md#choose-a-read-path) based on input order, memory and when you can handle errors.
+- [Diagnose an error](user-guide.md#troubleshooting) before retrying a failed write.
+
+Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.

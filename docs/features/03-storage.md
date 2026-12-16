@@ -6,10 +6,11 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.0.0](../stages/1.0.0.md) | Planned | Read and write by offset and report available persistence guarantees. |
 | [1.8.0](../stages/1.8.0.md) | Planned | Permit read-only mappings of sealed files on qualified profiles. |
 | [1.10.0](../stages/1.10.0.md) | Planned | Qualify aligned direct reads with bounded prefetch. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Gate coordinated ownership on qualified storage capabilities. |
+
+## Design and usage
 
 ### Select a backend
 
@@ -44,6 +45,12 @@ Qualify APFS, NTFS and ext4 separately for locking, ordering, metadata persisten
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Experimental | Read and write by offset and report available persistence guarantees. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+[LocalFs](../../src/engine/disk/local.rs) selects positioned I/O for Auto and Positioned. A strict writable handle checks the parent and file, takes an exclusive lock and requires local APFS or Linux ext4. Only macOS/APFS was exercised. The [failure tests](../../src/engine/disk/tests.rs) include partial I/O.
+
+Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

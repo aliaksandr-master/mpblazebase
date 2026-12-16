@@ -1,6 +1,22 @@
 # MPBlazeBase
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. This repository contains [designs](docs/index.md) and [Rust interfaces](src/lib.rs). No runtime has shipped.
+[Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
+
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides synchronous append-only storage. Version 1.0.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+
+## Try it locally
+
+On a supported local filesystem, choose a new path in an existing directory. The [example](clients/rust/examples/durable.rs) writes rows and columns, checks both snapshots and reopens the file.
+
+```sh
+cargo run --locked --example durable -- trades.mpart
+cargo run --locked --bin mpblaze -- inspect trades.mpart
+cargo run --locked --bin mpblaze -- check trades.mpart
+```
+
+The example refuses to replace an existing file. Opening the file and running `inspect` validate the roots and positional descriptor without reading data pages. Use `check` to verify the complete committed prefix. Both diagnostic commands take a shared lock and leave the file unchanged. Run `make check` and `make coverage` with the locked dependencies, cargo-deny, cargo-llvm-cov and LLVM tools available locally.
+
+For ordered input, [stream batches](docs/features/32-batch-reader.md) from a pinned snapshot. Use `prepare_ordered` once per guard to establish physical order. The stream can report errors after earlier batches. The default scans still verify the complete prefix before returning data.
 
 ## Release stages
 
@@ -8,7 +24,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 
 | Stage | What the application can do | Target | Status |
 | --- | --- | --- | --- |
-| [Durable storage](docs/stages/1.0.0.md) | Create, append, sync, reopen and scan a typed partition from Rust. | 1.0.0 | ⚪ Planned |
+| [Durable storage](docs/stages/1.0.0.md) | Create, append, sync, reopen and scan a typed partition from Rust. | 1.0.0 | 🟡 Experimental |
 | [Table routing](docs/stages/1.1.0.md) | Route records to partition files using a generated TOML configuration. | 1.1.0 | ⚪ Planned |
 | [Selective access](docs/stages/1.2.0.md) | Find keys and ranges without decoding every column or sorting ordered input twice. | 1.2.0 | ⚪ Planned |
 | [Compression](docs/stages/1.3.0.md) | Compress independent pages and adapt their size to the data. | 1.3.0 | ⚪ Planned |
@@ -34,14 +50,14 @@ The first target introduces the capability. Each feature page tracks later exten
 
 | Feature | Description | First target | Implementation status |
 | --- | --- | --- | --- |
-| [Typed records and schemas](docs/features/01-schema.md) | Define field IDs, types, keys, version order and the schema fingerprint. | 1.0.0 | ⚪ Planned |
-| [Storage profiles](docs/features/03-storage.md) | Select buffered, mapped or direct I/O from verified filesystem capabilities. | 1.0.0 | ⚪ Planned |
-| [Columnar pages and codecs](docs/features/04-layout.md) | Store typed columns in independently encoded pages with extensible codec chains. | 1.0.0 | ⚪ Planned |
-| [Atomic commits and recovery](docs/features/05-commit.md) | Publish copy-on-write roots and recover the last durable partition snapshot. | 1.0.0 | ⚪ Planned |
-| [Buffered and batch writes](docs/features/06-write.md) | Submit ordered or unordered batches with explicit acceptance and durability guarantees. | 1.0.0 | ⚪ Planned |
-| [Administration and CLI](docs/features/19-maintenance.md) | Inspect, verify, synchronize, optimize and rebuild tables through one control surface. | 1.0.0 | ⚪ Planned |
-| [Native columnar insert](docs/features/22-columnar-insert.md) | Write typed columns directly while preserving nulls, offsets and buffer ownership. | 1.0.0 | ⚪ Planned |
-| [Columnar batch reader](docs/features/32-batch-reader.md) | Read projected batches under a pinned snapshot without building individual rows. | 1.0.0 | ⚪ Planned |
+| [Typed records and schemas](docs/features/01-schema.md) | Define field IDs, types, keys, version order and the schema fingerprint. | 1.0.0 | 🟡 Experimental |
+| [Storage profiles](docs/features/03-storage.md) | Select buffered, mapped or direct I/O from verified filesystem capabilities. | 1.0.0 | 🟡 Experimental |
+| [Columnar pages and codecs](docs/features/04-layout.md) | Store typed columns in independently encoded pages with extensible codec chains. | 1.0.0 | 🟡 Experimental |
+| [Atomic commits and recovery](docs/features/05-commit.md) | Publish copy-on-write roots and recover the last durable partition snapshot. | 1.0.0 | 🟡 Experimental |
+| [Buffered and batch writes](docs/features/06-write.md) | Submit ordered or unordered batches with explicit acceptance and durability guarantees. | 1.0.0 | 🟡 Experimental |
+| [Administration and CLI](docs/features/19-maintenance.md) | Inspect, verify, synchronize, optimize and rebuild tables through one control surface. | 1.0.0 | 🟡 Experimental |
+| [Native columnar insert](docs/features/22-columnar-insert.md) | Write typed columns directly while preserving nulls, offsets and buffer ownership. | 1.0.0 | 🟡 Experimental |
+| [Columnar batch reader](docs/features/32-batch-reader.md) | Read full-schema batches and stream physically ordered snapshots. | 1.0.0 | 🟡 Experimental |
 | [Partition files and routing](docs/features/02-partition.md) | Route each key to one self-contained file through a deterministic path template. | 1.1.0 | ⚪ Planned |
 | [Table configuration](docs/features/12-configuration.md) | Generate and reload a portable TOML contract for the table and its views. | 1.1.0 | ⚪ Planned |
 | [Indexed scans and filtering](docs/features/09-scan.md) | Skip irrelevant ranges and decode only the columns needed by a query. | 1.2.0 | ⚪ Planned |

@@ -15,7 +15,7 @@ approved_on:
 <!-- codeit-doc:section metadata -->
 ## Metadata
 
-Design draft for application and library developers. The [roadmap](../../README.md) groups usable releases above a feature catalog. All runtime capabilities are planned.
+Design draft for application and library developers. The [roadmap](../../README.md) groups usable releases above a feature catalog. The [first local workflow](../stages/1.0.0.md) is experimental.
 
 <!-- codeit-doc:section declaration -->
 ## Declaration

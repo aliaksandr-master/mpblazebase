@@ -6,10 +6,11 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.0.0](../stages/1.0.0.md) | Planned | Require an exact descriptor match when opening a single append-only file. |
 | [1.1.0](../stages/1.1.0.md) | Planned | Bind routing to immutable key fields in the table contract. |
 | [1.5.0](../stages/1.5.0.md) | Planned | Opt in to a revision field and replacement order. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Validate additive changes against the fields each reader needs. |
+
+## Design and usage
 
 ### Define a record before creating a file
 
@@ -37,6 +38,12 @@ A Rust derive can emit a static descriptor, key comparator and borrowed column a
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Experimental | Require an exact descriptor match when opening a single append-only file. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+Use `FileOptions::append_only` with nonzero schema version. Pass empty fingerprints to derive both from the canonical descriptor, or supply matching BLAKE3 digests. Null identity, duplicate fields and incompatible reopen fail. The [positional descriptor](../../src/engine/metadata/wire.rs) uses numeric type tags and field IDs. User-defined record and field names occur once in the trailing UTF-8 pool. See [validation](../../src/engine/metadata.rs).
+
+Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.
