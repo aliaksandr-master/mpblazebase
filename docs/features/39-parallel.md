@@ -1,0 +1,27 @@
+# Parallel scans
+
+[Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.10.0](../stages/1.10.0.md) | Planned | Divide a pinned scan among bounded workers and merge results in query order. |
+
+A coordinator pins one snapshot and assigns disjoint output ranges to workers. Every worker reads all contributors needed for its range, including overlapping runs. Append-only scans return each original row exactly once even when several rows share a key. In replacing mode, if a key has versions in multiple tasks, a common resolution step must establish its winner before filtering mutable fields. A serial plan remains available when safe boundaries are unavailable.
+
+Suppose one worker produces times `[2, 8]` and another produces `[1, 7]`. An ascending query with limit three returns `[1, 2, 7]`, independent of completion order. The coordinator uses the full comparator and applies the global limit after merging.
+
+The worker cap bounds concurrency. Bounded result queues prevent a slow consumer from accumulating unlimited batches. A worker failure terminates the scan with an error. Cancellation releases outstanding work and [snapshot guards](07-concurrency.md) once active reads finish.
+
+## Acceptance checks
+
+- Split two distinct append-only records with the same key between workers. Both must survive once.
+- Vary worker counts and completion order and compare output with the serial plan.
+- Exercise overlapping replacements, a worker error and early cursor destruction under queue pressure.
+
+## Implemented behavior
+
+None yet.
+
+Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.

@@ -1,0 +1,23 @@
+# Private design notes, research and original papers
+docs_*
+/reports/
+/research_notes/
+
+# Rust build output and local storage
+/target/
+**/*.rs.bk
+*.mpart
+
+# Local tooling, credentials and editor state
+/.claude/
+/.claude/issue/
+/.codex/
+/.gemini/
+/.idea/
+/.vscode/
+.tmp
+.var
+.DS_Store
+.env*
+dotenv*
+*.pem

@@ -1,0 +1,41 @@
+# Concurrent Rust access
+
+[Rust contract](../../src/concurrency.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.4.0](../stages/1.4.0.md) | Planned | Share pinned snapshots and bounded submission queues across sync and async producers. |
+| [1.7.0](../stages/1.7.0.md) | Planned | Protect readers while background rewrites publish new generations. |
+| [1.16.0](../stages/1.16.0.md) | Planned | Extend ownership and pin protection to coordinated processes. |
+
+### Read while producers are active
+
+Acquire a guard with `Snapshots::snapshot()`. Record `partition()`, `generation()` and `visible_through()`. Start a scan of keys 1 and 2. After reading 1, let a second producer publish key 3. Finish the first iterator with just 2. A new guard includes 3. Passing the first guard to a different partition fails with `InvalidSnapshot`.
+
+Many producers can prepare and submit batches while a single partition owner orders publication. CAS protects state transitions and reservations. An atomic immutable snapshot gives readers a stable generation. Bounded queues apply backpressure in bytes and reserve capacity for progress.
+
+Synchronous scans return an iterator. The async interface exposes futures and a polled stream that registers a waker when pending. Use bounded workers for blocking filesystem calls or a native completion backend when qualified. Never block an executor in a poll method. No runtime is mandatory.
+
+### Bound outstanding work
+
+With a queue budget of 1024 bytes and 800 bytes already reserved, another 400-byte reservation cannot enter yet. A nonblocking request reports `Backpressure`. Let the owner drain, then retry admission. Existing tickets and their barriers must still make progress.
+
+Capture the accepted prefix when calling async `force_sync()`, even if the future is polled later. Dropping the future releases waiter resources while accepted work continues.
+
+Readers pin their generation. Compaction may build output concurrently, then validate its inputs against the current root before publication. Old pages stay protected while readers or recovery roots reference them. See [compaction](10-compaction.md) and [processes](20-processes.md).
+
+Compare per-producer rings with sharded multi-producer queues. Use compare-and-swap on reservations and publication descriptors where it reduces contention. Pair atomic publication with safe lifetime management. Prevent ABA by tracking generations and delaying reuse. Scheduling, filesystem barriers and admission under pressure may block. Do not promise lock-free storage.
+
+## Acceptance checks
+
+- Delay ticket 1 and complete ticket 2. Capture a barrier, then admit 3 before polling. The barrier waits for 1 and 2 and can finish without 3.
+- Saturate the queue and cancel waits. Verify bounded memory, wakeups after capacity returns and unchanged admitted payloads.
+- Replay the same history through an iterator and a polled stream at the same guard. Verify identical rows and errors.
+
+## Implemented behavior
+
+None yet.
+
+Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.

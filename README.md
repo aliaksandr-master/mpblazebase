@@ -1,0 +1,80 @@
+# MPBlazeBase
+
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. This repository contains [designs](docs/index.md) and [Rust interfaces](src/lib.rs). No runtime has shipped.
+
+## Release stages
+
+Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
+
+| Stage | What the application can do | Target | Status |
+| --- | --- | --- | --- |
+| [Durable storage](docs/stages/1.0.0.md) | Create, append, sync, reopen and scan a typed partition from Rust. | 1.0.0 | ⚪ Planned |
+| [Table routing](docs/stages/1.1.0.md) | Route records to partition files using a generated TOML configuration. | 1.1.0 | ⚪ Planned |
+| [Selective access](docs/stages/1.2.0.md) | Find keys and ranges without decoding every column or sorting ordered input twice. | 1.2.0 | ⚪ Planned |
+| [Compression](docs/stages/1.3.0.md) | Compress independent pages and adapt their size to the data. | 1.3.0 | ⚪ Planned |
+| [Concurrent ingestion](docs/stages/1.4.0.md) | Accept buffered and asynchronous batches with bounded memory and durable retries. | 1.4.0 | ⚪ Planned |
+| [Key replacement](docs/stages/1.5.0.md) | Read one winning record per key on tables that opt into replacement. | 1.5.0 | ⚪ Planned |
+| [Conditional mutations](docs/stages/1.6.0.md) | Patch records and delete individual keys or key intervals safely. | 1.6.0 | ⚪ Planned |
+| [Online compaction](docs/stages/1.7.0.md) | Reclaim space inside the partition while readers and appenders continue. | 1.7.0 | ⚪ Planned |
+| [Sealed partitions](docs/stages/1.8.0.md) | Finalize historical data as verified read-only partitions. | 1.8.0 | ⚪ Planned |
+| [Alternative access paths](docs/stages/1.9.0.md) | Search a second sort order and skip work for repeated filters and Top-N queries. | 1.9.0 | ⚪ Planned |
+| [Vectorized scans](docs/stages/1.10.0.md) | Run parallel scans and vector kernels with bounded prefetch and scalar fallback. | 1.10.0 | ⚪ Planned |
+| [Parameterized views](docs/stages/1.11.0.md) | Bind reusable named filters and projections from TOML. | 1.11.0 | ⚪ Planned |
+| [Streaming aggregates](docs/stages/1.12.0.md) | Compute counts, totals and ordered aggregates while scanning visible rows. | 1.12.0 | ⚪ Planned |
+| [Compiled views](docs/stages/1.13.0.md) | Generate typed Rust functions for selected row and aggregate views. | 1.13.0 | ⚪ Planned |
+| [Materialized results](docs/stages/1.14.0.md) | Reuse valid aggregate states and recompute only affected groups. | 1.14.0 | ⚪ Planned |
+| [Schema evolution](docs/stages/1.15.0.md) | Add compatible fields online and rebuild incompatible tables explicitly. | 1.15.0 | ⚪ Planned |
+| [Coordinated writers](docs/stages/1.16.0.md) | Submit writes from multiple processes through one fenced partition owner. | 1.16.0 | ⚪ Planned |
+| [Python client](docs/stages/1.17.0.md) | Use the shared storage and query contracts from Python in this repository. | 1.17.0 | ⚪ Planned |
+| [Node.js client](docs/stages/1.18.0.md) | Read and write the same partition from Node.js without numeric precision loss. | 1.18.0 | ⚪ Planned |
+
+## Features
+
+The first target introduces the capability. Each feature page tracks later extensions and [implementation evidence](docs/compatibility.md#recording-progress).
+
+| Feature | Description | First target | Implementation status |
+| --- | --- | --- | --- |
+| [Typed records and schemas](docs/features/01-schema.md) | Define field IDs, types, keys, version order and the schema fingerprint. | 1.0.0 | ⚪ Planned |
+| [Storage profiles](docs/features/03-storage.md) | Select buffered, mapped or direct I/O from verified filesystem capabilities. | 1.0.0 | ⚪ Planned |
+| [Columnar pages and codecs](docs/features/04-layout.md) | Store typed columns in independently encoded pages with extensible codec chains. | 1.0.0 | ⚪ Planned |
+| [Atomic commits and recovery](docs/features/05-commit.md) | Publish copy-on-write roots and recover the last durable partition snapshot. | 1.0.0 | ⚪ Planned |
+| [Buffered and batch writes](docs/features/06-write.md) | Submit ordered or unordered batches with explicit acceptance and durability guarantees. | 1.0.0 | ⚪ Planned |
+| [Administration and CLI](docs/features/19-maintenance.md) | Inspect, verify, synchronize, optimize and rebuild tables through one control surface. | 1.0.0 | ⚪ Planned |
+| [Native columnar insert](docs/features/22-columnar-insert.md) | Write typed columns directly while preserving nulls, offsets and buffer ownership. | 1.0.0 | ⚪ Planned |
+| [Columnar batch reader](docs/features/32-batch-reader.md) | Read projected batches under a pinned snapshot without building individual rows. | 1.0.0 | ⚪ Planned |
+| [Partition files and routing](docs/features/02-partition.md) | Route each key to one self-contained file through a deterministic path template. | 1.1.0 | ⚪ Planned |
+| [Table configuration](docs/features/12-configuration.md) | Generate and reload a portable TOML contract for the table and its views. | 1.1.0 | ⚪ Planned |
+| [Indexed scans and filtering](docs/features/09-scan.md) | Skip irrelevant ranges and decode only the columns needed by a query. | 1.2.0 | ⚪ Planned |
+| [Pre-sorted insert](docs/features/23-sorted-insert.md) | Validate an ordered batch and skip a redundant sort. | 1.2.0 | ⚪ Planned |
+| [Ordered append fast path](docs/features/25-append-path.md) | Extend a sorted run when the incoming key range follows its current end. | 1.2.0 | ⚪ Planned |
+| [Selection vectors](docs/features/33-selection.md) | Pass surviving row positions between filters and operators without copying payloads. | 1.2.0 | ⚪ Planned |
+| [Page offset index](docs/features/34-page-index.md) | Locate pages of projected columns from selected physical row positions. | 1.2.0 | ⚪ Planned |
+| [MultiGet](docs/features/36-multiget.md) | Resolve many keys in one snapshot and return results in caller order. | 1.2.0 | ⚪ Planned |
+| [Adaptive granularity](docs/features/24-granularity.md) | Choose row group boundaries using row counts and uncompressed byte estimates. | 1.3.0 | ⚪ Planned |
+| [Sparse serialization](docs/features/28-sparse.md) | Store exceptions to a repeated default while preserving explicit nulls. | 1.3.0 | ⚪ Planned |
+| [Adaptive codec selection](docs/features/31-adaptive-codecs.md) | Choose a permitted encoding per page using measured size and CPU budgets. | 1.3.0 | ⚪ Planned |
+| [Concurrent Rust access](docs/features/07-concurrency.md) | Share immutable snapshots and bound writer queues across sync and async APIs. | 1.4.0 | ⚪ Planned |
+| [Out-of-order buffering](docs/features/26-reorder.md) | Reorder bounded input and route late rows to separate runs without dropping them. | 1.4.0 | ⚪ Planned |
+| [Batch deduplication](docs/features/27-retry.md) | Recognize retries of the same durable batch within an explicit retention window. | 1.4.0 | ⚪ Planned |
+| [Versioned updates and deletes](docs/features/08-mutations.md) | Resolve replacements, conditional patches and deletes by key and version. | 1.5.0 | ⚪ Planned |
+| [Range deletes](docs/features/30-range-delete.md) | Hide older versions in a half-open key interval with one versioned marker. | 1.6.0 | ⚪ Planned |
+| [Online compaction](docs/features/10-compaction.md) | Merge covered ranges while preserving concurrent writes and pinned snapshots. | 1.7.0 | ⚪ Planned |
+| [Write amplification control](docs/features/29-amplification.md) | Budget maintenance traffic and report physical work per logical byte. | 1.7.0 | ⚪ Planned |
+| [Vertical compaction](docs/features/42-vertical.md) | Resolve winners once and merge wide records one column group at a time. | 1.7.0 | ⚪ Planned |
+| [Partition sealing](docs/features/11-seal.md) | Finalize immutable partitions with exact statistics and verified content hashes. | 1.8.0 | ⚪ Planned |
+| [Lightweight projections](docs/features/35-projections.md) | Search alternative sort orders through generation-bound row references. | 1.9.0 | ⚪ Planned |
+| [Query condition cache](docs/features/37-condition-cache.md) | Reuse proven negative filter results for unchanged ranges. | 1.9.0 | ⚪ Planned |
+| [Dynamic Top-N pruning](docs/features/38-top-n.md) | Skip ranges that cannot beat the current result threshold. | 1.9.0 | ⚪ Planned |
+| [SIMD kernels](docs/features/14-kernels.md) | Select vectorized kernels per CPU while preserving scalar results and file portability. | 1.10.0 | ⚪ Planned |
+| [Parallel scans](docs/features/39-parallel.md) | Split a snapshot into independent ranges and merge results in requested order. | 1.10.0 | ⚪ Planned |
+| [Compressed execution](docs/features/40-encoded.md) | Run compatible operations on encoded columns with a decoded fallback. | 1.10.0 | ⚪ Planned |
+| [Adaptive prefetch](docs/features/41-prefetch.md) | Schedule bounded reads using observed access patterns and cancellation. | 1.10.0 | ⚪ Planned |
+| [Parameterized views](docs/features/15-views.md) | Bind typed parameters and share optimized query plans across readers. | 1.11.0 | ⚪ Planned |
+| [Aggregate views](docs/features/16-aggregates.md) | Fuse filters and mergeable aggregates with exact visibility and defined numeric semantics. | 1.12.0 | ⚪ Planned |
+| [Ahead-of-time compilation](docs/features/17-codegen.md) | Generate typed Rust functions for regular and aggregate views from TOML. | 1.13.0 | ⚪ Planned |
+| [Materialized results](docs/features/18-materialization.md) | Reuse validated aggregate states and recompute only affected groups when safe. | 1.14.0 | ⚪ Planned |
+| [Schema evolution](docs/features/13-migration.md) | Keep compatible readers running across additive changes and plan explicit rebuilds. | 1.15.0 | ⚪ Planned |
+| [Multi-process coordination](docs/features/20-processes.md) | Enable coordinated writers only on explicitly qualified storage profiles. | 1.16.0 | ⚪ Planned |
+| [Language bindings](docs/features/21-bindings.md) | Expose the same Rust plans to Python and Node.js without losing numeric precision. | 1.17.0 | ⚪ Planned |
+
+**Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable

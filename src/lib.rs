@@ -1,0 +1,95 @@
+//! Contracts for an embedded, partitioned analytical storage engine.
+//!
+//! This crate defines interfaces only. It does not provide an engine.
+
+/// Stable identifier for a partition.
+pub type PartitionId = u64;
+/// A sequence assigned when a write becomes committed.
+pub type CommitSeq = u64;
+/// An accepted write ticket, ordered within its partition.
+pub type Ticket = u64;
+/// Encoded application key.
+pub type Key = Vec<u8>;
+/// Encoded application value.
+pub type Value = Vec<u8>;
+/// Classifiable contract failures for Rust callers and adapters.
+#[non_exhaustive]
+pub enum Error {
+    InvalidSchema,
+    ContractMismatch,
+    Unsupported,
+    Corrupt,
+    Conflict,
+    Backpressure,
+    OutOfSpace,
+    Sealed,
+    StaleOwner,
+    InvalidSnapshot,
+    UnknownOutcome,
+    Io(std::io::Error),
+}
+/// Result returned by implementation interfaces.
+pub type Result<T> = core::result::Result<T, Error>;
+
+/// Schema contracts.
+pub mod schema;
+
+/// Partition contracts.
+pub mod partition;
+
+/// Storage contracts.
+pub mod storage;
+
+/// Layout contracts.
+pub mod layout;
+
+/// Commit contracts.
+pub mod commit;
+
+/// Write contracts.
+pub mod write;
+
+/// Concurrency contracts.
+pub mod concurrency;
+
+/// Mutation contracts.
+pub mod mutation;
+
+/// Query contracts.
+pub mod query;
+
+/// Compaction contracts.
+pub mod compaction;
+
+/// Config contracts.
+pub mod config;
+
+/// Migration contracts.
+pub mod migration;
+
+/// Kernels contracts.
+pub mod kernels;
+
+/// Views contracts.
+pub mod views;
+
+/// Aggregate contracts.
+pub mod aggregate;
+
+/// Codegen contracts.
+pub mod codegen;
+
+/// Materialization contracts.
+pub mod materialization;
+
+/// Maintenance contracts.
+pub mod maintenance;
+
+/// Process contracts.
+pub mod process;
+
+/// Bindings contracts.
+pub mod bindings;
+
+/// Single-file core and optional execution contracts.
+pub mod accelerators;

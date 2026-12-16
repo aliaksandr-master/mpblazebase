@@ -1,0 +1,36 @@
+# Partition sealing
+
+[Rust contract](../../src/partition.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.8.0](../stages/1.8.0.md) | Planned | Close admission, drain writes and durably publish a verified immutable partition. |
+| [1.14.0](../stages/1.14.0.md) | Planned | Build selected aggregate states during finalization. |
+
+### Finish one trading day
+
+Call `Control::seal` for the partition after admitting the final trade. If the accepted tickets end at 37, the finalizer must account for every ticket through 37. A new write during draining is refused. After success, reopen through `Table::sealed_partition`, check the content hash and scan using a read-only guard.
+
+Sealing transitions OPEN to SEALING, rejects new writes and waits for the accepted ticket prefix. The durable root records progress so finalization can resume after interruption. Stale writers must not reopen an already sealed generation.
+
+Build sorted non-overlapping ranges. Preserve all append-only rows, including duplicates. In replacing mode keep the single visible winner per key and discard deletion barriers only when finality makes this safe. Compute exact statistics, verify canonical contents and publish SEALED. See [mutations](08-mutations.md) and [materialization](18-materialization.md).
+
+### Resume after interruption
+
+Store the closed bit in the checksummed root together with lifecycle state. A stale writer must recheck generation and state at publication. Publish SEALING only after all accepted work is durable, or include durable evidence sufficient to resume it. A failure before that transition can leave OPEN.
+
+The final pass can choose larger pages, stronger compression, dense static indexes and precomputed aggregates. Verify a content digest over canonical logical rows separately from structural checksums. The sealed fast path still validates the file identity and format. Late arrivals require an application policy outside the sealed file.
+
+## Acceptance checks
+
+- Seal two append-only copies of key 42. The exact count remains two. For two versions under replacing mode, the count is one.
+- Crash before durable SEALING, while building output and after durable SEALED. Verify OPEN where no transition persisted, resumable SEALING or verified SEALED respectively.
+- Attempt a stale publication, a late append and a writable reopen. None may modify the sealed generation. Recompute the digest independently.
+
+## Implemented behavior
+
+None yet.
+
+Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.

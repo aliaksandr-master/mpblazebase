@@ -1,0 +1,49 @@
+# Storage profiles
+
+[Rust contract](../../src/storage.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Planned | Read and write by offset and report available persistence guarantees. |
+| [1.8.0](../stages/1.8.0.md) | Planned | Permit read-only mappings of sealed files on qualified profiles. |
+| [1.10.0](../stages/1.10.0.md) | Planned | Qualify aligned direct reads with bounded prefetch. |
+| [1.16.0](../stages/1.16.0.md) | Planned | Gate coordinated ownership on qualified storage capabilities. |
+
+### Select a backend
+
+Request `FilesystemFactory::capabilities` for `trades.mpart`, then open with `Access::Positioned` or `Access::Auto`. For a backend qualified only for positioned reads, automatic read-only open reports `Positioned` and its reason. An explicit `Direct` request returns `Unsupported`. Refuse a strict writer if its publication barriers are unavailable.
+
+To fetch a 64-byte block at offset 4096, a first `read_at` returning 40 bytes leaves 24 bytes at offset 4136. Continue until complete. A zero-byte read before the end of the declared block is an error. Check offset arithmetic and file bounds before allocating.
+
+A partition file holds schema metadata, data and index pages, a segment directory, free space information and two root slots. Pages use an explicit versioned little-endian encoding with lengths and offsets. Raw Rust structure layouts are not an on-disk format.
+
+New data is written directly as readable blocks. Normal operation has no separate WAL and ordinary compaction does not require a second data file. Page allocation must avoid live snapshots, background jobs and valid recovery roots. A free suffix may be truncated only when safe.
+
+Checksums detect corruption. They do not reconstruct lost data. Recovery selects a valid durable root and rejects ambiguous corruption with an explicit error. See [commit](05-commit.md).
+
+### Access policy
+
+Mapped and direct modes are conditional design options. Their presence in the enum does not imply support in the first release.
+
+| Request | Proposed behavior |
+| --- | --- |
+| Auto | Start with buffered positioned reads. Consider a faster qualified path per file and workload. |
+| Mmap | Pin immutable extents and forbid truncation or reuse under a mapping. Prefer sealed files. |
+| Direct | Check alignment, sizes and cache coherence. Reject unsupported explicit requests. |
+| Positioned | Read exact offsets, handle short reads and bound prefetch. Use a portable backend for unknown filesystems. |
+
+Qualify APFS, NTFS and ext4 separately for locking, ordering, metadata persistence and truncation. NFS does not imply a universal ban on mapping. Mapping availability alone says little about cross-client coherence. Default unqualified network storage to validated immutable reads. Report the selected mode and reason. Auto tuning may change buffering and group sizes without weakening requested durability.
+
+## Acceptance checks
+
+- Simulate short reads followed by completion and by premature EOF. Return the exact block in the first case and an error in the second.
+- Remove a required sync capability. Verify that strict creation fails without downgrading the request.
+- Interrupt a root update and reopen the previous valid generation. Verify that read-only inspection never changes file length.
+
+## Implemented behavior
+
+None yet.
+
+Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.

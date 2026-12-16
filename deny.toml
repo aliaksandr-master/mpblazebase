@@ -1,0 +1,11 @@
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# The root package has publish = false and no license grant yet.
+[licenses.private]
+ignore = true

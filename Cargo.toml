@@ -1,0 +1,36 @@
+[package]
+name = "mpblaze-base"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/aliaksandr-master/mpblazebase"
+publish = false
+description = "Interfaces for a partitioned analytical storage engine"
+readme = "README.md"
+
+[lib]
+name = "mpblaze_base"
+
+[workspace]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unknown_lints = "deny"
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[lints]
+workspace = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

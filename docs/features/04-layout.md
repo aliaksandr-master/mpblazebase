@@ -1,0 +1,44 @@
+# Columnar pages and codecs
+
+[Rust contract](../../src/layout.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Planned | Store raw column pages with checksums and bounded offsets. |
+| [1.2.0](../stages/1.2.0.md) | Planned | Add per-group statistics and optional indexes for pruning. |
+| [1.3.0](../stages/1.3.0.md) | Planned | Select reversible transforms and compression per page. |
+| [1.6.0](../stages/1.6.0.md) | Planned | Record mutation coverage and invalidate affected summaries. |
+
+### Follow a batch into a page
+
+Write `(id, price)` rows `(1, 120)`, `(2, NULL)`, `(3, 90)` with a nullable price. The [columnar input](../../src/accelerators.rs) supplies IDs `[1, 2, 3]`, price validity byte `0b00000101` and physical values `[120, 0, 90]`. The middle value is ignored. A sparse encoding may omit that placeholder on disk when supported. Reading price must reconstruct `[120, NULL, 90]`. A projection that omits price can skip its payload when no predicate or visibility check needs it.
+
+Data blocks carry independently readable column data. Segment metadata identifies key ranges, schema generation and relevant statistics. The allocator coordinates append reservations and reusable regions, including space reserved for compaction output.
+
+Choose a codec chain for a compatible field only when every intended reader can decode it. A reader with the original raw profile must reject a mandatory new codec it cannot decode. Opening an existing file must not enable such a codec implicitly.
+
+### Encoding pipeline
+
+Split a segment into row groups. Store a presence bitmap, dense values or checked variable-length offsets, and per-page descriptors. Candidate transforms include delta and double delta for times, XOR for floating-point streams, dictionary or run-length encoding for repeats and bit packing for narrow ranges. Follow with optional LZ4 or Zstandard compression. Record the ordered chain, versions, parameters and original length. Decode in reverse under a configured output limit. A raw page is valid when compression expands data.
+
+Store a sparse sort index, min/max and null counts per group. Optional Bloom filters can reject absent keys. Verify index integrity before trusting a negative result. Skip unknown optional accelerators, reject an unavailable required decoder.
+
+### Coverage after changes
+
+Clean segments represent resolved rows over their declared ranges. Delta segments carry updates and deletes. Group and column change scopes, plus per-range watermarks, determine whether cached filters and aggregates are still valid. An append can invalidate either even after compaction. See [mutations](08-mutations.md) and [compaction](10-compaction.md).
+
+For example, a new price of 140 following a recorded maximum of 120 prevents pruning the whole range for `price > 130` until the new contribution is accounted for.
+
+## Acceptance checks
+
+- Round-trip empty, all-null and mixed groups through raw and supported compressed paths. Compare values, positions and validity.
+- Corrupt an offset, checksum or declared decoded length. Reject the page without exceeding the output budget.
+- Disable an optional index and repeat the price query after a late append. Both scans must find 140.
+
+## Implemented behavior
+
+None yet.
+
+Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.

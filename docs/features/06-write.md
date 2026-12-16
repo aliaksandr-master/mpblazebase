@@ -1,0 +1,48 @@
+# Buffered and batch writes
+
+[Rust contract](../../src/write.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Planned | Accept ordered synchronous append batches and wait for durable completion. |
+| [1.4.0](../stages/1.4.0.md) | Planned | Add bounded buffering, unordered admission, async waits and identified retries. |
+| [1.5.0](../stages/1.5.0.md) | Planned | Allow full replacements only under an explicit replacing contract. |
+| [1.6.0](../stages/1.6.0.md) | Planned | Validate conditional operations as one partition batch. |
+
+### Submit and confirm a batch
+
+Open `trades.mpart` for writing. Build an ordered `Batch` with two complete rows for key 42, prices 120 and 90, no retry ID and `Durability::Durable`. For row operations call `Writer::accept`. For a [columnar batch](../../src/accelerators.rs), pass IDs `[42, 42]` and prices `[120, 90]` to `ColumnarWriter::insert_columns` with general input order and retry disabled. Submit through one path only. Retain the returned ticket, inspect `status` and use `force_sync()` to confirm durability. A new append-only snapshot contains both prices. An invalid second row prevents publication of the first.
+
+Use a one-element batch for a single row. The first release returns `Unsupported` for later delivery modes or mutation requests. The proposed convenience calls `insert`, `insert_buffered`, `insert_batch` and `insert_unordered` would share this admission path.
+
+### Choose the completion boundary
+
+| Requested state | What the producer can rely on |
+| --- | --- |
+| Buffered | The engine owns the accepted input. Wait for publication before reading it. |
+| Committed | New snapshots can see the batch. A crash may lose an unsynced tail. |
+| Durable | The batch passed the required persistence barriers on a qualified profile. |
+
+Limit queues by bytes, row count and delay. Return `Backpressure` when admission cannot reserve capacity. Group small requests without changing operation order inside an atomic batch. Unordered admission may reorder independent batches, affecting equal-revision winners in replacing mode.
+
+`force_sync()` captures the partition-wide accepted prefix when invoked, even if an async caller delays the first poll. `barrier(ticket)` waits for an explicit boundary.
+
+Suppose tickets 1 and 2 have been accepted. Capture a sync, then complete ticket 3 first. The sync still waits for 1 and 2 and reports any covered failure. `flush()` alone requests publication. Dropping a wait does not revoke admission. Explicit cancellation cannot undo publication.
+
+### Retry safely
+
+Persist the retry identity with the outcome. Within its documented window, replaying the same ID and payload must not append again. Reject a payload mismatch. Outside that guarantee, reconcile uncertain results first. See [concurrency](07-concurrency.md).
+
+## Acceptance checks
+
+- Reuse the caller's source storage after transfer. Verify that accepted bytes remain unchanged.
+- Repeat the example without an ID and observe four rows. With one valid retry ID for both submissions, observe two.
+- Fail a covered ticket and verify that the barrier reports failure even when a later ticket is durable.
+
+## Implemented behavior
+
+None yet.
+
+Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.

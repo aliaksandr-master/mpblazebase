@@ -1,0 +1,62 @@
+# Shipping compatible releases
+
+[Release stages and features](../README.md) · [Client contracts](../clients/README.md) · [Acceptance plan](test-plan/TP-001-acceptance.md)
+
+## First production contract
+
+The first working Rust release is [1.0.0](stages/1.0.0.md). Its acceptance boundary is a complete synchronous round trip on a qualified local backend. The Rust application owns a typed append-only partition, can acknowledge durable batches, recover it and read the original data. A standalone diagnostic tool must be able to inspect it. Additional languages, automatic routing, indexing, compression and replacement can ship later. The current development manifest and compile-only examples do not constitute that release.
+
+Each later stage adds a usable workflow. The version in the roadmap is the earliest planned core milestone for that workflow. Package versions, file revisions, schema generations and the active reader and writer profiles are separate values. Client releases can move independently. Publishing a core patch never depends on waiting for a future client.
+
+## Compatibility contract
+
+- **Applications.** Retain released public signatures, defaults, errors and semantics throughout 1.x. Add optional traits, configuration keys and versioned descriptors. Do not add required methods to a released trait, required fields to a public struct literal or cases to a released exhaustive enum. Rebuild and test existing Rust consumers against the new library. No stable Rust dynamic ABI is assumed.
+- **Files.** New cores must read existing 1.x files and append to writable ones without a mandatory rewrite. A 1.0 append-only file continues to return repeated keys after replacement is available. Reopening or compacting it must not change its mode, schema, sort order or compatibility floor.
+- **Older binaries.** An application compiled against an older core keeps working on its original profile. To keep several versions active, pin the common set of reader and writer capabilities. A writer must never emit a new required encoding or semantic change outside that set. Raising the floor is explicit, never a side effect of a library update. Create a separate target and verify it before any incompatible cutover.
+- **Clients.** A client declares the result and durability guarantees it needs. Each published adapter must continue to run its existing workflows at each stage. The same operation against the same snapshot must produce equivalent values or equivalent typed errors in every supporting client. A client may fall back to a slower equivalent path. It must surface unavailable operations.
+
+## Opening a file
+
+Before the first release, fix a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
+
+At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.
+
+## Which properties may be ignored?
+
+| Input | Older application or core | Required outcome |
+| --- | --- | --- |
+| Optional prefetch distance, worker count or SIMD hint | Use positioned reads or a scalar worker. | Report the unused hint and preserve results. |
+| Optional index or saved aggregate | Use authoritative pages and version resolution. | Match the optimized plan exactly. |
+| Unknown optional metadata | Skip its checked length on read. | Preserve it on write or refuse mutation. |
+| Unknown spelling in a required setting | Reject configuration. | Keep the prior valid binding and issue a diagnostic. |
+| Explicit strict sync, new required codec, replacement rule or delete marker | Reject an unsupported operation or file. | Never weaken durability or expose a hidden row. |
+| New nullable field | Bind only if the projection is proven compatible. | Otherwise reject before scanning. |
+
+**Example.** A 1.10.0 writer targeting a 1.0.0 reader can prefetch, vectorize and build optional indexes while retaining raw authoritative pages in the original profile. If the requested encoding would require a decoder that reader lacks, an adaptive policy chooses raw pages. An explicit requirement for that encoding fails. A 1.0.0 reader must not read a replacing table as an append-only log.
+
+## Recording progress
+
+| Status | Meaning | Evidence required |
+| --- | --- | --- |
+| ⚪ Planned | The behavior is specified. | Target, example, error path and acceptance checks. |
+| 🔵 In progress | Work has begun. | Implementation change linked from the chapter. |
+| 🟡 Experimental | An opt-in path runs under documented constraints. | Reproducible example, tests and a list of limits. |
+| 🟢 Ready | The stated workflow passes its release checks. | Released version, platforms, runnable example and acceptance results. |
+| 🟣 Stable | Compatibility is verified across supported versions. | Published contract, prior fixtures and regression results. |
+
+Keep a separate status for each dated capability in a feature chapter. When behavior is present, move the corresponding row and its description from **Planned behavior** to **Implemented behavior**. Record the actual package and version, supported clients and profiles, limitations, and links to the executable example and tests. Leave later changes in the planned section. A declaration, benchmark target or merged stub never counts as an implementation.
+
+The stage status covers its full promised workflow. The feature status in the README covers its first usable scope. Link each later extension to its own stage and record its status locally. Update the roadmap, chapter and release evidence in the same change. A new experiment cannot downgrade a previously supported contract.
+
+## Release checks
+
+Every stage must provide all of the following before it can be marked Ready.
+
+- Build a minimal program using the released API and run the complete workflow described on the stage page. Verify the same behavior through every available client that advertises it.
+- Run all previously released examples against the new core. Open golden files from every supported minor release, append where permitted and reopen with the original reader under the pinned profile.
+- Include negative cases for unsupported options, old writers, malformed metadata, rejection before side effects and explicit downgrade attempts. Confirm ignored hints are observable through diagnostics.
+- Test restart and failure boundaries for changes that affect persistent data. Verify logical results, version tokens and durable acknowledgements. Compare optimized reads with a full reference scan.
+- Ship matching CLI diagnostics, documentation and benchmarks. Record CPU, memory, I/O, latency and any regression against a comparable baseline. Document the qualified OS, filesystem and device combinations.
+- Build the Rust core on its own. Run client conformance separately. Only the stage introducing a given adapter requires its first release.
+
+Verified: design scope only | Assumptions: target compatibility policy | Check before sharing: release evidence.

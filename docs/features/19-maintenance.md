@@ -1,0 +1,48 @@
+# Administration and CLI
+
+[Rust contract](../../src/maintenance.rs) | [Roadmap](../../README.md)
+
+## Planned behavior
+
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.0.0](../stages/1.0.0.md) | Planned | Inspect one file by path and check structural integrity without modifying it. |
+| [1.4.0](../stages/1.4.0.md) | Planned | Ask the owner to sync and handle opt-in shutdown signals. |
+| [1.7.0](../stages/1.7.0.md) | Planned | Analyze space and request compaction or defragmentation. |
+| [1.8.0](../stages/1.8.0.md) | Planned | Seal partitions and verify their logical content digests. |
+| [1.13.0](../stages/1.13.0.md) | Planned | Generate typed Rust code for selected views. |
+| [1.15.0](../stages/1.15.0.md) | Planned | Preview and verify migrations and rebuilds. |
+
+### Diagnose a file
+
+Use `inspect` on `trades.mpart` in read-only mode. For a file with partition ID 7, generation 12 and a valid open root, expect those identifiers, OPEN, the schema and the storage capabilities. Run `check` to validate the root and referenced structure. A directory checksum failure must produce a failing result and an actionable diagnostic. Neither operation repairs the file.
+
+These operation names describe the proposed CLI. Rust callers pass a `Command`, `Mode` and `dry_run` flag to `CommandControl::execute`. Use administrative mode for changes. Reject unsupported commands and unavailable guarantees explicitly.
+
+### Plan maintenance
+
+Verification checks structure and checksums, while a full content pass is an explicit operation. A rebuild compares transformed live keys and control aggregates before a coordinated switch. Space reservations must account for output, metadata, active writes and pinned snapshots. Insufficient reserve delays work or applies backpressure.
+
+| Proposed operation | Result |
+| --- | --- |
+| inspect, check, verify | Header and capability report, structural validation, optional full payload and digest pass. |
+| analyze, stats | Segment and hole counts, live, obsolete, pinned and reusable bytes, largest free span, overlap depth and dirty coverage. |
+| sync, compact, optimize, defragment, seal | Request the owner to apply the selected operation, with progress and outcome. |
+| migrate, rebuild | Compare source and target TOML, map fields, rewrite and verify each target partition, then coordinate cutover. |
+| codegen | Generate selected ordinary and aggregate Rust views. |
+
+Calculate fragmentation as reusable internal hole bytes divided by allocated arena bytes, excluding the free suffix. For 20 MiB of holes in a 100 MiB arena, report 20%. Report an empty arena separately. Label estimated, exact and unknown values individually.
+
+Install signal handling only on request. The handler notifies a worker, which stops admission, drains and syncs with a deadline. An external force-sync uses an owner control channel. Abrupt termination and power loss cannot run shutdown hooks. See [storage](03-storage.md) and [migration](13-migration.md).
+
+## Acceptance checks
+
+- Compare identifiers and errors from Rust and CLI inspection. Compare file bytes before and after read-only operations.
+- Request a modifying command in read-only mode, then preview it administratively. Neither may publish a root.
+- Interrupt a rewrite and reopen the last complete generation. Verify that a failed sync or expired shutdown deadline cannot report success.
+
+## Implemented behavior
+
+None yet.
+
+Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
