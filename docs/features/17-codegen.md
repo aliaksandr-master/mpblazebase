@@ -6,12 +6,11 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.13.0](../stages/1.13.0.md) | Planned | Generate selected Rust row and aggregate functions and validate them before use. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Reuse a projected binding across a proven compatible addition. |
 
 ### Generate a typed entry point
 
-A typed intermediate representation is shared by dynamic planning and ahead-of-time generation. Selected ordinary and aggregate functions can generate Rust through build.rs, a CLI integration or a macro. These are planned integration points, not established command names.
+A macro and further specialization of scan and aggregation operators remain planned. See [implemented integrations](#implemented-behavior) for build scripts and the CLI.
 
 Pass the [view definitions](15-views.md) to `Generator::parse`, select `above_price` and call `generate` for the chosen integration. The output should expose a typed minimum parameter and trade ID and price fields. Bind decimal 100 against visible prices 90 and 120. Generated execution must return only the trade priced at 120.
 
@@ -37,6 +36,12 @@ Validate a projected schema fingerprint, table contract, normalized view and fun
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.13.0](../stages/1.13.0.md) | Experimental | Generate selected Rust row and aggregate functions and validate them before use. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+The [compiler](../../src/engine/named/compiler.rs) selects ordinary and grouped definitions from a pinned catalog. [Generated Rust](../../src/engine/named/emit.rs) contains a typed plan, argument encoder and result decoder. The [runtime](../../src/engine/named/artifact.rs) checks the schema, function registry, plan and [typed signature](../../src/engine/named/typed.rs). The scanner and reducer are shared. Macro integration remains planned.
+
+Run the [consumer](../../clients/rust/examples/compiled/execute.rs) with the [guide](../user-guide.md#compile-selected-views). See [generator tests](../../src/engine/named/compiler.tests.rs), [runtime tests](../../src/engine/named/artifact.tests.rs) and [CLI tests](../../tests/cli.rs).
+
+Verified: Rust on local APFS | Assumptions: trusted Rust build | Check before sharing: matching generator and runtime versions.

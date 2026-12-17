@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.12.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.13.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -77,3 +77,7 @@ Run `make example-views FILE=prices.mpart VIEWS=views.toml` with fresh paths. Ex
 Use `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` with two new paths. See the [example](examples/aggregates.rs), [reference tests](../../tests/aggregates/mod.rs) and [operating guide](../../docs/user-guide.md#aggregate-visible-trades).
 
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.
+
+### Compiled views
+
+Run `make example-codegen FILE=quotes.mpart VIEWS=views.toml` with new paths. The [example](examples/codegen.rs) selects two of three definitions. The [consumer](examples/compiled/execute.rs) checks strict execution and fallback on reload. See the [build script](examples/compiled/build.rs), [guide](../../docs/user-guide.md#compile-selected-views) and [generator tests](../../src/engine/named/compiler.tests.rs).

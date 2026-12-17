@@ -39,6 +39,8 @@ The [1.9.0 price projection](stages/1.9.0.md#projection-format) is an optional c
 
 [1.12.0 aggregates](stages/1.12.0.md) use a separate function registry fingerprint. Existing row views keep their 1.11 fingerprints. Older parsers reject aggregate definitions. Keep documents separate when sharing the same partitions with readers that only understand row views.
 
+[1.13.0 generated views](stages/1.13.0.md) store Rust source outside the partition. The strict mode requires an exact match of schema, contract, function registry and plan. Hybrid and dynamic calls check the typed interface of the active view. Keep the matching generator and runtime in the same build.
+
 Use a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.

@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.13.0](../stages/1.13.0.md) | Planned | Generate typed Rust code for selected views. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Preview and verify migrations and rebuilds. |
 
 ## Design and usage
@@ -48,6 +47,7 @@ Install signal handling only on request. The handler notifies a worker, which st
 | [1.4.0](../stages/1.4.0.md) | Experimental | Ask the owner to sync and handle opt-in shutdown signals. |
 | [1.7.0](../stages/1.7.0.md) | Experimental | Analyze space and request compaction or defragmentation. |
 | [1.8.0](../stages/1.8.0.md) | Experimental | Seal partitions and verify their logical content digests. |
+| [1.13.0](../stages/1.13.0.md) | Experimental | Generate typed Rust code for selected views. |
 
 Use `mpblaze seal FILE --dry-run` to preview, `mpblaze seal FILE` to apply or resume, and `mpblaze verify FILE` to check logical contents. See [CLI tests](../../tests/cli.rs) and the [operating guide](../user-guide.md#seal-a-partition). See the [example](../../clients/rust/examples/sealing.rs) and [tests](../../tests/sealing/mod.rs).
 
@@ -72,5 +72,7 @@ partition=19700101 generation=1 path=1970/01/01.mpart storage=Positioned ignored
 `generation` belongs to `mpblaze.toml`. The final field lists quoted, escaped names from `[hints]`. The CLI loads the persisted settings, while `DailyTable::inspect_route` uses its handle's active configuration. Both resolve a path without creating the partition or checking its contents. Use `check FILE` to verify a file separately. The [route tests](../../tests/cli.rs) cover negative timestamps, overflow, hints and absent files.
 
 Use `mpblaze explain-view FILE VIEWS NAME` in [1.11.0](../stages/1.11.0.md) to validate all named definitions and print the selected plan's dependencies without scanning pages. See the [example](../../clients/rust/examples/views.rs) and [CLI tests](../../tests/cli.rs).
+
+See the [generated consumer](../../clients/rust/examples/compiled/execute.rs), [operating guide](../user-guide.md#compile-selected-views) and [CLI tests](../../tests/cli.rs). Use `mpblaze codegen FILE VIEWS NAME...` to emit selected Rust modules and `explain-view` for dependencies.
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

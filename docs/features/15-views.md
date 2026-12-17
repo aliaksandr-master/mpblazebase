@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/views.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.13.0](../stages/1.13.0.md) | Planned | Validate compiled and hybrid plans against the same dependencies. |
-
 ## Acceptance checks
 
 - Pass a missing parameter, an incompatible value and an unknown function. Reject each before reading pages.
@@ -20,6 +14,7 @@
 | --- | --- | --- |
 | [1.11.0](../stages/1.11.0.md) | Experimental | Bind typed filters and field projections on a pinned partition. |
 | [1.12.0](../stages/1.12.0.md) | Experimental | Group filtered inputs and retain ordered aggregate states. |
+| [1.13.0](../stages/1.13.0.md) | Experimental | Validate compiled and hybrid plans against the same dependencies. |
 
 ### Bind a query by name
 
@@ -37,7 +32,7 @@ Register `above_price`, obtain its validated plan and pass a snapshot and encode
 
 The expression language is a constrained typed tree of field references, bound parameters, constants and registered calls. It does not evaluate arbitrary native code from TOML. Reject unknown functions, incompatible types and ambiguous null semantics before scanning. The catalog retains an immutable plan for each name in its active generation. Applications supply parameter values independently of the plan.
 
-The [Rust catalog](../../src/engine/named.rs) supports dynamic comparisons, conjunctions and ascending ordering. The first example above works with a decimal field at scale 8. Generated execution remains planned. See the [executable example](../../clients/rust/examples/views.rs), [guide](../user-guide.md#named-views), [binding tests](../../src/engine/named/binding.tests.rs) and [concurrent reload tests](../../tests/named/mod.rs).
+The [Rust catalog](../../src/engine/named.rs) supports dynamic comparisons, conjunctions and ascending ordering. The first example above works with a decimal field at scale 8. Generated execution is available for [selected views](17-codegen.md#implemented-behavior). See the [executable example](../../clients/rust/examples/views.rs), [guide](../user-guide.md#named-views), [binding tests](../../src/engine/named/binding.tests.rs) and [concurrent reload tests](../../tests/named/mod.rs).
 
 ### Extend a view with grouping
 
@@ -54,5 +49,7 @@ select = ["open(price, timestamp)", "high(price)", "low(price)", "close(price, t
 ```
 
 The typed plan and view hash include the full input order. For equal timestamps, remaining sort keys, identity fields and original operation positions break ties. See the [aggregate example](../../clients/rust/examples/aggregates.rs), [tied tick tests](../../tests/aggregates/mod.rs) and [aggregate states](16-aggregates.md).
+
+See the [generated consumer](../../clients/rust/examples/compiled/execute.rs), [operating guide](../user-guide.md#compile-selected-views) and [CLI tests](../../tests/cli.rs). Use `mpblaze codegen FILE VIEWS NAME...` to emit selected Rust modules and `explain-view` for dependencies.
 
 Verified: local Rust tests | Assumptions: application-controlled configuration | Check before sharing: target storage.
