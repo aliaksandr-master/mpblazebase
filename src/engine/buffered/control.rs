@@ -16,7 +16,7 @@ use crate::{
     write::Writer,
 };
 
-mod socket;
+pub(in crate::engine) mod socket;
 pub use socket::ControlSocket;
 
 const TIMEOUT: Duration = Duration::from_secs(5);

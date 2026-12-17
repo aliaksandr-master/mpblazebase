@@ -9,6 +9,7 @@ mod buffered;
 mod changes;
 mod checkpoint;
 mod conditions;
+mod coordinated;
 mod coverage;
 mod data;
 mod delta;
@@ -35,6 +36,9 @@ mod vector;
 use data::pages::grouped;
 
 pub use buffered::{Buffered, ControlSocket, QueueMetrics, QueueOptions};
+pub use coordinated::{
+    Epoch, LocalAuthority, OwnerStats, RemoteSnapshot, RemoteTicket, RemoteWriter,
+};
 pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};

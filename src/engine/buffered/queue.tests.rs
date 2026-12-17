@@ -618,3 +618,9 @@ fn late_completion_seen_after_timeout_is_still_late() -> Result<()> {
         shared.stop(Some(Duration::ZERO))
     })
 }
+
+impl Buffered {
+    pub(in crate::engine) fn interrupt_publisher(&self) -> Result<()> {
+        self.file.shutdown()
+    }
+}

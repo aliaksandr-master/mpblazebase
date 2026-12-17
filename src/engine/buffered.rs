@@ -14,6 +14,7 @@ use crate::{
     write::{Batch, Writer},
 };
 pub use control::ControlSocket;
+pub(super) use control::socket as local_socket;
 use std::{
     path::Path,
     sync::{Arc, Mutex, atomic::AtomicBool},

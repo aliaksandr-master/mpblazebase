@@ -313,7 +313,17 @@ impl Buffered {
     /// # Errors
     /// Returns an unknown outcome if the queue lock was poisoned.
     pub fn metrics(&self) -> Result<QueueMetrics> {
-        let mut metrics = self.owner.shared.lock()?.metrics;
+        self.queue_metrics(false)
+    }
+
+    // Sample phase and counters under one lock. A failed publisher can
+    // still be inspected but cannot validate a coordinator lease.
+    pub(in crate::engine) fn queue_metrics(&self, require_live: bool) -> Result<QueueMetrics> {
+        let state = self.owner.shared.lock()?;
+        if require_live && state.phase != Phase::Running {
+            return Err(Error::UnknownOutcome);
+        }
+        let mut metrics = state.metrics;
         metrics.barrier_lag = metrics.accepted - metrics.durable_through;
         Ok(metrics)
     }
