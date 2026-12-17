@@ -64,6 +64,8 @@ Run `make mutants FILTER='pattern'` for a source regex or `make mutants` for the
 
 ## Performance
 
+After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
+
 Run `make example-compression FILE=grouped.mpart` on a new path and `make check-file FILE=grouped.mpart` to inspect the actual codecs. Run `make bench-compression` after changing page layout, compression or decoding. Compare sizes and timings only after both logical hashes match. See the [benchmark protocol](stages/1.3.0.md#measurements).
 
 Use `make example-selective` for lookups, time filters and projected prices. Run `make bench-selective` for batched lookups and cold, warm and full projection. Use `make bench-routing` to compare two direct partitions with daily routing. Use `make bench` for strict append, reopen, validation and scans. Use `make bench-stream` for first-batch latency and throughput, `make bench-catalog` for the CPU experiment, and `make bench-io` for the ignored CPU and storage controls. `make bench-all` runs them serially. Compare medians under the [same workload and cache conditions](stages/1.0.0.md#paired-performance-measurements). These commands report timings without a pass threshold for speed.

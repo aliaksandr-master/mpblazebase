@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.3.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.4.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -62,12 +62,23 @@ make bench-compression
 
 The [example](../clients/rust/examples/compression.rs) writes 65,537 rows in one commit. Expect 65 groups, including the final one-row group. The benchmark compares logical hashes with the raw profile. See [setting up codecs](user-guide.md#compress-column-pages).
 
+## Try buffered ingestion
+
+Choose a fresh path for the journal. Run these commands from the repository root.
+
+```sh
+make example-ingestion FILE=queued.mpart
+make check-file FILE=queued.mpart
+```
+
+Look for three rows and one retry hit in the example output. The [example](../clients/rust/examples/ingestion.rs) submits three batches and repeats one after reopening. The checker verifies the rows and receipts together. See [sharing a buffered owner](user-guide.md#share-a-buffered-owner) before choosing queue limits or a retry window.
+
 ## Use the library in your own application
 
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.3.0"
+mpblaze-base = "=1.4.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.

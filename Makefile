@@ -11,6 +11,7 @@ export RUSTFLAGS := -Dwarnings
 export FILE ?= trades.mpart
 export ROOT ?= trades
 export NS ?= 0
+export SOCKET ?= control.sock
 export FILTER ?=
 export VERSION ?=
 ifneq ($(filter publish bump,$(MAKECMDGOALS)),)
@@ -31,7 +32,7 @@ endif
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
-	publish verify-publish bump test-workflow
+	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -169,7 +170,16 @@ example-compression: ## Write and check a new grouped FILE
 bench-compression: ## Compare raw and grouped files using identical rows
 	cargo run $(LOCKED) --profile dist --example compression -- bench
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-io ## Run measurements serially
+example-ingestion: ## Write and retry identified submissions in a new FILE
+	cargo run $(LOCKED) --example ingestion -- create "$$FILE"
+
+force-sync: ## Ask a running owner to persist through its cutoff on SOCKET
+	cargo run $(LOCKED) --bin mpblaze -- force-sync "$$SOCKET"
+
+bench-ingestion: ## Compare strict and buffered publication through a durable barrier
+	cargo run $(LOCKED) --profile dist --example ingestion -- bench
+
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
 	@bash scripts/release.sh clean && \

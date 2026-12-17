@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.3.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
+MPBlazeBase 1.4.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each append-only partition. A commit adds one or more nonempty batches. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -33,7 +33,7 @@ Use the `local` profile with `Access::Positioned` or `Access::Auto`, strict sync
 
 Lock acquisition is nonblocking. An independent reader, writer or diagnostic command can return `Conflict` while the writer is alive. Share the open `Partition` inside the process and pin snapshots on it to read during appends. A snapshot holds its original prefix while publication continues. Drop cursors, guards and the last handle before independent inspection.
 
-An open reads the descriptor and selects the newest intact root. It checks compatibility, extent and bounded usage without reading data pages. Opening successfully does not certify earlier writes. Use [check](#inspect-and-check) for that.
+A `Local` open reads the descriptor and selects the newest intact root. It checks compatibility, extent and bounded usage without reading data pages. Opening successfully does not certify earlier writes. Use [check](#inspect-and-check) for that.
 
 ### Check capabilities
 
@@ -54,9 +54,9 @@ For applications managing their **own raw files**, `LocalFs` implements `Filesys
 
 For an open **partition**, check the engine features separately.
 
-Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. All partitions supply `AppendOnly`, `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
+Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Strict partitions supply `AppendOnly`, `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.3.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.4.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -203,7 +203,40 @@ A successful submission under the strict profile returns a durable ticket. The e
 | `cancel(ticket)` | A known committed ticket returns `false`. No committed rows are removed. |
 | `shutdown()` | Fence subsequent writes through this handle. Drop it to release the lock. |
 
-A retry with the same application ID can append a duplicate. There is no built-in retry key, replacement or cancellation of a durable batch.
+A strict writer has no built-in retry key. Replaying a successful append can duplicate it.
+
+## Share a buffered owner
+
+Start with `Buffered::create(path, &options, QueueOptions::default())`. Use a new standalone file and the raw append-only options from [Getting Started](getting-started.md). Share the result in an `Arc`. Each partition has its own queue, retry namespace and barriers. Keep the handle alive until shutdown. See the [complete example](../clients/rust/examples/ingestion.rs).
+
+| Queue option | Default | Effect |
+| --- | --- | --- |
+| `queue_bytes` | 16 MiB | Bound admitted jobs including input vector capacities and in-flight work. Encoding, indexes, query results and receipt history use separate memory. |
+| `batch_rows` | 16,384 | Maximum rows per request and publication group. Reaching it requests an early drain. |
+| `max_delay` | 5 ms | Batching deadline from the oldest pending request. Device sync can take longer. |
+| `max_waiters` | 1,024 | Limit registered completion waits. Drop unused waits to free capacity. |
+| `reorder` | false | Enable stable group sorting with a nonempty sort key. Original operation positions are preserved. |
+| `retention` | None | Disable IDs. With a positive duration every submission must supply a 16-byte retry ID. |
+
+### Submit and wait
+
+Use `Writer::accept` or `AsyncWriter::accept`. Both validate and admit at invocation. `Durability::Buffered` returns the ticket on admission. `Committed` and `Durable` both wait for both syncs. Independent `Ordering::Unordered` requests can overtake earlier buffered work. Ordered requests fence that bypass. A physical sort never changes the logical operation index. For column fragments use general input order and no layout hints. Match the owner's retry policy and, when enabled, pass a `ReorderWindow` with the same rows, bytes and delay. The owner copies borrowed columns before returning.
+
+A rejected reservation reports `Backpressure`. Blocking writes, prefix waits and shutdown from a callback running directly on the publisher also return `Backpressure` to prevent self-deadlock. Retry after a drain or split an oversized batch. Check `metrics()` for queued bytes, pending rows, last group size, late rows, retry hits, conflicts and barrier lag. A ticket identifies a submission. A commit sequence identifies a published group. Wait for one ticket with `AsyncWriter::wait`, or for a prefix with `barrier(ticket)`. Calling `force_sync()` captures the current prefix even before its first poll. Later submissions cannot extend that cutoff. Dropping a wait does not cancel admission. Explicit cancellation returns false for known tickets. On a buffered owner the flush and sync calls wait for a durable prefix.
+
+### Read and recover
+
+Use `Snapshots::snapshot` for a committed view. Sync scans, batch cursors, indexes, point reads and MultiGet use that view. `AsyncReader::read` and `AsyncReader::get` delegate filesystem work to a worker. Poll the returned stream with `AsyncRows::poll_next`. The async scan materializes the same bounded result as the strict iterator. One active async read is allowed per handle. A competing one can return `Backpressure`. Dropping an active read lets the worker finish and release the file.
+
+Call `shutdown()` to stop admission and observe the drain result. A `shutdown_timeout` error leaves the drain running. Drop may wait. After a crash use `Buffered::open` with the same descriptor and policy. This writer verifies and rebuilds the ledger. Ordinary read-only `Local` open stays metadata-only. Never infer the outcome of an interrupted submission solely from a ticket number after restart. Unpublished tickets can disappear or be reused. If ticket 2 survived but ticket 1 is missing, the durable prefix stops before the gap. A barrier covering the gap drains current work and returns `UnknownOutcome`. Inspect individual durable tickets and retry IDs. A new admission cannot repair a lost ticket. Reconcile and move to a new file to restore continuous prefix reporting.
+
+With retention enabled, repeat the same ID and exact ordered rows to join pending work or obtain its recorded ticket. A changed payload returns `Conflict`. Expiry uses the host Unix clock and starts when the publication group is encoded. Use a window longer than sync, downtime and retry delays. A forward clock jump or an expired ID can allow another append. Reconcile uncertain outcomes outside the window. See the [recovery and retry tests](../tests/ingestion/mod.rs).
+
+### Control the running owner
+
+On Unix, call `owner.serve_control(path)` on an `Arc<Buffered>` and retain the returned guard. Choose a new socket under a canonical, trusted directory owned by the effective user with mode 0700. Keep ancestors stable. Run `make force-sync SOCKET=/absolute/private/control.sock` or `mpblaze force-sync SOCKET`. Success reports the owner's durable prefix. A timeout or disconnect gives no confirmation.
+
+Signals are opt-in and process-wide. Import `maintenance::Control` and call `owner.install_signals()` for a five-second drain or `owner.install_signals_timeout(duration)`. The first SIGINT or SIGTERM requests shutdown. Check `signal_result()` for the one-time outcome and have the host decide when to exit. Dropping the owner closes the iterator. Default signal dispositions are not restored. Abrupt termination bypasses this path.
 
 ## Choose a read path
 
