@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Ask the owner to sync and handle opt-in shutdown signals. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Analyze space and request compaction or defragmentation. |
 | [1.8.0](../stages/1.8.0.md) | Planned | Seal partitions and verify their logical content digests. |
 | [1.13.0](../stages/1.13.0.md) | Planned | Generate typed Rust code for selected views. |
@@ -48,6 +47,11 @@ Install signal handling only on request. The handler notifies a worker, which st
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Inspect one file by path and check structural integrity without modifying it. |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Resolve a UTC day from the saved table configuration without opening a partition. |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Ask the owner to sync and handle opt-in shutdown signals. |
+
+Keep the guard from `owner.serve_control(path)` alive. Run `mpblaze force-sync SOCKET` from the same user account in a private directory. Opt in separately to signal-triggered shutdown and observe the one-time result. See the [control tests](../../src/engine/buffered/control.tests.rs).
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
 
 Use [mpblaze](../../src/bin/mpblaze.rs) with `inspect FILE` or `check FILE`. `inspect` reads only the roots and descriptor. `check` also verifies the committed chain, pages and usage counters. Both report identity, active generation, both root slots, schema and capabilities. An invalid or unexpectedly empty root slot causes a warning in the report and a nonzero exit from `check`. The unused slot at generation zero is normal. The [CLI tests](../../tests/cli.rs) compare bytes and Rust diagnostics.
 

@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Admit independent batches concurrently across partitions. |
 | [1.8.0](../stages/1.8.0.md) | Planned | Reject late writes to a sealed route. |
 
 ### Concurrent and sealed partitions
@@ -28,6 +27,11 @@ The lifecycle is OPEN, SEALING, then SEALED. An open partition accepts writes an
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Resolve one file per UTC day and report an independent outcome per day. |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Admit independent batches concurrently across partitions. |
+
+Create a separate `Buffered` owner for each standalone partition. Different owners can admit the same retry ID independently. Sync and shutdown are per owner. The UTC table continues to use strict routing.
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
 
 ### Choose the partition before admitting a batch
 

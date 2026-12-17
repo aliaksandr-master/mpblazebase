@@ -6,15 +6,16 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Share pinned snapshots and bounded submission queues across sync and async producers. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Protect readers while background rewrites publish new generations. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Extend ownership and pin protection to coordinated processes. |
+
+## Design and usage
 
 ### Read while producers are active
 
 Acquire a guard with `Snapshots::snapshot()`. Record `partition()`, `generation()` and `visible_through()`. Start a scan of keys 1 and 2. After reading 1, let a second producer publish key 3. Finish the first iterator with just 2. A new guard includes 3. Passing the first guard to a different partition fails with `InvalidSnapshot`.
 
-Many producers can prepare and submit batches while a single partition owner orders publication. CAS protects state transitions and reservations. An atomic immutable snapshot gives readers a stable generation. Bounded queues apply backpressure in bytes and reserve capacity for progress.
+Many producers can prepare and submit batches while a single partition owner orders publication. The publisher serializes reservations under a mutex. An atomic immutable snapshot gives readers a stable generation. Bounded queues apply backpressure in bytes and reserve capacity for progress.
 
 Synchronous scans return an iterator. The async interface exposes futures and a polled stream that registers a waker when pending. Use bounded workers for blocking filesystem calls or a native completion backend when qualified. Never block an executor in a poll method. No runtime is mandatory.
 
@@ -36,6 +37,12 @@ Compare per-producer rings with sharded multi-producer queues. Use compare-and-s
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Share pinned snapshots and bounded submission queues across sync and async producers. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+An `Arc<Buffered>` shares a single publisher and immutable snapshot prefixes. Polling a scan consumes a worker result. A second active async filesystem read can return `Backpressure`. One pending read can finish after cancellation.
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

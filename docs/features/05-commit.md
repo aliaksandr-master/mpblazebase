@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/commit.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Track accepted tickets separately from grouped commits and durable prefixes. |
-
 ## Design and usage
 
 ### Establish a durable boundary
@@ -16,7 +10,7 @@ Submit a batch containing rows 41 and 42 to one partition. Retain the ticket and
 
 One owner serializes publication for each partition. A strict commit writes new pages, synchronizes the file, writes the inactive copy-on-write root and synchronizes again. Atomic publication of an immutable in-memory snapshot uses CAS or an equivalent primitive. Memory atomicity does not replace disk synchronization.
 
-Accepted, committed and durable are distinct states. A committed sequence defines snapshot visibility. Buffered modes can expose a committed tail that is not yet durable. A sync captures the prefix of previously accepted tickets and waits for that prefix to become durable. See [writes](06-write.md).
+Accepted, committed and durable are distinct states. A committed sequence defines snapshot visibility. The experimental buffered publisher waits for both syncs before exposing the new generation. A sync captures the prefix of previously accepted tickets and waits for that prefix to become durable. See [writes](06-write.md).
 
 Compare ticket numbers only with ticket boundaries. `committed` and `durable` are commit sequences. A high sequence cannot prove that a slower, earlier ticket finished.
 
@@ -44,6 +38,11 @@ After `UnknownOutcome`, reconcile the recovered data before retrying an ordinary
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Publish strict partition batches and recover complete roots after restart. |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Track accepted tickets separately from grouped commits and durable prefixes. |
+
+The MPQ1 journal publishes one or more requests per generation. Each ticket maps to its group's commit sequence. A later durable ticket cannot close an earlier gap. `Buffered::open` verifies the ledger and reconstructs durable outcomes.
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
 
 The [publisher](../../src/engine/disk.rs) synchronizes data before replacing the inactive root and synchronizes the root before returning a ticket. A failed publication fences further writes. The root protects the cumulative row and byte counts. Open validates the envelope and descriptor. A scan verifies the pinned prefix and `check` verifies the active one. See the [failure matrix](../../src/engine/disk.tests.rs).
 

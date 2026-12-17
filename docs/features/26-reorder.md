@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Collect late rows in a bounded buffer and flush sorted runs into the partition. |
+## Design and usage
 
 Only `IngestOrder::General` allows a `ReorderWindow`. The writer preserves operation order within each batch and tracks original positions while sorting rows. Only independent requests admitted for unordered processing can change their relative publication order. A byte limit, a row limit or a deadline triggers a flush.
 
@@ -21,6 +17,12 @@ On overflow, write late runs or apply backpressure. A [forced sync](06-write.md)
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Collect late rows in a bounded buffer and flush sorted runs into the partition. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+Enable `QueueOptions::reorder` on a schema with a sort key. The publisher stably sorts each bounded group and records original operation positions. Column submissions must request the same window. `late_rows` counts rows below the running high key in publication order before each group's sort.
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

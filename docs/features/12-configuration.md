@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Configure queue limits and sync scheduling. |
 | [1.5.0](../stages/1.5.0.md) | Planned | Declare replacement semantics explicitly for new contracts. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Choose automatic or manual compaction. |
 | [1.11.0](../stages/1.11.0.md) | Planned | Load versioned view definitions. |
@@ -20,6 +19,11 @@ Versioned [views](15-views.md), [schema migration](13-migration.md) and compacti
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Generate a daily table contract, preserve optional hints and reload the request limit. |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Configure queue limits and sync scheduling. |
+
+Pass `QueueOptions` separately to each `Buffered` owner. Set positive byte, row, waiter and delay limits. A configured retry window requires IDs. These settings are local to the handle and do not change the daily TOML schema.
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
 
 ### Create a table description
 

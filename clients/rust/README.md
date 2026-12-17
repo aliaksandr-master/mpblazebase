@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.3.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.4.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -40,8 +40,8 @@ Run `make example-selective` to validate ordered column writes and read projecte
 
 Run `make example-compression FILE=grouped.mpart` with a new filename. The [example](examples/compression.rs) opts into the [1.3.0 profile](../../docs/stages/1.3.0.md), writes a sparse fee, a constant venue and timestamp deltas, then verifies all values after reopening. See the [compatibility tests](../../tests/compression/mod.rs).
 
-## Planned behavior
+### Concurrent ingestion
 
-From [1.4.0](../../docs/stages/1.4.0.md), exercise the same workflow with a runtime-neutral async producer. Run the [shared cases](../conformance/README.md) on every supported version.
+Run `make example-ingestion FILE=queued.mpart` to try the [1.4.0 workflow](../../docs/stages/1.4.0.md). The [example](examples/ingestion.rs) shares one publisher across producers. The [integration tests](../../tests/ingestion/mod.rs) poll async reads and writes without a runtime. Run the [shared cases](../conformance/README.md) on every supported version.
 
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.

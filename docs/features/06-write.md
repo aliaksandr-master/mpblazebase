@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.4.0](../stages/1.4.0.md) | Planned | Add bounded buffering, unordered admission, async waits and identified retries. |
 | [1.5.0](../stages/1.5.0.md) | Planned | Allow full replacements only under an explicit replacing contract. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Validate conditional operations as one partition batch. |
 
@@ -47,8 +46,13 @@ Persist the retry identity with the outcome. Within its documented window, repla
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Accept ordered synchronous append batches and wait for durable completion. |
+| [1.4.0](../stages/1.4.0.md) | Experimental | Add bounded buffering, unordered admission, async waits and identified retries. |
 
-[Partition](../../src/engine.rs) accepts `Batch::durable` synchronously. An acknowledgement covers one generation. Check `Writer::force_sync` for the durable prefix. Buffered modes, retries and unordered admission are unsupported.
+`Buffered` accepts owned row batches or copies general-order column fragments. A buffered ticket signals admission. Committed and durable requests wait for both persistence barriers. A failed reservation returns `Backpressure`.
+
+Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
+
+[Partition](../../src/engine.rs) accepts `Batch::durable` synchronously. An acknowledgement covers one generation. Check `Writer::force_sync` for the durable prefix. That strict handle rejects buffered modes, retries and unordered admission.
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
 
