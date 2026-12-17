@@ -16,7 +16,7 @@ const MAX_PROJECTION: usize = 256;
 const MAX_ORDER: usize = 64;
 const MAX_NAME: usize = 128;
 
-type Fields<'a> = HashMap<&'a str, &'a Field>;
+pub(super) type Fields<'a> = HashMap<&'a str, &'a Field>;
 
 pub(super) fn parse(schema: &Record, source: &str) -> Result<(u64, BTreeMap<String, Plan>)> {
     if source.len() > MAX_CONFIG_BYTES {
@@ -47,14 +47,30 @@ pub(super) fn parse(schema: &Record, source: &str) -> Result<(u64, BTreeMap<Stri
     for (name, value) in views.iter() {
         identifier(name)?;
         let view = value.as_table_like().ok_or(Error::InvalidSchema)?;
-        check_keys(view, &["parameters", "select", "filter", "order"])?;
-        let parameters = parameters(view.get("parameters"))?;
-        let expressions = columns(
-            view.get("select").ok_or(Error::InvalidSchema)?,
-            &fields,
-            MAX_PROJECTION,
-            field_expr,
+        check_keys(
+            view,
+            &["parameters", "select", "filter", "order", "group_by"],
         )?;
+        let parameters = parameters(view.get("parameters"))?;
+        let select = view.get("select").ok_or(Error::InvalidSchema)?;
+        let aggregate = select
+            .as_array()
+            .and_then(|a| a.get(0))
+            .and_then(toml_edit::Value::as_str)
+            .is_some_and(|s| s.contains('('));
+        let (expressions, group_by) = if aggregate {
+            super::syntax::parse(select, view.get("group_by"), &fields)?
+        } else {
+            if view.get("group_by").is_some()
+                || parameters.iter().any(|p| p.data_type.name == "duration_ns")
+            {
+                return Err(Error::Unsupported);
+            }
+            (
+                columns(select, &fields, MAX_PROJECTION, field_expr)?,
+                Vec::new(),
+            )
+        };
         let order = match view.get("order") {
             None => Vec::new(),
             Some(item) => columns(item, &fields, MAX_ORDER, |field| SortKey {
@@ -77,11 +93,11 @@ pub(super) fn parse(schema: &Record, source: &str) -> Result<(u64, BTreeMap<Stri
                 name: name.into(),
                 expressions,
                 update_mode: UpdateMode::Synchronous,
-                aggregate: false,
+                aggregate,
             },
             parameters,
             filter,
-            group_by: Vec::new(),
+            group_by,
             order,
             view_hash: Vec::new(),
             functions_hash: Vec::new(),
@@ -99,7 +115,7 @@ fn check_keys(table: &dyn TableLike, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn identifier(name: &str) -> Result<()> {
+pub(super) fn identifier(name: &str) -> Result<()> {
     if name.len() > MAX_NAME
         || !matches!(
             name.as_bytes().first(),
@@ -112,16 +128,27 @@ fn identifier(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn field_expr(field: &Field) -> Expr {
+pub(super) fn field_expr(field: &Field) -> Expr {
     Expr::Field {
         id: field.id,
         data_type: field.data_type.clone(),
     }
 }
 
-fn resolve<'a>(fields: &Fields<'a>, name: &str) -> Result<&'a Field> {
+pub(super) fn resolve<'a>(fields: &Fields<'a>, name: &str) -> Result<&'a Field> {
     identifier(name)?;
     fields.get(name).copied().ok_or(Error::ContractMismatch)
+}
+
+pub(super) fn bounded(item: &Item, limit: usize) -> Result<&toml_edit::Array> {
+    let names = item.as_array().ok_or(Error::InvalidSchema)?;
+    if names.is_empty() {
+        return Err(Error::InvalidSchema);
+    }
+    if names.len() > limit {
+        return Err(Error::Unsupported);
+    }
+    Ok(names)
 }
 
 fn columns<T>(
@@ -130,13 +157,7 @@ fn columns<T>(
     limit: usize,
     convert: impl Fn(&Field) -> T,
 ) -> Result<Vec<T>> {
-    let names = item.as_array().ok_or(Error::InvalidSchema)?;
-    if names.is_empty() {
-        return Err(Error::InvalidSchema);
-    }
-    if names.len() > limit {
-        return Err(Error::Unsupported);
-    }
+    let names = bounded(item, limit)?;
     let mut seen = HashSet::with_capacity(names.len());
     let mut result = Vec::with_capacity(names.len());
     for value in names {
@@ -171,7 +192,7 @@ fn parameters(item: Option<&Item>) -> Result<Vec<Parameter>> {
 }
 
 fn parameter_type(ty: &str) -> Result<DataType> {
-    if matches!(ty, "i64" | "u64") {
+    if matches!(ty, "i64" | "u64" | "duration_ns") {
         return Ok(DataType {
             name: ty.into(),
             parameters: Vec::new(),

@@ -16,8 +16,11 @@ use std::{
 mod binding;
 mod fingerprint;
 mod parser;
+mod rollup;
+mod syntax;
 
 pub use binding::{ViewFunctions, ViewValue};
+pub use rollup::{AggregateReport, AggregateStats};
 
 struct Generation {
     number: u64,
@@ -171,7 +174,8 @@ impl ViewBinding<'_> {
         &self.plan
     }
 
-    /// Bind arguments in declaration order without touching data pages.
+    /// Bind a row view without touching data pages. Aggregate views require
+    /// [`Self::aggregate`] or [`Self::read`].
     ///
     /// # Errors
     /// Rejects missing, extra, malformed or incompatible values.
@@ -184,6 +188,11 @@ impl ViewBinding<'_> {
     /// # Errors
     /// Reports argument, snapshot and scan errors.
     pub fn read(&self, parameters: &[Value]) -> Result<Vec<Row>> {
+        if self.plan.definition.aggregate {
+            return Ok(self
+                .aggregate(parameters, std::num::NonZeroUsize::MIN)?
+                .rows);
+        }
         self.file
             .read(self.guard, &self.query(parameters)?)?
             .materialize()

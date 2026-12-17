@@ -13,11 +13,20 @@ mod tests;
 // Changing a function's semantics requires bumping its version here.
 const FUNCTIONS: &str = "and@1,eq@1,ge@1,gt@1,le@1,lt@1,ne@1";
 
-fn registry_hash() -> blake3::Hash {
-    blake3::Hasher::new()
+const AGGREGATES: &str =
+    "close@1,count@1,high@1,low@1,max@1,mean@1,min@1,open@1,sum@1,time_bucket@1";
+
+fn registry_hash(plan: &Plan) -> blake3::Hash {
+    let mut registry = blake3::Hasher::new();
+    registry
         .update(b"MPBlazeBase/view-functions/v1/")
-        .update(FUNCTIONS.as_bytes())
-        .finalize()
+        .update(FUNCTIONS.as_bytes());
+    if plan.definition.aggregate {
+        registry
+            .update(AGGREGATES.as_bytes())
+            .update(&crate::engine::Measure::VERSION.to_le_bytes());
+    }
+    registry.finalize()
 }
 
 struct Encoder {
@@ -81,7 +90,9 @@ impl Encoder {
 }
 
 fn fingerprint(schema: &Record, plan: &Plan, registry: blake3::Hash) -> Result<blake3::Hash> {
-    if !plan.group_by.is_empty() || plan.contract_hash != schema.contract_hash {
+    if (!plan.definition.aggregate && !plan.group_by.is_empty())
+        || plan.contract_hash != schema.contract_hash
+    {
         return Err(Error::ContractMismatch);
     }
     let mut encoder = Encoder {
@@ -115,6 +126,12 @@ fn fingerprint(schema: &Record, plan: &Plan, registry: blake3::Hash) -> Result<b
     if let Some(filter) = &plan.filter {
         encoder.expr(filter, 1)?;
     }
+    if definition.aggregate {
+        encoder.count(plan.group_by.len());
+        for expr in &plan.group_by {
+            encoder.expr(expr, 1)?;
+        }
+    }
     encoder.count(plan.order.len());
     for key in &plan.order {
         let direction = match key.direction {
@@ -130,7 +147,7 @@ fn fingerprint(schema: &Record, plan: &Plan, registry: blake3::Hash) -> Result<b
 }
 
 pub(super) fn seal(schema: &Record, plan: &mut Plan) -> Result<()> {
-    let registry = registry_hash();
+    let registry = registry_hash(plan);
     let digest = fingerprint(schema, plan, registry)?;
     plan.view_hash = digest.as_bytes().to_vec();
     plan.functions_hash = registry.as_bytes().to_vec();
@@ -140,7 +157,7 @@ pub(super) fn seal(schema: &Record, plan: &mut Plan) -> Result<()> {
 // Only the catalog's pinned plan is trusted. The supplied tree must match
 // both its advertised digest and the one sealed at catalog construction.
 pub(super) fn verify(schema: &Record, plan: &Plan, expected: &Plan) -> Result<()> {
-    let registry = registry_hash();
+    let registry = registry_hash(plan);
     if plan.functions_hash.as_slice() != registry.as_bytes()
         || plan.view_hash != expected.view_hash
         || plan.view_hash.as_slice() != fingerprint(schema, plan, registry)?.as_bytes()
@@ -167,8 +184,15 @@ pub(super) fn explain(schema: &Record, plan: &Plan) -> String {
     }
 
     let mut fields = BTreeSet::new();
-    for expr in plan.definition.expressions.iter().chain(&plan.filter) {
-        collect(expr, &mut fields);
+    if plan.definition.aggregate {
+        fields.extend(super::binding::aggregate_projection(schema, plan));
+    } else {
+        for expr in &plan.definition.expressions {
+            collect(expr, &mut fields);
+        }
+    }
+    if let Some(filter) = &plan.filter {
+        collect(filter, &mut fields);
     }
     // The pinned directory also reads identity, physical ordering and
     // revision columns, including for queries with a different logical order.
@@ -184,6 +208,9 @@ pub(super) fn explain(schema: &Record, plan: &Plan) -> String {
         let _ = write!(output, "{field}");
     }
     let _ = write!(output, "\nfunctions={FUNCTIONS}");
+    if plan.definition.aggregate {
+        let _ = write!(output, ",{AGGREGATES}");
+    }
     for (label, digest) in [
         ("view_hash", &plan.view_hash),
         ("functions_hash", &plan.functions_hash),

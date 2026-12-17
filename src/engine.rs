@@ -25,6 +25,7 @@ mod pack;
 mod pipeline;
 mod projection;
 mod ranking;
+mod reduction;
 mod scan;
 mod seal;
 mod streaming;
@@ -37,8 +38,11 @@ pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use maintenance::{CompactionOptions, CompactionReport};
-pub use named::{ViewBinding, ViewCatalog, ViewFunctions, ViewValue};
+pub use named::{
+    AggregateReport, AggregateStats, ViewBinding, ViewCatalog, ViewFunctions, ViewValue,
+};
 pub use pipeline::ScanMetrics;
+pub use reduction::{Measure, Metric, Sample};
 pub use scan::{Cursor, Guard, Rows};
 pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;

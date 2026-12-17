@@ -261,3 +261,20 @@ fn depth_and_node_budget_apply_to_the_entire_plan() -> Result<()> {
     assert!(seal(&schema(), &mut deep).is_err());
     Ok(())
 }
+
+#[test]
+fn aggregate_registry_and_every_grouping_key_affect_compatibility() -> Result<()> {
+    let mut grouped = plan()?;
+    let ordinary = grouped.functions_hash.clone();
+    grouped.definition.aggregate = true;
+    grouped.group_by = vec![field(6), field(7)];
+    seal(&schema(), &mut grouped)?;
+    assert_ne!(ordinary, grouped.functions_hash);
+    let output = explain(&schema(), &grouped);
+    assert!(output.contains("required=1,2,3,4,5,6,7"));
+    assert!(output.contains("mean@1"));
+    let mut changed = grouped.clone();
+    changed.group_by.reverse();
+    reject_change(changed, &grouped)?;
+    Ok(())
+}

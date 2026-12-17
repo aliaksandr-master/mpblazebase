@@ -1,4 +1,5 @@
 //! Validate the immutable definition once and bind values to a fresh query per call.
+use super::syntax;
 use crate::{
     Error, Result, Value,
     engine::{data, expression::Predicate, ranking::OrderKey},
@@ -15,6 +16,7 @@ mod tests;
 const DECIMAL: u8 = 1;
 const SIGNED: u8 = 2;
 const UNSIGNED: u8 = 3;
+const DURATION: u8 = 4;
 
 /// Encodes a non-null view argument with an explicit type and little-endian payload.
 pub struct ViewValue;
@@ -38,9 +40,15 @@ impl ViewValue {
     pub fn unsigned(value: u64) -> Value {
         [&[UNSIGNED][..], &value.to_le_bytes()].concat()
     }
+
+    /// Encode a bucket width. Binding requires 1 through `i64::MAX` nanoseconds.
+    #[must_use]
+    pub fn duration_ns(value: u64) -> Value {
+        [&[DURATION][..], &value.to_le_bytes()].concat()
+    }
 }
 
-fn component(text: &str) -> Result<u8> {
+pub(super) fn component(text: &str) -> Result<u8> {
     text.parse::<u8>()
         .ok()
         .filter(|&n| {
@@ -52,6 +60,7 @@ fn component(text: &str) -> Result<u8> {
 enum Argument {
     Signed,
     Unsigned,
+    Duration,
     Decimal { precision: u8, scale: u8 },
 }
 
@@ -60,6 +69,7 @@ impl Argument {
         match (ty.name.as_str(), ty.parameters.as_slice()) {
             ("i64", []) => Ok(Self::Signed),
             ("u64", []) => Ok(Self::Unsigned),
+            ("duration_ns", []) => Ok(Self::Duration),
             ("decimal", [p, s]) => {
                 let precision = component(p)?;
                 let scale = component(s)?;
@@ -72,10 +82,11 @@ impl Argument {
         }
     }
 
-    fn zero(&self) -> Value {
+    fn example(&self) -> Value {
         match self {
             Self::Signed => ViewValue::signed(0),
             Self::Unsigned => ViewValue::unsigned(0),
+            Self::Duration => ViewValue::duration_ns(1),
             Self::Decimal { scale, .. } => ViewValue::decimal(0, *scale),
         }
     }
@@ -105,7 +116,7 @@ pub(super) fn validate_parameter(ty: &DataType) -> Result<()> {
     Argument::parse(ty).map(drop)
 }
 
-/// Numeric comparisons and boolean conjunction available to named views.
+/// Typed predicates, grouping and reduction functions available to named views.
 pub struct ViewFunctions;
 
 fn boolean() -> DataType {
@@ -134,7 +145,7 @@ impl Functions for ViewFunctions {
                     _ => false,
                 }
             }
-            _ => return Err(Error::Unsupported),
+            _ => return syntax::result_type(name, args),
         };
         valid.then_some(result).ok_or(Error::ContractMismatch)
     }
@@ -178,15 +189,14 @@ fn comparison(
         _ => return Err(Error::ContractMismatch),
     };
     let result = ViewFunctions.result_type(function, &[field.clone(), ty.clone()])?;
-    if &result != data_type {
+    if result != boolean() || &result != data_type {
         return Err(Error::ContractMismatch);
     }
     Ok(result)
 }
 
 pub(super) fn validate(schema: &Record, plan: &Plan) -> Result<()> {
-    if plan.definition.aggregate
-        || !plan.group_by.is_empty()
+    if (!plan.definition.aggregate && !plan.group_by.is_empty())
         || !matches!(plan.definition.update_mode, UpdateMode::Synchronous)
         || plan
             .order
@@ -201,17 +211,21 @@ pub(super) fn validate(schema: &Record, plan: &Plan) -> Result<()> {
     if plan.definition.expressions.is_empty() {
         return Err(Error::ContractMismatch);
     }
-    let mut available = data::field_indices(schema);
-    for expr in &plan.definition.expressions {
-        let Expr::Field { id, data_type } = expr else {
-            return Err(Error::ContractMismatch);
-        };
-        let index = available.remove(id).ok_or(Error::ContractMismatch)?;
-        if &schema.fields[index].data_type != data_type {
-            return Err(Error::ContractMismatch);
+    let mut used = HashSet::new();
+    if plan.definition.aggregate {
+        syntax::validate(schema, plan, &mut used)?;
+    } else {
+        let mut available = data::field_indices(schema);
+        for expr in &plan.definition.expressions {
+            let Expr::Field { id, data_type } = expr else {
+                return Err(Error::ContractMismatch);
+            };
+            let index = available.remove(id).ok_or(Error::ContractMismatch)?;
+            if &schema.fields[index].data_type != data_type {
+                return Err(Error::ContractMismatch);
+            }
         }
     }
-    let mut used = HashSet::new();
     if let Some(filter) = &plan.filter {
         if let Expr::Call {
             function,
@@ -234,12 +248,17 @@ pub(super) fn validate(schema: &Record, plan: &Plan) -> Result<()> {
     if used.len() != plan.parameters.len() {
         return Err(Error::ContractMismatch);
     }
-    let zeros = plan
+    let examples = plan
         .parameters
         .iter()
-        .map(|p| Argument::parse(&p.data_type).map(|a| a.zero()))
+        .map(|p| Argument::parse(&p.data_type).map(|a| a.example()))
         .collect::<Result<Vec<_>>>()?;
-    if let Some(filter) = query(schema, plan, &zeros)?.filter {
+    let bound = if plan.definition.aggregate {
+        input(schema, plan, &examples)?.0
+    } else {
+        query(schema, plan, &examples)?
+    };
+    if let Some(filter) = bound.filter {
         Predicate::bind(schema, &filter)?;
     }
     Ok(())
@@ -268,6 +287,22 @@ fn substitute(expr: &mut Expr, declarations: &[Parameter], values: &[Value]) -> 
 
 // Only catalog-owned plans reach this path. Validation proved every argument is used.
 pub(super) fn query(schema: &Record, plan: &Plan, parameters: &[Value]) -> Result<Query> {
+    if plan.definition.aggregate {
+        return Err(Error::Unsupported);
+    }
+    let projection = plan
+        .definition
+        .expressions
+        .iter()
+        .map(|expr| match expr {
+            Expr::Field { id, .. } => Ok(*id),
+            _ => Err(Error::ContractMismatch),
+        })
+        .collect::<Result<_>>()?;
+    bind(schema, plan, parameters, projection)
+}
+
+fn bind(schema: &Record, plan: &Plan, parameters: &[Value], projection: Vec<u32>) -> Result<Query> {
     if schema.contract_hash != plan.contract_hash || parameters.len() != plan.parameters.len() {
         return Err(Error::ContractMismatch);
     }
@@ -281,15 +316,6 @@ pub(super) fn query(schema: &Record, plan: &Plan, parameters: &[Value]) -> Resul
             substitute(term, &plan.parameters, parameters)?;
         }
     }
-    let projection = plan
-        .definition
-        .expressions
-        .iter()
-        .map(|expr| match expr {
-            Expr::Field { id, .. } => Ok(*id),
-            _ => Err(Error::ContractMismatch),
-        })
-        .collect::<Result<_>>()?;
     Ok(Query {
         range: None,
         filter,
@@ -302,4 +328,71 @@ pub(super) fn query(schema: &Record, plan: &Plan, parameters: &[Value]) -> Resul
         limit: None,
         index: None,
     })
+}
+
+fn interval(plan: &Plan, parameters: &[Value], name: &str) -> Result<u64> {
+    let (_, value) = plan
+        .parameters
+        .iter()
+        .zip(parameters)
+        .find(|(p, _)| p.name == name)
+        .ok_or(Error::ContractMismatch)?;
+    let [DURATION, bytes @ ..] = value.as_slice() else {
+        return Err(Error::ContractMismatch);
+    };
+    let ns = u64::from_le_bytes(bytes.try_into().map_err(|_| Error::ContractMismatch)?);
+    if ns == 0 || ns > i64::MAX.cast_unsigned() {
+        return Err(Error::ContractMismatch);
+    }
+    Ok(ns)
+}
+
+// Order and predicate columns are bound separately by the scan.
+pub(super) fn input(
+    schema: &Record,
+    plan: &Plan,
+    parameters: &[Value],
+) -> Result<(Query, Vec<u64>)> {
+    if !plan.definition.aggregate {
+        return Err(Error::Unsupported);
+    }
+    let projection = aggregate_projection(schema, plan);
+    if projection.is_empty() {
+        return Err(Error::InvalidSchema);
+    }
+    let mut intervals = Vec::with_capacity(plan.group_by.len());
+    for expr in &plan.group_by {
+        intervals.push(match expr {
+            Expr::Field { .. } => 0,
+            Expr::Call { args, .. } => {
+                let [_, Expr::Parameter(name)] = args.as_slice() else {
+                    return Err(Error::ContractMismatch);
+                };
+                interval(plan, parameters, name)?
+            }
+            _ => return Err(Error::ContractMismatch),
+        });
+    }
+    Ok((bind(schema, plan, parameters, projection)?, intervals))
+}
+
+pub(super) fn aggregate_projection(schema: &Record, plan: &Plan) -> Vec<u32> {
+    let mut projection = Vec::new();
+    for expr in plan.group_by.iter().chain(&plan.definition.expressions) {
+        let args = match expr {
+            Expr::Call { args, .. } => args.as_slice(),
+            field => std::slice::from_ref(field),
+        };
+        for arg in args {
+            if let Expr::Field { id, .. } = arg
+                && !projection.contains(id)
+            {
+                projection.push(*id);
+            }
+        }
+    }
+    if projection.is_empty() {
+        projection.extend(schema.fields.first().map(|field| field.id));
+    }
+    projection
 }

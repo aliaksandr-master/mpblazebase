@@ -1,3 +1,4 @@
+mod aggregates;
 mod common;
 mod compaction;
 mod compression;
