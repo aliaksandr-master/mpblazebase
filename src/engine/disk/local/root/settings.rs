@@ -10,6 +10,8 @@ use rustix::fs::{Mode, OFlags, openat};
 use super::{Publication, TableRoot, descriptor, directory_flags, require_local, stage};
 use crate::{Error, Result, config::MAX_CONFIG_BYTES as LIMIT, storage::File as _};
 
+mod evolution;
+
 const NAME: &str = "mpblaze.toml";
 
 impl TableRoot {

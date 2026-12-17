@@ -5,6 +5,7 @@ use std::{path::Path, sync::Arc};
 use crate::{Error, Result, maintenance::Diagnostic, storage::File};
 
 mod frames;
+mod import;
 mod local;
 pub(super) mod projection;
 mod rewrite;
@@ -240,15 +241,26 @@ impl<F: Backend> Disk<F> {
     }
 
     fn recover(file: F) -> Result<Self> {
+        Self::recover_from(Arc::new(file))
+    }
+
+    fn recover_from(file: Arc<F>) -> Result<Self> {
         let size = file.len()?;
         let mut prefix = [0; 24];
-        read(&file, HEADER, &mut prefix)?;
+        read(file.as_ref(), HEADER, &mut prefix)?;
         if prefix[..8] != *MAGIC {
             return Err(Error::Corrupt);
         }
         let len = number(&prefix[16..])?;
         let mut header = Vec::new();
-        let hash = body(&file, HEADER + 24, len, HEADER_LIMIT, size, &mut header)?;
+        let hash = body(
+            file.as_ref(),
+            HEADER + 24,
+            len,
+            HEADER_LIMIT,
+            size,
+            &mut header,
+        )?;
         if hash
             != *blake3::Hasher::new()
                 .update(&prefix)
@@ -266,9 +278,9 @@ impl<F: Backend> Disk<F> {
             end: HEADER + 24 + len + DIGEST,
             hash,
         };
-        let (root, layout, slots) = Root::newest(&file, initial, size, &header)?;
+        let (root, layout, slots) = Root::newest(file.as_ref(), initial, size, &header)?;
         let disk = Self {
-            file: Arc::new(file),
+            file,
             header,
             initial,
             root,
@@ -379,14 +391,24 @@ impl<F: Backend> Disk<F> {
         next: Prefix,
         chunk_size: usize,
     ) -> Result<()> {
+        Self::stage_frame(file, start, payload, next, chunk_size)?;
+        file.sync_all()
+    }
+
+    fn stage_frame(
+        file: &F,
+        start: u64,
+        payload: &[u8],
+        next: Prefix,
+        chunk_size: usize,
+    ) -> Result<()> {
         file.write_at(start, &(payload.len() as u64).to_le_bytes())?;
         let mut offset = start + 8;
         for chunk in payload.chunks(chunk_size) {
             file.write_at(offset, chunk)?;
             offset += chunk.len() as u64;
         }
-        file.write_at(next.end - DIGEST, &next.hash)?;
-        file.sync_all()
+        file.write_at(next.end - DIGEST, &next.hash)
     }
 
     fn persist_slot(&mut self, next: Root, layout: Layout) -> Result<()> {

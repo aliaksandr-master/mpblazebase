@@ -90,6 +90,7 @@ impl TableRoot {
 enum Publication {
     Create,
     Replace,
+    ReplaceDay,
 }
 
 fn stage<T>(
@@ -112,6 +113,10 @@ fn stage<T>(
     let ready = initialize(file)?;
     match publication {
         Publication::Create => publish(parent, &temp, name)?,
+        Publication::ReplaceDay => {
+            rustix::fs::renameat(parent, temp.as_str(), parent, name)
+                .map_err(|_| Error::UnknownOutcome)?;
+        }
         Publication::Replace => {
             rustix::fs::renameat(parent, temp.as_str(), parent, name).map_err(io::Error::from)?;
         }

@@ -2,6 +2,7 @@ mod aggregates;
 mod common;
 mod compaction;
 mod compression;
+mod evolution;
 mod ingestion;
 mod materialized;
 mod mutations;

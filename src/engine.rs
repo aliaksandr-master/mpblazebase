@@ -30,6 +30,7 @@ mod scan;
 mod seal;
 mod streaming;
 mod table;
+mod transfer;
 mod vector;
 use data::pages::grouped;
 
@@ -39,15 +40,16 @@ pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use maintenance::{CompactionOptions, CompactionReport};
 pub use named::{
-    AggregateReport, AggregateStats, RefreshReport, SavedReport, SavedView, ViewArtifact,
-    ViewBinding, ViewCatalog, ViewCompiler, ViewFunctions, ViewValue,
+    AggregateReport, AggregateStats, ProjectedCatalog, RefreshReport, SavedReport, SavedView,
+    ViewArtifact, ViewBinding, ViewCatalog, ViewCompiler, ViewFunctions, ViewValue,
 };
 pub use pipeline::ScanMetrics;
 pub use reduction::{Measure, Metric, Sample};
 pub use scan::{Cursor, Guard, Rows};
 pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;
-pub use table::{ArchiveTable, DailyTable, RouteOutcome};
+pub use table::{ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome};
+pub use transfer::TransferReport;
 pub use vector::PriceFilter;
 
 use crate::{

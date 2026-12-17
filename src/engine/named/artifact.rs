@@ -73,7 +73,7 @@ impl ViewArtifact {
 
     fn select<'a>(&self, binding: &ViewBinding<'a>, mode: Mode) -> Result<ViewBinding<'a>> {
         // The partition and catalog already validated these immutable inputs.
-        let schema = binding.file.schema();
+        let schema = binding.plan_schema;
         self.check_interface(schema, binding.plan())?;
         let plan = match mode {
             Mode::Dynamic => &binding.plan,

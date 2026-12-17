@@ -1,5 +1,7 @@
 //! Daily UTC routing. The schema and routing key are immutable across reloads.
+mod evolution;
 mod settings;
+pub use evolution::{DayMigration, EvolvingDay};
 
 use std::{
     collections::BTreeMap,

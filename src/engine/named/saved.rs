@@ -178,6 +178,7 @@ impl SavedView<'_> {
         let view = ViewBinding {
             file: self.file,
             guard,
+            plan_schema: self.file.schema(),
             plan: Arc::clone(&self.plan),
             generation: self.generation,
         };

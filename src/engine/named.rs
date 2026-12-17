@@ -20,6 +20,7 @@ mod emit;
 mod fingerprint;
 mod ledger;
 mod parser;
+mod projected;
 mod rollup;
 mod saved;
 mod syntax;
@@ -28,6 +29,7 @@ mod typed;
 pub use artifact::ViewArtifact;
 pub use binding::{ViewFunctions, ViewValue};
 pub use compiler::ViewCompiler;
+pub use projected::ProjectedCatalog;
 pub use rollup::{AggregateReport, AggregateStats};
 pub use saved::{RefreshReport, SavedReport, SavedView};
 
@@ -142,10 +144,21 @@ impl ViewCatalog {
         {
             return Err(Error::ContractMismatch);
         }
+        self.pin(name, file, guard, schema)
+    }
+
+    fn pin<'a>(
+        &self,
+        name: &str,
+        file: &'a Partition,
+        guard: &'a Guard<'a>,
+        plan_schema: &'a Record,
+    ) -> Result<ViewBinding<'a>> {
         let (generation, plan) = self.lookup(name)?;
         Ok(ViewBinding {
             file,
             guard,
+            plan_schema,
             plan,
             generation,
         })
@@ -166,6 +179,8 @@ impl Inspector {
 pub struct ViewBinding<'a> {
     file: &'a Partition,
     guard: &'a Guard<'a>,
+    // The descriptor that sealed the plan, even when the file has more fields.
+    plan_schema: &'a Record,
     plan: Arc<Plan>,
     generation: u64,
 }
@@ -189,7 +204,7 @@ impl ViewBinding<'_> {
     /// # Errors
     /// Rejects missing, extra, malformed or incompatible values.
     pub fn query(&self, parameters: &[Value]) -> Result<Query> {
-        binding::query(self.file.schema(), &self.plan, parameters)
+        binding::query(self.plan_schema, &self.plan, parameters)
     }
 
     /// Materialize projected rows at the pinned snapshot.
@@ -226,7 +241,7 @@ impl Executor for ViewBinding<'_> {
             return Err(Error::InvalidSnapshot);
         }
         if !std::ptr::eq(plan, self.plan()) {
-            fingerprint::verify(self.file.schema(), plan, self.plan())?;
+            fingerprint::verify(self.plan_schema, plan, self.plan())?;
         }
         // Only execute the immutable definition retained during binding.
         self.read(parameters)

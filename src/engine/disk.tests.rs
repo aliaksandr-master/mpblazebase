@@ -1,4 +1,6 @@
 use super::*;
+#[path = "disk/import.tests.rs"]
+mod imports;
 use crate::storage::{Access, Capability, Filesystem, FilesystemFactory, Profile};
 use std::{
     cell::{Cell, RefCell},
