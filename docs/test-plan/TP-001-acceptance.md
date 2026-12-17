@@ -15,7 +15,7 @@ approved_on:
 <!-- codeit-doc:section scope -->
 ## Scope
 
-Run `make check` and `make coverage` (minimum 95% production lines). Use the [per-stage workflows](../../README.md), [compatibility matrix](../compatibility.md) and [cross-client cases](../../clients/conformance/README.md) as release checks. The [experimental Rust workflow](../stages/1.0.0.md#local-verification) records the tested profile, fixtures, benchmarks and remaining qualification limits.
+Run [`make ci`](../development.md#verification) (minimum 95% production lines). Use the [per-stage workflows](../../README.md), [compatibility matrix](../compatibility.md) and [cross-client cases](../../clients/conformance/README.md) as release checks. The [experimental Rust workflow](../stages/1.0.0.md#local-verification) records the tested profile, fixtures, benchmarks and remaining qualification limits.
 
 <!-- codeit-doc:section strategy -->
 ## Strategy

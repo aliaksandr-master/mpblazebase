@@ -1,18 +1,183 @@
-CARGO_FLAGS := --workspace --locked --offline --frozen
+# GNU Make 3.81+. Serialize writers to shared Cargo build directories.
+.DEFAULT_GOAL := help
+.NOTPARALLEL:
+SHELL := /bin/bash
+export RUSTUP_AUTO_INSTALL := 0
+export RUSTUP_TOOLCHAIN := $(shell awk -F '"' '/^channel *=/ {print $$2}' rust-toolchain.toml)
+export CARGO_NET_OFFLINE := true
+export NEXTEST_DISABLE_UPDATE_CHECK := 1
+export RUSTDOCFLAGS := -D warnings
+export RUSTFLAGS := -Dwarnings
+export FILE ?= trades.mpart
+export ROOT ?= trades
+export NS ?= 0
+export FILTER ?=
+export VERSION ?=
+ifneq ($(filter publish bump,$(MAKECMDGOALS)),)
+ifneq ($(origin VERSION),command line)
+$(error Pass VERSION=X.Y.Z on the command line)
+endif
+endif
+override LOCKED := --locked --offline --frozen
+override WORKSPACE := $(LOCKED) --workspace --all-features
 
-.PHONY: check
-check:
-	cargo fmt --check --package mpblaze-base
-	cargo check $(CARGO_FLAGS) --all-targets
-	cargo clippy $(CARGO_FLAGS) --all-targets -- -D warnings
-	cargo test $(CARGO_FLAGS)
-	RUSTDOCFLAGS="-D warnings" cargo doc $(CARGO_FLAGS) --no-deps
-	cargo deny --locked --offline --frozen check
+ifneq ($(filter publish bump fmt mutants,$(MAKECMDGOALS)),)
+ifneq ($(words $(MAKECMDGOALS)),1)
+$(error Run publish, bump, fmt or mutants as a single goal)
+endif
+endif
+
+.PHONY: help doctor version dev build dist fmt fmt-check clippy lint scripts links example-table route bench-routing \
+	check test test-unit test-integration test-doc test-dist nextest coverage \
+	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
+	bench-catalog bench-io bench-all mutants package release-check publish-dry-run \
+	publish verify-publish bump test-workflow
+
+help: ## Show entry points. See docs/development.md for details
+	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
+
+doctor: ## Check local tools without installing anything
+	@for tool in cargo rustc rustfmt cargo-clippy cargo-nextest cargo-deny cargo-audit \
+		cargo-llvm-cov cargo-mutants git jq perl curl shasum shellcheck shfmt tar; do \
+		command -v "$$tool" || { echo "Missing $$tool" >&2; exit 1; }; done
+	@rustc --version
+	@rustc +1.100.0 --version
+	@cargo llvm-cov --version
+	@cargo metadata $(LOCKED) --format-version 1 >/dev/null
+
+version: ## Print the Cargo package version
+	@bash scripts/release.sh version
+
+dev: ## Fast compile check for every target
+	cargo check $(WORKSPACE) --all-targets
+
+build: ## Build the library, CLI and examples
+	cargo build $(WORKSPACE) --lib --bins --examples
+
+dist: ## Build optimized artifacts with overflow checks
+	cargo build $(WORKSPACE) --profile dist --lib --bins --examples
+
+fmt: ## Rewrite Rust and workflow shell formatting
+	cargo fmt --package mpblaze-base
+	shfmt -i 4 -ci -w scripts/*.sh
+
+fmt-check: ## Check formatting without modifying files
+	cargo fmt --package mpblaze-base -- --check
+	shfmt -i 4 -ci -d scripts/*.sh
+	git diff --check HEAD --
+
+clippy: ## Deny warnings, all and pedantic Clippy lints and panic shortcuts
+	cargo clippy $(WORKSPACE) --all-targets -- -D warnings -D clippy::all \
+		-D clippy::pedantic -D clippy::dbg_macro -D clippy::todo \
+		-D clippy::unimplemented -D clippy::unwrap_used -D clippy::expect_used
+
+scripts: ## Lint the workflow and check repository rules
+	shellcheck -s bash scripts/*.sh
+	perl -c scripts/links.pl
 	cmp AGENTS.md CLAUDE.md
 	cmp AGENTS.md GEMINI.md
 
-.PHONY: coverage
-coverage:
-	cargo llvm-cov $(CARGO_FLAGS) --fail-under-lines 95 --fail-under-file-lines 95 \
+links: ## Validate local Markdown links and heading anchors
+	perl scripts/links.pl
+
+lint: fmt-check clippy scripts links ## All formatting and static checks
+
+test-unit: ## Unit tests, optionally FILTER=substring
+	cargo test $(WORKSPACE) --lib -- "$$FILTER"
+
+test-integration: ## API, storage, CLI and I/O integration tests
+	cargo test $(WORKSPACE) --test api --test durable --test cli --test io_path -- "$$FILTER"
+
+test-doc: ## Rust documentation tests
+	cargo test $(WORKSPACE) --doc
+
+test: test-doc ## Standard tests for every target plus doctests
+	cargo test $(WORKSPACE) --all-targets
+
+nextest: ## Run all targets with the independent test runner
+	cargo nextest run $(WORKSPACE) --all-targets --no-tests fail
+
+test-dist: ## Test optimized code
+	cargo test $(WORKSPACE) --profile dist --all-targets
+
+coverage: ## Enforce 95 percent overall and per-file line coverage
+	cargo llvm-cov $(WORKSPACE) --fail-under-lines 95 --fail-under-file-lines 95 \
 		--fail-under-functions 95 --fail-under-regions 95 \
-		--ignore-filename-regex '(/tests/|/tests\.rs|/examples/)'
+		--ignore-filename-regex '(/tests/|[/.]tests\.rs|/examples/)'
+
+msrv: ## Check every target on the minimum Rust version
+	cargo +1.100.0 check $(WORKSPACE) --all-targets
+
+docs: ## Build public and private Rust documentation with warnings denied
+	cargo doc $(WORKSPACE) --no-deps --document-private-items
+
+deny: ## Check advisory, license, source and ban policies
+	cargo deny $(LOCKED) check
+
+audit: ## Audit the lockfile with the existing local RustSec database
+	cargo audit --no-fetch --no-yanked --deny warnings --file Cargo.lock
+
+example: ## Write the example partition to a new FILE
+	cargo run $(LOCKED) --example durable -- "$$FILE"
+
+example-table: ## Create a daily table in a new ROOT across UTC midnight
+	cargo run $(LOCKED) --example daily -- create "$$ROOT"
+
+route: ## Resolve NS (signed Unix nanoseconds) in ROOT without writing
+	cargo run $(LOCKED) --bin mpblaze -- route "$$ROOT" "$$NS"
+
+inspect: ## Read metadata from FILE
+	cargo run $(LOCKED) --bin mpblaze -- inspect "$$FILE"
+
+check-file: ## Verify the complete committed prefix of FILE
+	cargo run $(LOCKED) --bin mpblaze -- check "$$FILE"
+
+smoke: ## Exercise the guides, CLI, debug and dist against golden bytes
+	bash scripts/smoke.sh
+
+test-workflow: ## Exercise release safeguards without network access
+	bash scripts/test-workflow.sh
+
+check: dev lint test docs deny audit test-workflow ## Full local gate before commit
+
+ci: check msrv nextest coverage dist test-dist smoke ## Full offline verification
+
+bench: ## Measure strict writes, reopen, checks and scans
+	cargo run $(LOCKED) --profile dist --example measure
+
+bench-stream: ## Measure first batch and full ordered streaming
+	cargo run $(LOCKED) --profile dist --example measure -- stream
+
+bench-catalog: ## Compare the experimental CPU-only hashing approach
+	cargo run $(LOCKED) --profile dist --example measure -- catalog
+
+bench-io: ## Run both ignored CPU and storage controls
+	cargo test $(WORKSPACE) --profile dist --lib --test io_path -- --ignored --nocapture
+
+bench-routing: ## Compare direct files with two-day table requests
+	cargo run $(LOCKED) --profile dist --example daily -- bench
+
+bench-all: bench bench-stream bench-catalog bench-routing bench-io ## Run measurements serially
+
+mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
+	@bash scripts/release.sh clean && \
+	cargo mutants --in-place --no-shuffle --test-tool cargo --output target \
+		--cargo-arg=--frozen --cargo-arg=--locked --cargo-arg=--offline \
+		--re "$${FILTER:-.}"
+
+package: ## Build and test a local archive, including uncommitted inputs
+	bash scripts/release.sh package
+
+release-check: ci bench-all package ## Complete offline release rehearsal
+
+publish-dry-run: release-check ## Rehearse the upload online without publishing
+	bash scripts/release.sh dry-run
+
+publish: ## Publish the exact VERSION from clean, pushed main after every gate
+	@bash scripts/release.sh publish
+
+verify-publish: ## Check crates.io metadata and archive checksum for VERSION
+	bash scripts/release.sh verify
+
+bump: ## Prepare a higher stable VERSION locally on a clean checkout
+	@bash scripts/release.sh bump

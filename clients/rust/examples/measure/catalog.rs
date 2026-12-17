@@ -1,6 +1,8 @@
 //! CPU-only comparison on a trusted, fixed-shape fixture produced by this example.
 //! The candidate has no file encoding, reader or writer in the storage engine.
-use super::{Batch, ColumnarWriter, FileFactory, InsertOptions, Local, Result, black_box, trades};
+use super::{
+    Batch, ColumnarWriter, Error, FileFactory, InsertOptions, Local, Result, black_box, trades,
+};
 use std::time::Instant;
 
 type Digest = [u8; 32];
@@ -11,8 +13,8 @@ const DIR: usize = 12 + 41 * 2;
 const PAYLOAD: usize = DIR + 2 * PAGE;
 const FRAME: usize = 8 + PAYLOAD + 32;
 
-fn word(bytes: &[u8]) -> u64 {
-    u64::from_le_bytes(bytes[..8].try_into().unwrap())
+fn word(bytes: &[u8]) -> Option<u64> {
+    Some(u64::from_le_bytes(*bytes.first_chunk()?))
 }
 
 // Both variants must read and verify every page. Only the outer hash changes.
@@ -23,9 +25,9 @@ fn chain(bytes: &[u8], start: usize, mut prev: Digest, catalog: bool) -> Option<
     }
     for (i, frame) in frames.as_chunks::<FRAME>().0.iter().enumerate() {
         let p = &frame[8..8 + PAYLOAD];
-        if word(frame) != PAYLOAD as u64
+        if word(frame)? != PAYLOAD as u64
             || &p[..4] != b"MPG1"
-            || p[4..8] != u32::try_from(ROWS).unwrap().to_le_bytes()
+            || p[4..8] != u32::try_from(ROWS).ok()?.to_le_bytes()
             || p[8..12] != 2u32.to_le_bytes()
         {
             return None;
@@ -52,9 +54,9 @@ fn chain(bytes: &[u8], start: usize, mut prev: Digest, catalog: bool) -> Option<
                 .update(&entry[..9])
                 .update(page)
                 .finalize();
-            if entry[..4] != (u32::try_from(j).unwrap() + 1).to_le_bytes()
+            if entry[..4] != (u32::try_from(j).ok()? + 1).to_le_bytes()
                 || entry[4] != [10, 5][j]
-                || entry[5..9] != u32::try_from(PAGE).unwrap().to_le_bytes()
+                || entry[5..9] != u32::try_from(PAGE).ok()?.to_le_bytes()
                 || digest.as_bytes() != &entry[9..]
             {
                 return None;
@@ -78,15 +80,15 @@ pub(super) fn run() -> Result<()> {
     }
     drop(file);
     let mut bytes = std::fs::read(path)?;
-    assert_eq!(word(&bytes), FRAMES as u64);
-    assert_eq!(word(&bytes[8..]), bytes.len() as u64);
+    assert_eq!(word(&bytes), Some(FRAMES as u64));
+    assert_eq!(word(&bytes[8..]), Some(bytes.len() as u64));
     assert_eq!(blake3::hash(&bytes[..104]).as_bytes(), &bytes[104..136]);
-    let seed = bytes[24..56].try_into().unwrap();
+    let seed = bytes[24..56].try_into().map_err(|_| Error::Corrupt)?;
     let start = bytes.len() - FRAMES * FRAME;
     assert_eq!(blake3::hash(&bytes[32768..start - 32]).as_bytes(), &seed);
     let expected = [
-        bytes[56..88].try_into().unwrap(),
-        chain(&bytes, start, seed, true).unwrap(),
+        bytes[56..88].try_into().map_err(|_| Error::Corrupt)?,
+        chain(&bytes, start, seed, true).ok_or(Error::Corrupt)?,
     ];
     let mut times = [[0u128; 15]; 2];
     for round in 0..=15 {

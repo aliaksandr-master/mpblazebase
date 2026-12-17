@@ -29,7 +29,7 @@ fn main() -> Result<()> {
         let snapshot = file.snapshot()?;
         file.prepare_ordered(&snapshot)?;
         let mut stream = file.stream_batches(&snapshot, &query)?;
-        assert_eq!(stream.next_batch()?.unwrap().data.rows, 2);
+        assert_eq!(stream.next_batch()?.map(|batch| batch.data.rows), Some(2));
         assert!(stream.next_batch()?.is_none());
         let next = file.insert_columns(
             Batch::durable(vec![columns(&[9, 3], &[111, 92])]),

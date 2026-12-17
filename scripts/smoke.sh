@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Compile the actual Markdown snippets, then cross-read both build profiles.
+set -euo pipefail
+
+root=$PWD
+flags=(--locked --offline --frozen)
+target=$(cargo metadata "${flags[@]}" --no-deps --format-version 1 | jq -er .target_directory)
+mkdir -p "$target"
+scratch=$(mktemp -d "$target/guide.XXXXXXXX")
+trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart}; rmdir "$scratch"' EXIT
+
+cargo build "${flags[@]}" --lib --bin mpblaze --example durable --message-format json >"$scratch/build.json"
+cargo build "${flags[@]}" --profile dist --bin mpblaze --example durable --message-format json >"$scratch/dist.json"
+executable() {
+    jq -er --arg name "$2" 'select(.reason == "compiler-artifact" and .target.name == $name) |
+        .executable | select(type == "string")' "$scratch/$1.json"
+}
+library=$(jq -er 'select(.target.name == "mpblaze_base") | .filenames[] |
+    select(endswith(".rlib"))' "$scratch/build.json")
+# Cargo can put each dependency in its own output directory.
+dirs=()
+while IFS= read -r dir; do
+    dirs+=("-Ldependency=$dir")
+done < <(jq -r '.filenames[]? | select(endswith(".rlib") or endswith(".dylib") or endswith(".so")) |
+    split("/") | .[:-1] | join("/")' "$scratch/build.json" | sort -u)
+
+blocks() {
+    awk '/^```rust$/ {code=1; next} /^```$/ {code=0} code' "$1"
+}
+
+compile() {
+    rustc --edition 2024 -D warnings "${dirs[@]}" \
+        --extern "mpblaze_base=$library" -o "$scratch/$1" -
+}
+
+blocks docs/getting-started.md | compile first
+{
+    blocks docs/user-guide.md
+    cat clients/rust/examples/trades.rs
+    cat <<'RUST'
+fn main() -> mpblaze_base::Result<()> {
+    use mpblaze_base::{accelerators::FileFactory, engine::Local};
+    use std::path::Path;
+    let path = Path::new("ordered.mpart");
+    assert!(supports_durable_writes("ordered.mpart")?);
+    let writer = Local.create_file(path, &options())?;
+    assert_eq!(append_prices(&writer)?, 1);
+    assert_eq!(append_fragments(&writer)?, 2);
+    assert_eq!(count_rows(&writer)?, 5);
+    assert_eq!(labels().field, 3);
+    drop(writer);
+    assert!(check_file(path)?);
+    let reader = Local.open_file(Path::new("first-trades.mpart"), &options())?;
+    assert_eq!(count_rows(&reader)?, 2);
+    Ok(())
+}
+RUST
+} | compile guide
+
+cargo run "${flags[@]}" --example daily -- smoke
+
+cd "$scratch"
+./first
+./guide
+"$(executable build durable)" debug.mpart
+"$(executable dist durable)" dist.mpart
+cmp debug.mpart "$root/clients/conformance/raw-v2.golden"
+cmp dist.mpart "$root/clients/conformance/raw-v2.golden"
+debug_cli=$(executable build mpblaze)
+"$debug_cli" inspect dist.mpart
+"$debug_cli" check dist.mpart
+"$(executable dist mpblaze)" check debug.mpart

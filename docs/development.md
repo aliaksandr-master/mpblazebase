@@ -1,0 +1,78 @@
+# Development and releases
+
+[MPBlazeBase](../README.md) · [Getting Started](getting-started.md) · [User Guide](user-guide.md) · [Acceptance plan](test-plan/TP-001-acceptance.md)
+
+Run Make from the root of a Git checkout. The registry archive contains the library, tests and guides. The [Makefile](https://github.com/aliaksandr-master/mpblazebase/blob/main/Makefile) and workflow scripts live in the repository.
+
+| When | Command | Result |
+|---|---|---|
+| First checkout | `make help`, then `make doctor` | List targets and check local prerequisites |
+| Editing | `make dev` | Check all targets without linking |
+| Running a focused test | `make test-integration FILTER=reopen` | Run matching integration tests and inspect the count |
+| Before committing | `make fmt`, then `make check` | Apply formatting, run local checks and review the diff |
+| Before merging or in CI | `make ci` | Run the full offline suite including coverage |
+| Changing the read or write path | `make bench-all` | Compare workloads on the same host |
+| Preparing a release | `make release-check` | Run CI, benchmarks and tests from the packaged source |
+| Rehearsing with crates.io | `make publish-dry-run` | Repeat release checks and run Cargo's online dry run |
+| Shipping an approved version | `make publish VERSION=X.Y.Z` | Verify the pushed commit, run all release checks, upload and verify |
+
+The larger targets include their prerequisites. Pick the last stage you need. Run one Make process at a time in a checkout. Running `make` alone prints help.
+
+## Local tools
+
+- Use GNU Make 3.81 or later, Bash, Git, a native C compiler and a local APFS or ext4 directory for the checkout, build output and temporary files.
+- Keep the [pinned Rust toolchain](https://github.com/aliaksandr-master/mpblazebase/blob/main/rust-toolchain.toml) with rustfmt, Clippy and LLVM tools available locally. The minimum-version check also uses Rust 1.100.0. Use the native host target.
+- Populate the Cargo cache for [Cargo.lock](../Cargo.lock) and the local RustSec database before offline work. Have cargo-nextest, cargo-llvm-cov, cargo-deny, cargo-audit and cargo-mutants available on PATH.
+- The workflow uses ShellCheck, shfmt, Perl, jq, curl, shasum tar and standard Unix utilities. `make doctor` checks tool discovery and locked metadata. It does not install tools, refresh advisories or test registry credentials.
+
+Normal builds and checks run offline with frozen dependencies. Missing tools, cache entries or advisory data require separate provisioning. Only publication, its online rehearsal and registry verification need network access.
+
+## Build and run
+
+`make build` builds debug artifacts. `make dist` builds optimized artifacts with thin LTO and overflow checks. Both include the library, CLI and examples. The default output directories are `target/debug` and `target/dist`.
+
+```sh
+make example-table ROOT=trades
+make route ROOT=trades NS=0
+make example FILE='local trades.mpart'
+make inspect FILE='local trades.mpart'
+make check-file FILE='local trades.mpart'
+```
+
+The example requires a new path and defaults to `trades.mpart`. Inspection reads metadata. File verification scans the committed prefix. See [diagnostics](user-guide.md) for recovery advice. `make check` checks the project.
+
+## Verification
+
+| Target after `make` | Scope |
+|---|---|
+| `fmt`, `fmt-check` | Rewrite Rust and shell sources, or check them without rewriting. The check also detects whitespace errors in the tracked diff against HEAD. |
+| `clippy` | All targets and features, warnings denied, including all and pedantic lint groups, debug macros, unfinished code, unwrap and expect. Tests have exemptions for unwrap and debug macros. |
+| `scripts`, `links` | ShellCheck, Perl syntax, equivalent agent instructions and local inline Markdown links with simple heading anchors |
+| `lint` | Formatting checks, Clippy, scripts and links |
+| `test-unit`, `test-integration` | Library tests or API, durable storage, CLI and I/O suites. Optional `FILTER` is a substring. A zero-match filter can succeed. |
+| `test-doc`, `test`, `test-dist` | Doctests alone, doctests plus all debug targets, or all optimized targets |
+| `docs` | Rustdoc including private items with warnings denied, under `target/doc` |
+| `deny`, `audit` | [Dependency policy](https://github.com/aliaksandr-master/mpblazebase/blob/main/deny.toml) and a local RustSec lockfile audit. Audit denies warnings and skips the online yanked check. Results depend on database freshness. |
+| `test-workflow` | Exercise release controls with simulated Git and registry operations |
+| `check` | Development compile, lint, test, docs, deny, audit and workflow tests |
+| `msrv`, `nextest` | Compile all targets on minimum Rust, or run the independent test runner |
+| `coverage` | Require 95% lines overall and per file, plus 95% functions and regions overall for library and CLI. Excludes tests and examples. No branch threshold. |
+| `smoke` | Compile and run Rust snippets from both guides, compare debug and dist files with the golden fixture and cross-read them with the CLI |
+| `ci` | Check, MSRV, nextest, coverage, dist build, optimized tests and smoke |
+
+Run `make mutants FILTER='pattern'` for a source regex or `make mutants` for the whole crate. This optional, slow analysis temporarily mutates files **in place**. Start from a clean checkout, stop other writers and inspect the diff after an interruption. Reports go under `target/mutants.out`.
+
+## Performance
+
+Use `make bench-routing` to compare two direct partitions with daily routing. Use `make bench` for strict append, reopen, validation and scans. Use `make bench-stream` for first-batch latency and throughput, `make bench-catalog` for the CPU experiment, and `make bench-io` for the ignored CPU and storage controls. `make bench-all` runs them serially. Compare medians under the [same workload and cache conditions](stages/1.0.0.md#paired-performance-measurements). These commands report timings without a pass threshold for speed.
+
+## Release procedure
+
+1. Review compatibility, documentation, examples, dependencies and the intended version. Commit the source changes separately. `make version` prints the current package version.
+2. On a clean checkout, run `make bump VERSION=X.Y.Z` with a higher stable version, for example `make bump VERSION=1.0.1` after 1.0.0. This explicitly updates the manifest and asks Cargo to refresh the local package entry offline. Review `git diff -- Cargo.toml Cargo.lock`. Stop on any failure and inspect both files. Only the package version should change in each.
+3. Run `make package` for a quick archive check or `make publish-dry-run` for the full rehearsal. Both support local edits and isolate intermediate package builds under `target/registry` so workspace tests use the current source. Packaging compares required files, runs all targets and doctests from the extracted archive and prints the SHA-256. A preview from a changed checkout can differ from the final archive.
+4. Commit the two version files separately and push the reviewed commit to `origin/main`. Make never commits, tags or pushes. Confirm the new version is available and the local Cargo credential provider has permission to publish to crates.io. Keep tokens out of commands and logs.
+5. On clean local `main`, run **`make publish VERSION=X.Y.Z`** with the exact version on the command line. This is the only upload command. Keep exclusive control of the checkout and build directories throughout publication. Cargo repacks the source on upload. The last file list comparison detects new ignored inputs up to that check but cannot exclude concurrent writes during repacking. It pins HEAD, compares with live `origin/main`, repeats the offline release suite, compares packaged sources with Git blobs, rehearses the upload and checks the archive digest and source again. A successful upload is followed by a crates.io metadata and checksum check.
+6. Retain the printed digest and `target/registry/target/package/mpblaze-base-X.Y.Z.crate`. If upload status is uncertain, use `make verify-publish VERSION=X.Y.Z` from that checkout before rebuilding. This checks the name, version, MIT license, non-yanked status and SHA-256 against the local archive. Registry visibility can lag. Check the registry before retrying. An uploaded version cannot be overwritten.
+
+Verified: see the [workflow checks](#verification) | Assumptions: native toolchain and local storage | Check before sharing: release version, source commit and archive digest

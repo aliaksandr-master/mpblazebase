@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Each case runs in a new shell so errexit behaves exactly as in the recipe.
+set -euo pipefail
+
+if [[ $# == 0 ]]; then
+    for scenario in missing mismatch dirty branch remote gate changed archive dry fail success \
+        bump downgrade unstable drift early late untracked ignored wrong-sha yanked package; do
+        result=0
+        log=$(bash "$0" "$scenario" 2>&1) || result=$?
+        log=${log//$'Publishing mpblaze-base 1.2.3 from original (SHA-256 original)\n'/}
+        case $scenario in
+            success) [[ $result == 0 && $log == $'gate\ndry-run\nupload\nVerified mpblaze-base 1.2.3 on crates.io (MIT), SHA-256 original' ]] ;;
+            wrong-sha | yanked) [[ $result != 0 && $log == $'gate\ndry-run\nupload\nRegistry verification failed.'* ]] ;;
+            fail) [[ $result != 0 && $log == $'gate\ndry-run\nupload' ]] ;;
+            missing) [[ $result != 0 && $log == 'Expected VERSION='* ]] ;;
+            mismatch) [[ $result != 0 && $log == 'VERSION must match'* ]] ;;
+            dirty) [[ $result != 0 && $log == 'Commit or resolve'* ]] ;;
+            branch) [[ $result != 0 && $log == 'Publish only from main.' ]] ;;
+            remote) [[ $result != 0 && $log == 'Push the verified'* ]] ;;
+            gate) [[ $result != 0 && $log == 'gate' ]] ;;
+            early) [[ $result != 0 && $log == "HEAD changed during verification." ]] ;;
+            changed) [[ $result != 0 && $log == $'gate\nHEAD changed during verification.' ]] ;;
+            late) [[ $result != 0 && $log == $'gate\ndry-run\nHEAD changed during verification.' ]] ;;
+            untracked) [[ $result != 0 && $log == 'gate' ]] ;;
+            ignored) [[ $result != 0 && $log == $'gate\ndry-run\nPackage contents changed before upload.' ]] ;;
+            archive) [[ $result != 0 && $log == $'gate\ndry-run\nThe dry-run archive differs from the tested archive.' ]] ;;
+            dry) [[ $result != 0 && $log == $'gate\ndry-run' ]] ;;
+            bump) [[ $result == 0 && $log == 'version checked' ]] ;;
+            package) [[ $result == 0 && $log == $'package\n--all-targets\n--doc\nArchive /example/registry/target/package/mpblaze-base-1.2.3.crate\noriginal' ]] ;;
+            downgrade) [[ $result != 0 && $log == *'must be higher'* ]] ;;
+            unstable) [[ $result != 0 && $log == *'Expected VERSION'* ]] ;;
+            drift) [[ $result != 0 && $log == *'Unexpected change to Cargo.lock'* ]] ;;
+            *) exit 2 ;;
+        esac || {
+            echo "Unexpected release behavior for $scenario ($result): $log" >&2
+            exit 1
+        }
+    done
+    echo "Release guard checks passed."
+    exit 0
+fi
+
+# shellcheck source=scripts/release.sh
+source scripts/release.sh
+scenario=$1
+version=1.2.3
+archive=/example/registry/target/package/mpblaze-base-1.2.3.crate
+export VERSION=$version
+revision=original
+digest=original
+case $scenario in
+    missing) VERSION='' ;;
+    mismatch) VERSION=1.2.4 ;;
+esac
+
+git() {
+    case $1 in
+        status) if [[ $scenario == dirty ]]; then echo ' M Cargo.toml'; fi ;;
+        symbolic-ref) if [[ $scenario == branch ]]; then echo topic; else echo main; fi ;;
+        rev-parse) echo "$revision" ;;
+        ls-remote) if [[ $scenario == remote ]]; then echo older; else echo "$revision"; fi ;;
+        show) cat "${2#HEAD:}.before" ;;
+        diff) echo 'version checked' ;;
+        *) exit 2 ;;
+    esac
+}
+
+make() {
+    [[ $1 == release-check && -z ${MAKEFLAGS:-} ]]
+    echo gate
+    if [[ $scenario == changed ]]; then revision=moved; fi
+    [[ $scenario != gate ]]
+}
+
+checksum() { echo "$digest"; }
+tar() { echo mpblaze-base-1.2.3/Cargo.toml; }
+check_archive() { [[ $1 == original && $scenario != untracked ]]; }
+
+cargo() {
+    if [[ $1 == publish || $scenario == package ]]; then
+        [[ $CARGO_TARGET_DIR == /example/registry/target && $CARGO_BUILD_BUILD_DIR == "$CARGO_TARGET_DIR" ]]
+    fi
+    case "$*" in
+        'package --list --locked --offline --frozen')
+            echo Cargo.toml
+            if [[ $scenario == ignored ]]; then echo docs/docs_local/extra.md; fi
+            ;;
+        'package --locked --offline --frozen --allow-dirty') echo package ;;
+        'test --manifest-path /example/registry/target/package/mpblaze-base-1.2.3/Cargo.toml --locked --offline --frozen '*) echo "${!#}" ;;
+        'publish --locked --registry crates-io -p mpblaze-base@1.2.3 --dry-run')
+            echo dry-run
+            if [[ $scenario == archive ]]; then digest=changed; fi
+            if [[ $scenario == late ]]; then revision=moved; fi
+            [[ $scenario != dry ]]
+            ;;
+        'publish --locked --registry crates-io -p mpblaze-base@1.2.3')
+            echo upload
+            [[ $scenario != fail ]]
+            ;;
+        'update --offline -p mpblaze-base')
+            printf '[[package]]\nname = "mpblaze-base"\nversion = "%s"\n' "$VERSION" >Cargo.lock
+            if [[ $scenario == drift ]]; then echo '# changed' >>Cargo.lock; fi
+            ;;
+        'metadata --format-version 1 --locked --offline --frozen')
+            grep -Fxq 'version = "1.2.4"' Cargo.toml
+            grep -Fxq 'version = "7.0.0"' Cargo.toml
+            ;;
+        *) exit 2 ;;
+    esac
+}
+
+registry() {
+    local yanked=false
+    if [[ $scenario == yanked ]]; then yanked=true; fi
+    if [[ $scenario == wrong-sha ]]; then digest=wrong; fi
+    printf '{"version":{"crate":"mpblaze-base","num":"1.2.3","license":"MIT","yanked":%s,"checksum":"%s"}}\n' "$yanked" "$digest"
+}
+
+MAKEFLAGS=i
+case $scenario in
+    package)
+        cmp() { return 0; }
+        package
+        exit 0
+        ;;
+    bump | downgrade | unstable | drift)
+        scratch=$(mktemp -d)
+        cd "$scratch"
+        trap 'rm -f -- Cargo.toml Cargo.lock Cargo.toml.before Cargo.lock.before; rmdir "$scratch"' EXIT
+        printf '[package]\nname = "mpblaze-base"\nversion = "1.2.3"\n[dependencies.example]\nversion = "7.0.0"\n' >Cargo.toml.before
+        printf '[[package]]\nname = "mpblaze-base"\nversion = "1.2.3"\n' >Cargo.lock.before
+        cat Cargo.toml.before >Cargo.toml
+        VERSION=1.2.4
+        if [[ $scenario == downgrade ]]; then VERSION=1.2.2; fi
+        if [[ $scenario == unstable ]]; then VERSION=1.2.4-beta; fi
+        bump
+        exit 0
+        ;;
+esac
+if [[ $scenario == early ]]; then revision=moved; fi
+publish original

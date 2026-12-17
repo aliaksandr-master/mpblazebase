@@ -155,7 +155,10 @@ fn stream() -> Result<()> {
     file.prepare_ordered(&guard)?;
     let first = median_us(|| {
         let mut c = file.stream_batches(&guard, &q)?;
-        assert_eq!(black_box(c.next_batch()?.unwrap()).data.rows, 1024);
+        assert_eq!(
+            black_box(c.next_batch()?.ok_or(Error::Corrupt)?).data.rows,
+            1024
+        );
         Ok(())
     })?;
     let all = median_us(|| {
@@ -174,7 +177,10 @@ fn stream() -> Result<()> {
     })?;
     let strict = median_us(|| {
         let mut c = file.scan_batches(&guard, &q, &[])?;
-        assert_eq!(black_box(c.next_batch()?.unwrap()).data.rows, 1024);
+        assert_eq!(
+            black_box(c.next_batch()?.ok_or(Error::Corrupt)?).data.rows,
+            1024
+        );
         Ok(())
     })?;
     println!(
