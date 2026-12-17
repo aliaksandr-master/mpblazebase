@@ -80,6 +80,8 @@ For [parameterized views](stages/1.11.0.md) run `make test-unit FILTER=named` an
 
 For [streaming aggregates](stages/1.12.0.md) run `make test-unit FILTER=reduction`, `make test-unit FILTER=rollup` and `make test-integration FILTER=aggregates`. Run `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` with new paths. Use `make bench-aggregates` to check exact count, full scan and partial state merges. Compare `peak_state_bytes` separately from process memory.
 
+For [compiled views](stages/1.13.0.md) run `make test-unit FILTER=named`, `make test-integration FILTER=codegen` and `make smoke`. The [consumer check](../scripts/compiled.sh) compares CLI and build script bytes, changes a filter and compiles the result with warnings denied. Run `make bench-codegen` to separate generation, compilation, validation, binding and scan costs. Use `make codegen FILE=quotes.mpart VIEWS=views.toml NAMES="above_price totals"` to emit Rust on stdout.
+
 After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
 
 Run `make example-compression FILE=grouped.mpart` on a new path and `make check-file FILE=grouped.mpart` to inspect the actual codecs. Run `make bench-compression` after changing page layout, compression or decoding. Compare sizes and timings only after both logical hashes match. See the [benchmark protocol](stages/1.3.0.md#measurements).

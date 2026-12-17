@@ -72,6 +72,7 @@ cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/parallel.mpart"
 cargo run "${flags[@]}" --example aggregates -- create "$scratch/agg.mpart" "$scratch/agg.toml"
 cargo run "${flags[@]}" --bin mpblaze -- explain-view "$scratch/agg.mpart" "$scratch/agg.toml" totals
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/agg.mpart"
+bash scripts/compiled.sh smoke
 cargo run "${flags[@]}" --example views -- create "$scratch/views.mpart" "$scratch/views.toml"
 cargo run "${flags[@]}" --bin mpblaze -- explain-view "$scratch/views.mpart" "$scratch/views.toml" above_price
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/views.mpart"

@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.12.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.13.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.12.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.13.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -577,3 +577,29 @@ Run `make bench` from the repository on a supported local temporary filesystem. 
 For executable edge cases see [durability tests](../tests/durable.rs), [CLI tests](../tests/cli.rs) and [simulated I/O failures](../src/engine/disk.tests.rs). The [roadmap](../README.md) distinguishes the experimental Rust implementation from future features and language adapters.
 
 Verified: [Rust example](../clients/rust/examples/durable.rs) and [local verification](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access and honored storage barriers | Check before sharing: target hardware.
+
+## Compile selected views
+
+Create a fixture and run a Rust consumer with two new local paths. Inspect the active dependencies, then generate a separate source file. Use a fresh output path. Shell redirection truncates an existing file even when the command fails.
+
+```sh
+make example-codegen FILE=quotes.mpart VIEWS=views.toml
+make explain-view FILE=quotes.mpart VIEWS=views.toml NAME=above_price
+make codegen FILE=quotes.mpart VIEWS=views.toml NAMES="above_price totals" >selected.rs
+```
+
+The [fixture](../clients/rust/examples/compiled/fixture.rs) defines a nullable decimal price at scale four. Pass `view_above_price::Parameters { p_minimum: 1_000_000 }` for a threshold of 100. At prices 90, 120 and null, the generated function returns trade 2 with `c_price = Some(1_200_000)`. The grouped view returns venue 7, sum 210, open 90, close 120, count 3, high 120 and low 90. Its numeric measures keep the input scale. The count includes the null row.
+
+### Build a consumer
+
+Use the same package version for `mpblaze-base` under both `[dependencies]` and `[build-dependencies]`. Keep a representative local schema file and the definitions beside the consumer's manifest. The [build script](../clients/rust/examples/compiled/build.rs) writes into Cargo's `OUT_DIR`, tracks both inputs and depends on the generator crate. Include the modules with `include!(concat!(env!("OUT_DIR"), "/selected.rs"));` as in the [consumer](../clients/rust/examples/compiled/execute.rs). Rust 2024 and the standard crate name `mpblaze_base` are required for these examples.
+
+At runtime load a `ViewCatalog` and bind a view to a snapshot. Call `view_above_price::run(&binding, Mode::Compiled, &args)`. Use `view_above_price::Bound(&binding)` for the `CompiledView` trait. A bound handle retains its original plan on catalog reload. Rebind for the new generation.
+
+| Mode | On a changed filter with the same typed arguments and output |
+| --- | --- |
+| `Compiled` | Reject the old artifact before scanning. Regenerate it. |
+| `Hybrid` | Run the active definition if compiled dependencies no longer match. |
+| `Dynamic` | Use the active definition. |
+
+All three typed calls reject a changed parameter signature, including a change in decimal precision. Rebuild the consumer or use the ordinary dynamic API with matching arguments. A scan error propagates to the caller. Hybrid does not retry failed reads. See [dependency rules](stages/1.13.0.md#compatibility-checks).

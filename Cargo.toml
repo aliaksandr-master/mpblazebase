@@ -112,6 +112,10 @@ path = "clients/rust/examples/views.rs"
 name = "aggregates"
 path = "clients/rust/examples/aggregates.rs"
 
+[[example]]
+name = "codegen"
+path = "clients/rust/examples/codegen.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"
