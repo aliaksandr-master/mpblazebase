@@ -30,7 +30,7 @@ endif
 .PHONY: help doctor version dev build dist fmt fmt-check clippy lint scripts links example-table route bench-routing example-selective bench-selective \
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
-	bench-catalog bench-io bench-all mutants package release-check publish-dry-run \
+	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
 	publish verify-publish bump test-workflow
 
 help: ## Show entry points. See docs/development.md for details
@@ -163,7 +163,13 @@ bench-selective: ## Measure cold and warm projection and batched lookups
 bench-routing: ## Compare direct files with two-day table requests
 	cargo run $(LOCKED) --profile dist --example daily -- bench
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-io ## Run measurements serially
+example-compression: ## Write and check a new grouped FILE
+	cargo run $(LOCKED) --example compression -- create "$$FILE"
+
+bench-compression: ## Compare raw and grouped files using identical rows
+	cargo run $(LOCKED) --profile dist --example compression -- bench
+
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
 	@bash scripts/release.sh clean && \

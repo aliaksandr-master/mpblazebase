@@ -7,7 +7,7 @@ flags=(--locked --offline --frozen)
 target=$(cargo metadata "${flags[@]}" --no-deps --format-version 1 | jq -er .target_directory)
 mkdir -p "$target"
 scratch=$(mktemp -d "$target/guide.XXXXXXXX")
-trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart}; rmdir "$scratch"' EXIT
+trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart}; rmdir "$scratch"' EXIT
 
 cargo build "${flags[@]}" --lib --bin mpblaze --example durable --message-format json >"$scratch/build.json"
 cargo build "${flags[@]}" --profile dist --bin mpblaze --example durable --message-format json >"$scratch/dist.json"
@@ -49,6 +49,9 @@ fn main() -> mpblaze_base::Result<()> {
     assert_eq!(selected_prices(&writer)?, [110, 111].map(|p| vec![Cell::I64(p)]));
     assert_eq!(count_rows(&writer)?, 5);
     assert_eq!(labels().field, 3);
+    let grouped = Local.create_file(Path::new("grouped-guide.mpart"), &grouped_trades()?)?;
+    assert_eq!(append_prices(&grouped)?, 1);
+    assert_eq!(count_rows(&grouped)?, 2);
     drop(writer);
     assert!(check_file(path)?);
     let reader = Local.open_file(Path::new("first-trades.mpart"), &options())?;
@@ -59,6 +62,7 @@ RUST
 } | compile guide
 
 cargo run "${flags[@]}" --example selective
+cargo run "${flags[@]}" --example compression -- create "$scratch/grouped.mpart"
 cargo run "${flags[@]}" --example daily -- smoke
 
 cd "$scratch"

@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.2.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.3.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -50,12 +50,24 @@ make check-file FILE=trades/1970/01/01.mpart
 
 Run `make example-selective`. The [example](../clients/rust/examples/selective.rs) creates a temporary partition. ID 7 occurs once and both requests for it return the same trade. ID 42 is missing. ID 8 occurs twice and returns `Conflict`. Filtering timestamps in `[15, 30)` yields four prices in venue and time order. See [selective queries](user-guide.md#select-rows-and-fields) for the key and projection APIs.
 
+## Try page compression
+
+Choose a new file. Grouped files require a 1.3.0 reader even when every page in a particular write stays raw.
+
+```sh
+make example-compression FILE=grouped.mpart
+make check-file FILE=grouped.mpart
+make bench-compression
+```
+
+The [example](../clients/rust/examples/compression.rs) writes 65,537 rows in one commit. Expect 65 groups, including the final one-row group. The benchmark compares logical hashes with the raw profile. See [setting up codecs](user-guide.md#compress-column-pages).
+
 ## Use the library in your own application
 
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.2.0"
+mpblaze-base = "=1.3.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.

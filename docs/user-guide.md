@@ -2,12 +2,13 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.2.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
+MPBlazeBase 1.3.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
 - [Create and open files](#create-and-open-files)
 - [Design a schema](#design-a-schema)
+- [Compress column pages](#compress-column-pages)
 - [Route rows by UTC day](#route-rows-by-utc-day)
 - [Write rows or columns](#write-rows-or-columns)
 - [Confirm a commit](#confirm-a-commit)
@@ -28,7 +29,7 @@ Use `accelerators::FileFactory` with `engine::Local`. Build `FileOptions::append
 | Open a reader | Set `options.storage.read_only = true` before `open_file` | Several handles can share a read lock. A reader cannot confirm a writer's tickets. |
 | Look up an unfamiliar file | `mpblaze inspect FILE` | Reports the embedded identity, schema, generation and root slots without caller-supplied options. |
 
-Use the `local` profile with `Access::Positioned` or `Access::Auto`, strict sync and uncompressed pages. Writers require local APFS on macOS or the ext4 driver on Linux. Use a regular file, never a final symlink. Do not rename, unlink or replace a file behind a live handle. The lock protects cooperating access. It does not protect against a process bypassing the protocol.
+Use the `local` profile with `Access::Positioned` or `Access::Auto`, strict sync and either raw pages or the explicitly enabled grouped profile. Writers require local APFS on macOS or the ext4 driver on Linux. Use a regular file, never a final symlink. Do not rename, unlink or replace a file behind a live handle. The lock protects cooperating access. It does not protect against a process bypassing the protocol.
 
 Lock acquisition is nonblocking. An independent reader, writer or diagnostic command can return `Conflict` while the writer is alive. Share the open `Partition` inside the process and pin snapshots on it to read during appends. A snapshot holds its original prefix while publication continues. Drop cursors, guards and the last handle before independent inspection.
 
@@ -55,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. All partitions supply `AppendOnly`, `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.2.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.3.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -77,6 +78,28 @@ Set `nullable: true` for fields that accept `Cell::Null`. For raw pages use `cod
 - `key_fields` declares identity. It neither deduplicates nor orders rows. Identity fields cannot be nullable.
 - `sort_key` defines ascending lexicographic order. NULL sorts first. Equal keys retain input order, including across commits. An empty list preserves append order.
 - Use each ID at most once in each list. Floating-point fields cannot participate in either list.
+
+## Compress column pages
+
+For a new standalone partition, set the codec lists before fingerprinting the schema. Pass the same options on reopen. The following function uses the trade schema from Getting Started.
+
+```rust
+pub fn grouped_trades() -> mpblaze_base::Result<mpblaze_base::accelerators::FileOptions> {
+    let mut opts = options();
+    opts.schema.fields[0].codecs = vec!["delta-lz4".into()];
+    opts.schema.fields[1].codecs = vec!["lz4".into(), "sparse".into()];
+    opts.enable_page_codecs()?;
+    Ok(opts)
+}
+```
+
+- List a subset of `lz4`, `delta-lz4`, `sparse` in that order. LZ4 and sparse support fixed-width fields. Delta with LZ4 accepts only `i64`, `u64` and nanosecond timestamps. Variable fields remain raw. At least one field needs a non-raw candidate.
+- `enable_page_codecs` selects `Compression::SchemaCodecs` and pins the reader and writer requirements. A grouped writer advertises `AdaptiveCodec`, `AdaptiveGranularity` and, with a sparse candidate, `SparseSerialization`. Older readers reject this profile at open. Keep daily tables and files shared with older clients raw.
+- A row batch uses one group. For columns, add `LayoutHint::AdaptiveGranularity { max_rows, target_bytes }` to `InsertOptions.layout` with two positive `NonZeroUsize` values. Count masks, offsets and values in the target. A legal oversized row stands alone. All groups share one ticket. The 64 MiB limit includes the directory and applies before and after compression.
+- To narrow one field's list, add `LayoutHint::AdaptiveCodec { field, candidates }` or `LayoutHint::SparseSerialization { field }`. Duplicate or conflicting choices fail before publication. The writer compares at most three candidate lengths. Ties favor raw, then the first smallest candidate. Sparse uses all-zero bits as the implicit value and keeps a separate validity mask.
+- Read through the same APIs. Use `make check-file FILE=grouped.mpart` for the group count, minimum and maximum group sizes, selected codec counts, stored and decoded page bytes and their ratio. File length also includes metadata. `inspect` does no page reads.
+
+See the [complete Rust example](../clients/rust/examples/compression.rs), [format and measurements](stages/1.3.0.md) and [boundary tests](../tests/compression/mod.rs).
 
 ## Route rows by UTC day
 
