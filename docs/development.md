@@ -64,7 +64,7 @@ Run `make mutants FILTER='pattern'` for a source regex or `make mutants` for the
 
 ## Performance
 
-Use `make bench-routing` to compare two direct partitions with daily routing. Use `make bench` for strict append, reopen, validation and scans. Use `make bench-stream` for first-batch latency and throughput, `make bench-catalog` for the CPU experiment, and `make bench-io` for the ignored CPU and storage controls. `make bench-all` runs them serially. Compare medians under the [same workload and cache conditions](stages/1.0.0.md#paired-performance-measurements). These commands report timings without a pass threshold for speed.
+Use `make example-selective` for lookups, time filters and projected prices. Run `make bench-selective` for batched lookups and cold, warm and full projection. Use `make bench-routing` to compare two direct partitions with daily routing. Use `make bench` for strict append, reopen, validation and scans. Use `make bench-stream` for first-batch latency and throughput, `make bench-catalog` for the CPU experiment, and `make bench-io` for the ignored CPU and storage controls. `make bench-all` runs them serially. Compare medians under the [same workload and cache conditions](stages/1.0.0.md#paired-performance-measurements). These commands report timings without a pass threshold for speed.
 
 ## Release procedure
 

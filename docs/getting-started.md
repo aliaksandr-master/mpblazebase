@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.1.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.2.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -46,12 +46,16 @@ make check-file FILE=trades/1970/01/01.mpart
 
 `route` reads the saved settings and computes a path even if the file is absent. `check-file` verifies the file itself. Each day commits independently. See [handling partial success](user-guide.md#route-rows-by-utc-day) and [platform limits](stages/1.1.0.md#compatibility-and-limits).
 
+## Find a trade or read a price range
+
+Run `make example-selective`. The [example](../clients/rust/examples/selective.rs) creates a temporary partition. ID 7 occurs once and both requests for it return the same trade. ID 42 is missing. ID 8 occurs twice and returns `Conflict`. Filtering timestamps in `[15, 30)` yields four prices in venue and time order. See [selective queries](user-guide.md#select-rows-and-fields) for the key and projection APIs.
+
 ## Use the library in your own application
 
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.1.0"
+mpblaze-base = "=1.2.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.

@@ -27,7 +27,7 @@ $(error Run publish, bump, fmt or mutants as a single goal)
 endif
 endif
 
-.PHONY: help doctor version dev build dist fmt fmt-check clippy lint scripts links example-table route bench-routing \
+.PHONY: help doctor version dev build dist fmt fmt-check clippy lint scripts links example-table route bench-routing example-selective bench-selective \
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all mutants package release-check publish-dry-run \
@@ -154,10 +154,16 @@ bench-catalog: ## Compare the experimental CPU-only hashing approach
 bench-io: ## Run both ignored CPU and storage controls
 	cargo test $(WORKSPACE) --profile dist --lib --test io_path -- --ignored --nocapture
 
+example-selective: ## Exercise ordered writes, point lookup and selective reads
+	cargo run $(LOCKED) --example selective
+
+bench-selective: ## Measure cold and warm projection and batched lookups
+	cargo run $(LOCKED) --profile dist --example selective -- bench
+
 bench-routing: ## Compare direct files with two-day table requests
 	cargo run $(LOCKED) --profile dist --example daily -- bench
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
 	@bash scripts/release.sh clean && \

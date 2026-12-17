@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.1.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
+MPBlazeBase 1.2.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -53,9 +53,9 @@ For applications managing their **own raw files**, `LocalFs` implements `Filesys
 
 For an open **partition**, check the engine features separately.
 
-Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. This implementation supplies `AppendOnly`, `Uncompressed` and `BatchScan`. A writable handle also supplies `ColumnarInsert` and `ForceSync`. Unsupported requirements fail explicitly.
+Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. All partitions supply `AppendOnly`, `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 and 1.1.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.2.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -146,6 +146,8 @@ fn append_fragments(file: &mpblaze_base::engine::Partition)
 
 Keep the default general ingest order, disabled retries and empty layout hints. The physical order is the order of the submitted rows, even for an unsorted batch. A validation failure in any fragment rejects the whole submission. An I/O failure during publication requires [reconciliation](#recover-after-a-failure).
 
+For ordered columns set `InsertOptions.order` to `IngestOrder::Presorted` or `OrderedAppend`. Both check the sort tuple within and across fragments. Ordered append additionally requires the first tuple to exceed the maximum already committed. Equal tuples within a submission are allowed. A failed check returns `ContractMismatch` without publishing a ticket. Use `General` for overlaps and unsorted data. Inspect `file.last_ingest_order()?` on this handle or run the [ordered write example](../clients/rust/examples/selective.rs).
+
 ### Encode NULL, empty text and bytes
 
 Use `validity: None` for all present values. Otherwise supply exactly `ceil(rows / 8)` bytes. Bit zero of byte zero represents the first row. A set bit means present. Each fixed-width array still has one entry per row. Values at NULL positions are ignored when encoding.
@@ -190,7 +192,7 @@ Pin a `Guard` with `file.snapshot()?`. Its `partition()`, `generation()` and `vi
 | Borrowed columns | `file.scan_batches(&guard, &query, &[])?` | Same verification and ordering. Each batch lends up to 1,024 rows. |
 | Bounded memory on ordered input | `file.prepare_ordered(&guard)?` then `file.stream_batches(&guard, &query)?` | Establishes order once per guard. The stream verifies frames as it advances. |
 
-Use `Query::all(file.schema())`. Full ascending scans return all columns in schema order. Point lookup, ranges, projection, filters, limits and indexes are outside this version. Optional scan hints may be ignored. Use `file.cursor(&guard, &query, hints)?.diagnostics()` to see which ones.
+Use `Query::all(file.schema())`. Full ascending scans return all columns in schema order. Use the [selective read API](#select-rows-and-fields) for lookups, ranges and filters. Optional scan hints may be ignored. Use `file.cursor(&guard, &query, hints)?.diagnostics()` to see which ones.
 
 This function handles unsorted data by falling back to a full scan only when preparation reports an inversion. It consumes each borrowed batch before asking for the next one.
 
@@ -222,6 +224,36 @@ fn count_rows(file: &mpblaze_base::engine::Partition) -> mpblaze_base::Result<us
 Order must hold across frame boundaries. For example, `[7, 7]` followed by `[9, 3]` requires a default scan. Preparation can read the entire snapshot once. Empty snapshots and schemas with no sort key require no order pass. A default fixed-width scan can also establish physical order for the same guard.
 
 A streaming error is terminal and can occur after earlier data has been consumed. Treat the whole result as verified only after `Ok(None)`. When downstream actions cannot be undone, use the default scan or stage results until the stream ends. Copy borrowed values before advancing if they must outlive the batch.
+
+### Select rows and fields
+
+Reuse a single snapshot for several lookups. The first indexed query verifies the entire prefix and caches the page locations, key columns and row order in memory until the guard is dropped. Later queries verify only the pages that they fetch. A new snapshot starts without this cache. Use an ordinary full scan or `mpblaze check` to detect damage elsewhere.
+
+The following function reads trades 8 and 9 from the example above. Use `Reader::get` for a single identity and `MultiGet::multi_get` for repeated requests. Each slot contains a versioned row, absence or an error. Two visible rows with the same identity give `Conflict` on lookup. Both remain visible in a range.
+
+```rust
+fn selected_prices(file: &mpblaze_base::engine::Partition)
+    -> mpblaze_base::Result<Vec<mpblaze_base::engine::Row>>
+{
+    use mpblaze_base::{
+        accelerators::MultiGet, concurrency::Snapshots, engine::Cell,
+        mutation::Range, query::{Query, Reader},
+    };
+    let guard = file.snapshot()?;
+    let key = |id| file.encode_key(&[Cell::U64(id)]);
+    let slots = file.multi_get(&guard, &[key(8)?, key(42)?, key(8)?])?;
+    assert!(matches!(slots.as_slice(), [Ok(Some(_)), Ok(None), Ok(Some(_))]));
+    let mut query = Query::all(file.schema());
+    query.range = Some(Range { start: key(8)?, end: key(10)? });
+    query.projection = vec![2];
+    file.read(&guard, &query)?.collect()
+}
+```
+
+Bounds apply to the identity tuple in `key_fields` order. The upper endpoint is excluded. Rows follow the schema sort key. `Order::Descending` reverses this sequence. Apply `query.limit` to bound the number of matches. See [typed comparisons](features/09-scan.md#implemented-behavior) for filtering a different field.
+
+A regular projected batch contains only matches. With `ScanHint::SelectionVector`, consume `ReadBatch.selection` when present. Its entries are positions within this batch, including when a filter selects no rows. Use `query.index = Some("full".into())` to compare with a full decode. The [selective example](../clients/rust/examples/selective.rs) shows how to read [page counters](features/34-page-index.md#implemented-behavior).
+
 
 ## Inspect and check
 

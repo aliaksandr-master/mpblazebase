@@ -46,6 +46,7 @@ fn main() -> mpblaze_base::Result<()> {
     let writer = Local.create_file(path, &options())?;
     assert_eq!(append_prices(&writer)?, 1);
     assert_eq!(append_fragments(&writer)?, 2);
+    assert_eq!(selected_prices(&writer)?, [110, 111].map(|p| vec![Cell::I64(p)]));
     assert_eq!(count_rows(&writer)?, 5);
     assert_eq!(labels().field, 3);
     drop(writer);
@@ -57,6 +58,7 @@ fn main() -> mpblaze_base::Result<()> {
 RUST
 } | compile guide
 
+cargo run "${flags[@]}" --example selective
 cargo run "${flags[@]}" --example daily -- smoke
 
 cd "$scratch"

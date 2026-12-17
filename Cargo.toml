@@ -65,6 +65,10 @@ path = "clients/rust/examples/measure.rs"
 name = "daily"
 path = "clients/rust/examples/daily.rs"
 
+[[example]]
+name = "selective"
+path = "clients/rust/examples/selective.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"
