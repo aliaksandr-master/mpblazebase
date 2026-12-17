@@ -10,6 +10,10 @@ publish = ["crates-io"]
 include = [
     "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE",
     "/src/**/*.rs", "/tests/**/*.rs", "/clients/rust/examples/**/*.rs",
+    "/clients/python/mpblaze/__init__.py", "/clients/python/mpblaze/_wire.py",
+    "/clients/python/pyproject.toml", "/clients/python/test_client.py",
+    "/clients/python/example.py", "/clients/python/bench.py", "/clients/python/conformance.py",
+    "/clients/python/checks.py",
     "/clients/conformance/*.golden", "/clients/**/README.md", "/docs/**/*.md",
 ]
 description = "Embedded columnar storage with durable append-only partitions"
@@ -123,6 +127,10 @@ path = "clients/rust/examples/materialized.rs"
 [[example]]
 name = "evolution"
 path = "clients/rust/examples/evolution.rs"
+
+[[example]]
+name = "conformance"
+path = "clients/rust/examples/conformance.rs"
 
 [[example]]
 name = "coordinated"

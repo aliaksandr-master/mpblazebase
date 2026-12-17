@@ -98,7 +98,7 @@ test-unit: ## Unit tests, optionally FILTER=substring
 	cargo test $(WORKSPACE) --lib -- "$$FILTER"
 
 test-integration: ## API, storage, CLI and I/O integration tests
-	cargo test $(WORKSPACE) --test api --test durable --test cli --test process --test coordinated --test io_path -- "$$FILTER"
+	cargo test $(WORKSPACE) --test api --test bridge --test durable --test cli --test process --test coordinated --test io_path -- "$$FILTER"
 
 test-doc: ## Rust documentation tests
 	cargo test $(WORKSPACE) --doc
@@ -306,7 +306,49 @@ mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex 
 package: ## Build and test a local archive, including uncommitted inputs
 	bash scripts/release.sh package
 
-release-check: ci bench-all package ## Complete offline release rehearsal
+.PHONY: client-check client-core python-runtime lint-python test-python coverage-python example-python bench-python package-python
+
+export UV_OFFLINE := 1
+export UV_PYTHON_DOWNLOADS := never
+export PYTHONDONTWRITEBYTECODE := 1
+export MPB_BIN = $(CURDIR)/target/dist/mpblaze
+export MPB_FIXTURE = $(CURDIR)/target/dist/examples/conformance
+export MPB_PY_ZIP = $(CURDIR)/target/mpblaze-1.0.0.zip
+PYRUN = uv run --no-sync python -B -P -W error
+PYCLIENT = PYTHONPATH="$(CURDIR)/clients/python" $(PYRUN) clients/python/
+
+client-core:
+	cargo build $(WORKSPACE) --profile dist --bin mpblaze --example conformance --target-dir target
+
+python-runtime:
+	@grep -Eq '^home = .*/uv/python/cpython-3\.12\.14-.*/bin$$' .venv/pyvenv.cfg
+	@grep -Fxq 'implementation = CPython' .venv/pyvenv.cfg
+	@grep -q '^uv = ' .venv/pyvenv.cfg
+	$(PYCLIENT)checks.py lint
+
+lint-python: python-runtime ## Check the interpreter and compile Python sources with fatal warnings
+
+coverage-python: python-runtime client-core ## Run Python tests and enforce 95% executable lines per module
+	$(PYCLIENT)checks.py coverage
+
+test-python: coverage-python ## Exercise both directions with the native Rust reference
+	$(PYCLIENT)conformance.py
+
+example-python: python-runtime client-core ## Create and reopen a temporary Trade file
+	$(PYCLIENT)example.py
+
+bench-python: python-runtime client-core ## Compare native scan, pipe round trips, conversions and end-to-end reads
+	$(PYCLIENT)bench.py
+
+package-python: python-runtime client-core ## Create and verify an importable source zip without installers
+	$(PYCLIENT)checks.py package
+	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) -c 'import mpblaze, os; assert mpblaze.__file__.startswith(os.environ["MPB_PY_ZIP"] + "/")'
+	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) clients/python/example.py
+	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) clients/python/conformance.py
+
+client-check: test-python example-python bench-python package-python ## Check all optional client packages
+
+release-check: ci bench-all package client-check ## Complete offline release rehearsal
 
 publish-dry-run: release-check ## Rehearse the upload online without publishing
 	bash scripts/release.sh dry-run

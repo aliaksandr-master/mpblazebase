@@ -1,0 +1,365 @@
+"""Contract checks for the Python Trade adapter."""
+
+import asyncio
+import gc
+import os
+import subprocess
+import unittest
+from decimal import Decimal, localcontext
+from functools import partial
+from io import BytesIO
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import Mock, patch
+
+from mpblaze import Client, Error, Token, Trade, __version__
+from mpblaze import _wire
+
+
+class ContractCase(unittest.TestCase):
+    def assert_error(self, code, function, *args, **kwargs):
+        with self.assertRaises(Error) as caught:
+            function(*args, **kwargs)
+        self.assertEqual(caught.exception.code, code)
+
+
+class ValueTest(ContractCase):
+    def test_exact(self):
+        for coefficient in [-2**127, 2**127 - 1, 0, 123400, -1]:
+            with localcontext(prec=1):
+                value = Decimal(f"{coefficient}e-4")
+                row = Trade(2**64 - 1, value, -2**63, 2**64 - 1)
+                encoded = _wire.encode_rows([row], True)
+                self.assertEqual(encoded[12:28], coefficient.to_bytes(16, "little", signed=True))
+                actual, = _wire.decode_rows(encoded, True)
+                self.assertEqual(actual, row)
+                self.assertEqual(actual.price.as_tuple().exponent, -4)
+        self.assertEqual(_wire.coefficient(Decimal("0E+999999999")), 0)
+        self.assertEqual(_wire.coefficient(Decimal("-123.45670000")), -1234567)
+
+    def test_no_lossy_coercions(self):
+        for value in ["NaN", "sNaN", "Inf", "-Infinity", "0.00001", "1.00001",
+                      "1E+999999999", "1E-999999999", f"{2**127}e-4", f"{-2**127 - 1}e-4"]:
+            self.assert_error("InvalidSchema", _wire.coefficient, Decimal(value))
+        for value in [False, True, 1, 1.0, "0.0", None]:
+            self.assert_error("InvalidSchema", _wire.coefficient, value)
+
+
+_HELLO = (b"1.17.0\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,"
+          b"insert,sync,barrier\ngt,count,sum")
+
+
+def response(payload=b"", code=0):
+    return pack("<4sII", b"MPR2", code, len(payload)) + payload
+
+
+class Recorder(BytesIO):
+    def close(self):
+        self.sent = self.getvalue()
+        super().close()
+
+
+class ProtocolTest(ContractCase):
+    def worker(self, replies):
+        process = Mock(stdin=Recorder(), stdout=BytesIO(replies))
+        mock = patch("mpblaze.subprocess.Popen", return_value=process)
+        mock.start()
+        self.addCleanup(mock.stop)
+        return process
+
+    def assert_closed(self, process):
+        process.wait.assert_called_once_with()
+        self.assertTrue(process.stdin.closed)
+        self.assertTrue(process.stdout.closed)
+
+    def test_incompatible_before_create(self):
+        for old, new in [
+            (b"1.17.0", b"2.0.0"), (b"1.17.0", b"1.x"), (b"\n1\n", b"\n2\n"),
+            (b"append", b"mutable"), (b"get,", b""), (b"finish,", b""),
+            (b"sync,", b""), (b"sum", b"avg"), (b"sum", b"\xff"),
+            (b"gt", b"gt,gt"), (b"gt", b"gt,"), (b"gt", b"gt\n"),
+            (b"barrier", b"barrier,patch"),
+        ]:
+            with self.subTest(old=old, new=new):
+                process = self.worker(response(_HELLO.replace(old, new)))
+                self.assert_error("Unsupported", Client, "unused", binary="mock", create=True)
+                self.assert_closed(process)
+                self.assertEqual(process.stdin.sent, pack("<4sII", b"MPB2", 1, 0))
+
+    def test_open_error_and_unexpected_ack(self):
+        for reply, code in [(response(code=4), "Corrupt"), (response(b"x"), "UnknownOutcome")]:
+            process = self.worker(response(_HELLO) + reply)
+            self.assert_error(code, Client, "unused", binary="mock")
+            self.assert_closed(process)
+
+    def test_invalid_framing_stops_session(self):
+        for reply in [
+            b"", b"MPR2", pack("<4sII", b"MPR2", 0, 100) + b"x",
+            pack("<4sII", b"MPR2", 0, 32 * 1024**2 + 1),
+            response().replace(b"MPR2", b"MPB2"), response(code=13),
+            response(b"x", code=1), response(b"x"),
+        ]:
+            process = self.worker(response(_HELLO) + response() + reply)
+            with Client("unused", binary="mock") as client:
+                self.assert_error("UnknownOutcome", client.insert, [Trade(1, None, 2)])
+                self.assert_error("Io", client.sync)
+            self.assert_closed(process)
+
+    def test_malformed_data(self):
+        row = _wire.encode_rows([Trade(1, None, 2)], False)
+        for method, args, data in [
+            ("get", [1], pack("<I", 2)), ("get", [2], row),
+            ("scan", [], b"\x00" + row[:-1]), ("scan", [], b"\x00" + row[:-1] + b"\x80"),
+            ("scan", [], b"\x00" + row[:12] + b"\x01" + row[13:]),
+            ("scan", [], b"\x02" + row), ("scan", [], pack("<BI", 1, 0)),
+            ("scan", [], pack("<BI", 0, 8193)), ("ids_above", [Decimal(0)], b"\x00" + row),
+            ("total", [], pack("<QB16x", 1, 2)), ("total", [], pack("<QB16x", 0, 1)),
+        ]:
+            with self.subTest(method=method, data=data):
+                process = self.worker(response(_HELLO) + response() + response(data))
+                with Client("unused", binary="mock") as client:
+                    self.assert_error("UnknownOutcome", getattr(client, method), *args)
+                self.assert_closed(process)
+
+    def test_interrupted_stream(self):
+        process = self.worker(response(_HELLO) + response())
+        with Client("unused", binary="mock") as client:
+            process.stdout.read = Mock(side_effect=KeyboardInterrupt)
+            with self.assertRaises(KeyboardInterrupt):
+                client.sync()
+            self.assert_error("Io", client.sync)
+        self.assert_closed(process)
+
+    def test_short_write(self):
+        process = self.worker(response(_HELLO) + response())
+        with Client("unused", binary="mock") as client:
+            process.stdin.write = Mock(return_value=4)
+            self.assert_error("UnknownOutcome", client.sync)
+            self.assert_error("Io", client.sync)
+        self.assert_closed(process)
+
+    def test_invalid_write_and_barrier_tickets(self):
+        for op, args, reply in [
+            ("insert", ([Trade(1, None, 2)],), 0),
+            ("barrier", (5,), 4),
+        ]:
+            process = self.worker(response(_HELLO) + response() + response(pack("<Q", reply)))
+            with Client("unused", binary="mock") as client:
+                self.assert_error("UnknownOutcome", getattr(client, op), *args)
+                self.assert_error("Io", client.sync)
+            self.assert_closed(process)
+
+    def test_bad_cursor_acknowledgement_retires_worker(self):
+        page = bytes([1]) + _wire.encode_rows([Trade(1, None, 2)], False)
+        process = self.worker(response(_HELLO) + response() + response(page) + response(b"bad"))
+        with Client("unused", binary="mock") as client:
+            pages = client.batches(1)
+            next(pages)
+            self.assert_error("UnknownOutcome", pages.close)
+            self.assert_error("Io", client.sync)
+        self.assert_closed(process)
+
+    def test_typed_status_and_reuse(self):
+        statuses = [
+            "InvalidSchema", "ContractMismatch", "Unsupported", "Corrupt", "Conflict",
+            "Backpressure", "OutOfSpace", "Sealed", "StaleOwner", "InvalidSnapshot",
+            "UnknownOutcome", "Io",
+        ]
+        errors = b"".join(response(code=i) for i in range(1, 13))
+        process = self.worker(response(_HELLO) + response() + errors + response(bytes(8)))
+        with Client("unused", binary="mock") as client:
+            for status in statuses:
+                self.assert_error(status, client.sync)
+            self.assertEqual(client.sync(), 0)
+        self.assert_closed(process)
+
+
+class FileTest(ContractCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "trades sample.mpart"
+        self.binary = os.environ["MPB_BIN"]
+
+    def open(self, **options):
+        return Client(self.path, binary=self.binary, **options)
+
+    def test_append_and_read_only(self):
+        self.assertEqual(__version__, "1.0.0")
+        rows = [Trade(9007199254740993, Decimal("12.3400"), 1700000000000000001),
+                Trade(9007199254740994, None, -1), Trade(9007199254740995, Decimal(0), 0)]
+        with self.open(create=True) as client:
+            self.assertTrue(client.core_version.startswith("1."))
+            self.assertEqual(client.registry_version, 1)
+            self.assertTrue({"gt", "sum", "count"} <= client.functions)
+            self.assertNotIn("patch", client.operations)
+            self.assertEqual(client.scan(), [])
+            self.assertEqual(list(client.batches()), [])
+            self.assertEqual(client.total(), (0, None))
+            ticket = client.insert(rows)
+            self.assertEqual(client.barrier(ticket), ticket)
+            self.assertEqual(client.sync(), ticket)
+            self.assertIsNone(client.get(7))
+            self.assertEqual(client.get(rows[0].id), (rows[0], None))
+            self.assert_error("Unsupported", client.patch, 7, Token(1, 1, 0), 2, Decimal(1))
+        with self.open(read_only=True) as client:
+            self.assertEqual(client.scan(), rows)
+            self.assertEqual(list(client.batches(2)), [rows[:2], rows[2:]])
+            self.assertEqual(client.above(Decimal(0)), rows[:1])
+            self.assertEqual(client.ids_above(Decimal("-1")), [rows[0].id, rows[2].id])
+            self.assertEqual(client.total(), (len(rows), rows[0].price))
+            self.assertFalse({"insert", "barrier", "sync"} & client.operations)
+            self.assert_error("Unsupported", client.insert, rows)
+            self.assert_error("Unsupported", client.barrier, ticket)
+            self.assert_error("Unsupported", client.sync)
+        self.assert_error("Io", client.scan)
+
+    def test_mutable(self):
+        row = Trade(9007199254740993, Decimal("12.3400"), 1700000000000000001, 4)
+        with self.open(mutable=True, create=True) as client:
+            self.assertIn("patch", client.operations)
+            self.assert_error("InvalidSchema", client.insert, [Trade(1, None, 2)])
+            ticket = client.insert([row])
+            token = Token(4, ticket, 0)
+            self.assertEqual(client.get(row.id), (row, token))
+            price = Decimal("-12.3456")
+            updated = client.patch(row.id, token, 5, price)
+            self.assertGreater(updated, ticket)
+            self.assert_error("Conflict", client.patch, row.id, token, 6, Decimal(0))
+            self.assertEqual(client.sync(), updated)
+        with self.open(mutable=True, read_only=True) as client:
+            self.assertNotIn("patch", client.operations)
+            current = Trade(row.id, price, row.timestamp_ns, 5)
+            self.assertEqual(client.get(row.id), (current, Token(5, updated, 0)))
+            self.assertEqual(client.scan(), [current])
+            self.assertEqual(client.total(), (1, price))
+
+    def test_validate_before_admission(self):
+        self.assert_error("InvalidSchema", self.open, create=True, read_only=True)
+        self.assert_error("InvalidSchema", self.open, mutable=1)
+        self.assert_error("Io", Client, self.path, binary=self.path)
+        self.assertFalse(self.path.exists())
+        with self.open(create=True) as client:
+            first = Trade(1, None, -1)
+            for bad in [
+                Trade(2, None, 1, 0), Trade(-1, None, 2), Trade(2**64, None, 2),
+                Trade(True, None, 2), Trade(2, None, 2**63), Trade(2, None, -2**63 - 1),
+                Trade(2, 1.0, 1), Trade(2, Decimal("NaN"), 1), None,
+            ]:
+                self.assert_error("InvalidSchema", client.insert, [first, bad])
+            for bad in [None, [], [first] * 200001]:
+                self.assert_error("InvalidSchema", client.insert, bad)
+            for value in [False, -1, 0, "1"]:
+                self.assert_error("InvalidSchema", next, client.batches(value))
+            for value in [Decimal("1e34"), Decimal("-1e34")]:
+                self.assert_error("InvalidSchema", client.above, value)
+            for bad in [None, Token(0, 1, 2**32)]:
+                self.assert_error("InvalidSchema", client.patch, 1, bad, 2, Decimal(1))
+            self.assertEqual(client.scan(), [])
+            client.insert([first])
+            self.assertEqual(client.total(), (1, None))
+
+    def test_cursor_ownership(self):
+        rows = [Trade(i, Decimal("1.2"), i) for i in range(8193)]
+        with self.open(create=True) as client:
+            client.insert(rows)
+            batches = client.batches(1000)
+            self.assertEqual(next(batches), rows[:1000])
+            self.assert_error("Conflict", client.scan)
+            self.assert_error("Conflict", client.above, Decimal(0))
+            client.insert([Trade(8193, None, 0)])
+            self.assertEqual([row for batch in batches for row in batch], rows[1000:])
+            self.assertEqual(client.above(Decimal(1)), rows)
+            self.assertEqual(client.ids_above(Decimal(1)), list(range(len(rows))))
+            first = client.batches()
+            held = next(first)
+            first.close()
+            second = client.batches(8193)
+            self.assertEqual(next(second), rows)
+            third = client.batches()
+            next(third)
+            second.close()
+            self.assert_error("Conflict", client.scan)
+            del third
+            gc.collect()
+            self.assertEqual(len(client.scan()), 8194)
+            last = client.batches()
+            next(last)
+        last.close()
+        self.assertEqual(held, rows[:1024])
+
+    def test_gc_inside_point_read_defers_cursor_release(self):
+        with self.open(create=True) as client:
+            client.insert([Trade(i, None, i) for i in range(8193)])
+            point = _wire.point
+
+            def collect(*args):
+                self.assertTrue(client._lock.locked())
+                gc.collect()
+                self.assertTrue(client._finish_pending)
+                return point(*args)
+
+            with patch("mpblaze._wire.point", collect):
+                gc.disable()
+                try:
+                    pages = client.batches()
+                    held = next(pages)
+                    cycle = [pages]
+                    cycle.append(cycle)
+                    del pages, cycle
+                    self.assertEqual(client.get(42), (held[42], None))
+                finally:
+                    gc.enable()
+            self.assertEqual(len(client.scan()), 8193)
+            self.assertFalse(client._finish_pending)
+
+    def test_gc_with_unread_response(self):
+        # Closing the response pipe mid-frame can produce a CLI broken-pipe diagnostic.
+        launch = partial(subprocess.Popen, stderr=subprocess.DEVNULL)
+        with patch("mpblaze.subprocess.Popen", launch):
+            client = self.open(create=True)
+        client.insert([Trade(i, None, i) for i in range(8192)])
+        process = client._process
+        process.stdin.write(pack("<4sII", b"MPB2", 4, 0))
+        process.stdin.flush()
+        self.assertEqual(process.stdout.read(4), b"MPR2")
+        del client
+        gc.collect()
+        self.assertIsNotNone(process.poll())
+        self.assertTrue(process.stdout.closed)
+        self.assertTrue(process.stdin.closed)
+
+    def test_cancel_wait(self):
+        import mpblaze
+
+        async def run(client, ticket):
+            loop = asyncio.get_running_loop()
+            started = asyncio.Event()
+            resume = Event()
+            exchange = mpblaze._exchange
+
+            def pause(*args):
+                loop.call_soon_threadsafe(started.set)
+                resume.wait(timeout=10)
+                return exchange(*args)
+
+            with patch("mpblaze._exchange", pause):
+                task = asyncio.create_task(asyncio.to_thread(client.barrier, ticket))
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=10)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                finally:
+                    resume.set()
+            self.assertEqual(await asyncio.to_thread(client.barrier, ticket), ticket)
+
+        with self.open(create=True) as client:
+            row = Trade(1, None, -1)
+            ticket = client.insert([row])
+            asyncio.run(run(client, ticket))
+            self.assertEqual(client.scan(), [row])
+        with self.open() as client:
+            self.assertEqual(client.scan(), [row])

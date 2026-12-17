@@ -77,6 +77,11 @@ cargo run "${flags[@]}" --example materialized -- create "$scratch/saved.mpart" 
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/saved.mpart"
 cargo run "${flags[@]}" --example evolution -- smoke
 cargo run "${flags[@]}" --example coordinated -- smoke
+for profile in append mutable; do
+    for op in create verify; do
+        cargo run "${flags[@]}" --example conformance -- "$op" "$profile" "$scratch/$profile.mpart"
+    done
+done
 cargo run "${flags[@]}" --example views -- create "$scratch/views.mpart" "$scratch/views.toml"
 cargo run "${flags[@]}" --bin mpblaze -- explain-view "$scratch/views.mpart" "$scratch/views.toml" above_price
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/views.mpart"

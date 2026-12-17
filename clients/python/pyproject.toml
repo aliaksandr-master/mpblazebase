@@ -1,0 +1,9 @@
+[project]
+name = "mpblaze"
+version = "1.0.0"
+description = "Synchronous local Trade client for MPBlazeBase"
+requires-python = ">=3.12"
+dependencies = []
+license = "MIT"
+readme = "README.md"
+authors = [{name = "Aliaksandr Master"}]
