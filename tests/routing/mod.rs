@@ -1,3 +1,5 @@
+#[path = "archive.tests.rs"]
+mod archive;
 mod daily;
 mod versioned;
 

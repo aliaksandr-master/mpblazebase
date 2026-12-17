@@ -34,18 +34,25 @@ fn storage_profile(mode: &FileMode) -> [(&'static str, &'static str); 5] {
 
 fn file_options(
     mode: &FileMode,
+    sealing: bool,
     table_id: [u8; 16],
     id: PartitionId,
     schema: Record,
-) -> FileOptions {
-    match mode {
+) -> Result<FileOptions> {
+    let mut options = match mode {
         FileMode::AppendOnly => FileOptions::append_only(table_id, id, schema),
+        FileMode::Versioned if sealing => FileOptions::mutable(table_id, id, schema),
         FileMode::Versioned => FileOptions::versioned(table_id, id, schema),
+    };
+    if sealing {
+        options.enable_sealing()?;
     }
+    Ok(options)
 }
 
 pub(super) struct Definition {
     mode: FileMode,
+    pub sealing: bool,
     pub table_id: [u8; 16],
     pub schema: Record,
     pub field: FieldId,
@@ -55,8 +62,14 @@ pub(super) struct Definition {
 }
 
 impl Definition {
-    fn new(table_id: [u8; 16], schema: Record, field: FieldId, mode: FileMode) -> Result<Self> {
-        let header = Header::requested(&file_options(&mode, table_id, 0, schema))?;
+    fn new(
+        table_id: [u8; 16],
+        schema: Record,
+        field: FieldId,
+        mode: FileMode,
+        sealing: bool,
+    ) -> Result<Self> {
+        let header = Header::requested(&file_options(&mode, sealing, table_id, 0, schema)?)?;
         // Check the descriptor size before any partition can be created.
         header.encode()?;
         let schema = header.schema;
@@ -71,6 +84,7 @@ impl Definition {
             .ok_or(Error::InvalidSchema)?;
         Ok(Self {
             mode,
+            sealing,
             table_id,
             schema,
             field,
@@ -80,13 +94,23 @@ impl Definition {
         })
     }
 
-    pub(super) fn options(&self, id: PartitionId) -> FileOptions {
-        file_options(&self.mode, self.table_id, id, self.schema.clone())
+    pub(super) fn options(&self, id: PartitionId) -> Result<FileOptions> {
+        file_options(
+            &self.mode,
+            self.sealing,
+            self.table_id,
+            id,
+            self.schema.clone(),
+        )
     }
 
     fn route_hash(&self) -> String {
-        blake3::Hasher::new()
-            .update(b"MPB2/daily/UTC/ns")
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"MPB2/daily/UTC/ns");
+        if self.sealing {
+            hasher.update(b"/MPS1");
+        }
+        hasher
             .update(&self.table_id)
             .update(&self.field.to_le_bytes())
             .update(&self.schema.schema_hash)
@@ -129,6 +153,30 @@ impl Settings {
         Self::daily_settings(root, table_id, schema, field, FileMode::Versioned)
     }
 
+    /// Opt a new daily table into strict, sealable partitions. This changes
+    /// the routing fingerprint and requires a separate table root. No files
+    /// are created or migrated. Repeated calls leave the settings unchanged.
+    ///
+    /// # Errors
+    /// Rejects invalid daily settings or an unsupported archive descriptor.
+    pub fn enable_sealing(&mut self) -> Result<()> {
+        let mut definition = parse(self)?;
+        if definition.sealing {
+            return Ok(());
+        }
+        definition.sealing = true;
+        let mut document = self
+            .toml
+            .parse::<DocumentMut>()
+            .map_err(|_| Error::InvalidSchema)?;
+        document["storage"]["sealing"] = value(true);
+        document["table"]["route_hash"] = value(definition.route_hash());
+        let toml = document.to_string();
+        decode(&toml)?;
+        self.toml = toml;
+        Ok(())
+    }
+
     fn daily_settings(
         root: impl Into<PathBuf>,
         table_id: [u8; 16],
@@ -136,7 +184,7 @@ impl Settings {
         field: FieldId,
         mode: FileMode,
     ) -> Result<Self> {
-        let definition = Definition::new(table_id, schema, field, mode)?;
+        let definition = Definition::new(table_id, schema, field, mode, false)?;
         let mut document = DocumentMut::new();
         document["generation"] = value(1);
         let mut table = properties(ROUTE);
@@ -370,6 +418,11 @@ fn decode(toml: &str) -> Result<(u64, Definition)> {
     if take(&mut storage, "multi_process")?.as_bool() != Some(false) {
         return Err(Error::Unsupported);
     }
+    let sealing = match storage.remove("sealing") {
+        None => false,
+        Some(item) if item.as_bool() == Some(true) => true,
+        Some(_) => return Err(Error::Unsupported),
+    };
     finish(&storage)?;
     let mut limits = section(&mut document, "limits")?;
     let max_rows = number(take(&mut limits, "max_rows")?.as_integer())?;
@@ -378,7 +431,7 @@ fn decode(toml: &str) -> Result<(u64, Definition)> {
     }
     finish(&limits)?;
     let schema = decode_schema(section(&mut document, "schema")?)?;
-    let mut definition = Definition::new(uuid.to_be_bytes(), schema, field, mode)?;
+    let mut definition = Definition::new(uuid.to_be_bytes(), schema, field, mode, sealing)?;
     if route_hash != definition.route_hash() {
         return Err(Error::ContractMismatch);
     }

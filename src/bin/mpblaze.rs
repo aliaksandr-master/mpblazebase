@@ -27,11 +27,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.next(),
         ) {
             (Some("analyze"), Some(path), None) => (Command::Analyze, path),
-            (Some(operation @ ("compact" | "optimize" | "defragment")), Some(path), flag)
+            (Some(operation @ ("compact" | "optimize" | "defragment" | "seal")), Some(path), flag)
                 if flag.as_ref().is_none_or(|f| f == "--dry-run") && args.next().is_none() => {
                 let command = match operation {
                     "compact" => Command::Compact,
                     "optimize" => Command::Optimize,
+                    "seal" => Command::Seal,
                     _ => Command::Defragment,
                 };
                 let events = Partition::maintain_file(Path::new(&path), command, flag.is_some())?;
@@ -39,6 +40,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             (Some("inspect"), Some(path), None) => (Command::Inspect, path),
+            (Some("verify"), Some(path), None) => (Command::Verify, path),
             (Some("check"), Some(path), None) => (Command::Check, path),
             (Some("force-sync"), Some(socket), None) => {
                 let through = ControlSocket::force_sync(Path::new(&socket))?;
@@ -52,11 +54,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check|analyze> FILE | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment> FILE [--dry-run]"
+                "usage: mpblaze <inspect|check|analyze|verify> FILE | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
                     .into(),
             ),
         };
-    let checking = matches!(command, Command::Check);
+    let checking = matches!(command, Command::Check | Command::Verify);
     let events = Inspector::open(Path::new(&path))?.execute(command, Mode::ReadOnly, false)?;
     let degraded = events.iter().any(|event| event.component == "warning");
     report(&events)?;

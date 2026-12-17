@@ -189,6 +189,9 @@ impl Partition {
         let epoch = guard.generation();
         let (space, groups) = {
             let state = self.state()?;
+            if state.disk.phase() != disk::Phase::Open {
+                return Err(Error::Sealed);
+            }
             if !dry_run {
                 state.writable()?;
             }
@@ -294,6 +297,9 @@ impl Partition {
     /// # Errors
     /// Rejects other profiles, conflicting owners and unsupported operations.
     pub fn maintain_file(path: &Path, command: Command, dry_run: bool) -> Result<Vec<Diagnostic>> {
+        if matches!(command, Command::Seal) {
+            return Ok(vec![Self::seal_file(path, dry_run)?.diagnostic()]);
+        }
         let read_only = dry_run || matches!(command, Command::Analyze);
         let disk = Disk::open(path, read_only)?;
         let header = Header::decode(disk.header(), read_only)?;
@@ -324,8 +330,8 @@ impl Control for Partition {
         self.run(&CompactionOptions::default(), false, false, true)
             .map(drop)
     }
-    fn seal(&self, _id: PartitionId) -> Result<()> {
-        Err(Error::Unsupported)
+    fn seal(&self, id: PartitionId) -> Result<()> {
+        self.finalize(id, false).map(drop)
     }
 }
 
@@ -352,9 +358,19 @@ impl CompactionControl for Partition {
 impl CommandControl for Partition {
     fn execute(&self, command: Command, mode: Mode, dry_run: bool) -> Result<Vec<Diagnostic>> {
         self.require_compaction(self.header.partition)?;
+        if matches!(command, Command::Seal) && matches!(mode, Mode::Administrative) {
+            return Ok(vec![
+                self.finalize(self.header.partition, dry_run)?.diagnostic(),
+            ]);
+        }
         let mut diagnostics = Vec::new();
         if matches!(command, Command::Analyze) {
-            diagnostics.push(space(&self.state()?.disk)?);
+            let state = self.state()?;
+            diagnostics.push(space(&state.disk)?);
+            if state.disk.phase() != disk::Phase::Open {
+                return Ok(diagnostics);
+            }
+            drop(state);
             let preview = self.rewrite(&CompactionOptions::default(), true)?;
             diagnostics.push(preview.diagnostic());
             return Ok(diagnostics);

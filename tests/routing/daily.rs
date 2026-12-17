@@ -34,7 +34,7 @@ fn descriptor(day: u64) -> FileOptions {
     spec
 }
 
-fn settings(root: &Path) -> Result<Settings> {
+pub(super) fn settings(root: &Path) -> Result<Settings> {
     let spec = descriptor(EPOCH);
     Settings::daily(root, spec.table_id, spec.schema, 2)
 }

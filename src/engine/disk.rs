@@ -30,6 +30,13 @@ const SLOT_BYTES: usize = 136;
 type Hash = [u8; 32];
 const SLOT_BODY: usize = SLOT_BYTES - size_of::<Hash>();
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Phase {
+    Open,
+    Sealing,
+    Sealed,
+}
+
 pub(super) trait Backend: File {
     fn len(&self) -> Result<u64>;
     fn sync_parent(&self) -> Result<()>;
@@ -258,7 +265,7 @@ impl<F: Backend> Disk<F> {
             hash,
         };
         let (root, layout, slots) = Root::newest(&file, initial, size, &header)?;
-        Ok(Self {
+        let disk = Self {
             file: Arc::new(file),
             header,
             initial,
@@ -266,7 +273,22 @@ impl<F: Backend> Disk<F> {
             layout,
             leases: Leases::default(),
             slots,
-        })
+        };
+        if disk.phase() == Phase::Sealed {
+            disk.seal_info()?;
+        }
+        Ok(disk)
+    }
+
+    pub(super) fn phase(&self) -> Phase {
+        self.layout.phase.unwrap_or(Phase::Open)
+    }
+
+    fn require_open(&self) -> Result<()> {
+        if self.phase() != Phase::Open {
+            return Err(Error::Sealed);
+        }
+        Ok(())
     }
 
     pub(super) fn confirm_recovery(&self) -> Result<()> {
@@ -285,9 +307,7 @@ impl<F: Backend> Disk<F> {
                 component: "root".into(),
                 message: format!("slot={index} {state}"),
             });
-            if matches!(slot, Slot::Invalid)
-                || (matches!(slot, Slot::Empty) && self.generation() != 0)
-            {
+            if matches!(slot, Slot::Invalid) || (matches!(slot, Slot::Empty) && self.epoch() != 0) {
                 report.push(Diagnostic {
                     component: "warning".into(),
                     message: "incomplete root pair: interrupted publication or media damage; a newer generation may be lost".into(),
@@ -337,6 +357,7 @@ impl<F: Backend> Disk<F> {
     }
 
     pub(super) fn append(&mut self, payload: &[u8], rows: usize) -> Result<()> {
+        self.require_open()?;
         let next = self.root.next(payload, rows)?;
         let layout = self.layout.append(self.initial, next)?;
         Self::write_frame(
@@ -366,7 +387,7 @@ impl<F: Backend> Disk<F> {
         file.sync_all()
     }
 
-    fn commit(&mut self, next: Root, layout: Layout) -> Result<()> {
+    fn persist_slot(&mut self, next: Root, layout: Layout) -> Result<()> {
         self.file
             .write_at(
                 layout.epoch % 2 * STRIDE,
@@ -375,6 +396,11 @@ impl<F: Backend> Disk<F> {
             .and_then(|()| self.sync_all())
             .map_err(|_| Error::UnknownOutcome)?;
         self.slots[layout.index()] = Slot::Valid(next, layout);
+        Ok(())
+    }
+
+    fn commit(&mut self, next: Root, layout: Layout) -> Result<()> {
+        self.persist_slot(next, layout)?;
         self.layout = layout;
         self.root = next;
         Ok(())

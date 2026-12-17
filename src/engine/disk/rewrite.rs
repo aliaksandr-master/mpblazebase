@@ -6,9 +6,12 @@ use std::sync::{
 };
 
 use super::{
-    Backend, Disk, Error, FRAME_LIMIT, FRAME_OVERHEAD, Frames, Layout, Prefix, Result, Root,
+    Backend, Disk, Error, FRAME_LIMIT, FRAME_OVERHEAD, Frames, Layout, Phase, Prefix, Result, Root,
     SLOT_BYTES, Slot, roots::BANK_BYTES,
 };
+
+#[path = "seal.rs"]
+mod seal;
 
 pub(in crate::engine) const REWRITE_OVERHEAD: u64 = FRAME_OVERHEAD + 2 * SLOT_BYTES as u64;
 // Release LocalFile's resize mutex between chunks so a concurrent append
@@ -40,6 +43,7 @@ impl Leases {
 
 #[derive(Clone)]
 pub(in crate::engine) struct Pin {
+    pub(super) sealed: bool,
     pub(super) start: Prefix,
     pub(super) checkpoint_rows: u64,
     epoch: u64,
@@ -78,14 +82,19 @@ impl<F: Backend> Reservation<F> {
         if self.len != payload.len() {
             return Err(Error::Conflict);
         }
-        let prefix = self.start.next(payload)?;
-        Disk::write_frame(
-            self.file.as_ref(),
-            self.start.end,
-            payload,
-            prefix,
-            WRITE_CHUNK,
-        )?;
+        let prefix = if payload.is_empty() {
+            self.start
+        } else {
+            let next = self.start.next(payload)?;
+            Disk::write_frame(
+                self.file.as_ref(),
+                self.start.end,
+                payload,
+                next,
+                WRITE_CHUNK,
+            )?;
+            next
+        };
         let root = Root {
             prefix,
             rows: self.layout.checkpoint_rows,
@@ -130,6 +139,7 @@ impl<F: Backend> Disk<F> {
     pub(in crate::engine) fn pin(&self) -> Pin {
         let bank = self.layout.bank.unwrap_or(0);
         Pin {
+            sealed: self.phase() == Phase::Sealed,
             start: self.layout.start(self.initial),
             checkpoint_rows: self.checkpoint_rows(),
             epoch: self.epoch(),
@@ -198,21 +208,38 @@ impl<F: Backend> Disk<F> {
         payload_len: usize,
         rows: usize,
     ) -> Result<Reservation<F>> {
-        let bank = 1 - self.bank()?;
+        self.require_open()?;
+        self.bank()?;
         if epoch != self.epoch() || self.generation() == 0 {
             return Err(Error::Conflict);
         }
-        if self.pinned(bank)
+        self.reserve_bank(payload_len, rows, self.layout.phase)
+    }
+
+    fn reserve_bank(
+        &self,
+        payload_len: usize,
+        rows: usize,
+        phase: Option<Phase>,
+    ) -> Result<Reservation<F>> {
+        let mut bank = 1 - self.bank()?;
+        if self.generation() == 0 {
+            if rows != 0 || payload_len != 0 {
+                return Err(Error::Conflict);
+            }
+            bank = 0;
+        } else if self.pinned(bank)
             || !(1..=FRAME_LIMIT).contains(&(payload_len as u64))
             || !(1..=crate::engine::data::MAX_CELLS).contains(&rows)
         {
             return Err(Error::Backpressure);
         }
         let layout = Layout {
-            epoch: epoch.checked_add(2).ok_or(Error::OutOfSpace)?,
+            phase,
+            epoch: self.epoch().checked_add(2).ok_or(Error::OutOfSpace)?,
             bank: Some(bank),
             checkpoint_rows: rows as u64,
-            base_generation: self.generation() - 1,
+            base_generation: self.generation().saturating_sub(1),
         };
         Ok(Reservation {
             file: Arc::clone(&self.file),
@@ -230,11 +257,25 @@ impl<F: Backend> Disk<F> {
     }
 
     pub(in crate::engine) fn switch(&mut self, prepared: Prepared<F>) -> Result<()> {
-        let Prepared { reservation, root } = prepared;
-        let layout = reservation.layout;
-        if !Arc::ptr_eq(&self.file, &reservation.file) || self.epoch() != layout.epoch - 2 {
+        self.require_open()?;
+        self.validate_candidate(&prepared, self.layout.phase)?;
+        self.commit_first(prepared)
+    }
+
+    fn validate_candidate(&self, prepared: &Prepared<F>, phase: Option<Phase>) -> Result<()> {
+        let reservation = &prepared.reservation;
+        if !Arc::ptr_eq(&self.file, &reservation.file)
+            || reservation.layout.phase != phase
+            || self.epoch() != reservation.layout.epoch - 2
+        {
             return Err(Error::Conflict);
         }
+        Ok(())
+    }
+
+    fn commit_first(&mut self, prepared: Prepared<F>) -> Result<()> {
+        let Prepared { reservation, root } = prepared;
+        let layout = reservation.layout;
         // Persist the new bank before touching the only remaining old root.
         self.commit(
             root,
@@ -246,6 +287,7 @@ impl<F: Backend> Disk<F> {
     }
 
     pub(in crate::engine) fn trim(&self) -> Result<u64> {
+        self.require_open()?;
         if self.bank()? != 0 || self.pinned(1) {
             return Ok(0);
         }

@@ -27,7 +27,7 @@ pub(super) struct Catalog {
     starts: Vec<(usize, u64)>,
     operations: Vec<u32>,
     origins: Vec<(u64, u32)>,
-    tombstones: Vec<usize>,
+    pub(super) tombstones: Vec<usize>,
     columns: Vec<Vec<Cell>>,
     identity: Vec<usize>,
     revision: Option<usize>,

@@ -96,7 +96,7 @@ fn routing_requires_a_non_nullable_timestamp_key_with_a_writable_header() {
 fn config_size_applies_to_escaped_output_and_precedes_parsing() -> Result<()> {
     let mut record = schema();
     record.name = "\0".repeat(800_000);
-    Definition::new(ID, record.clone(), 7, FileMode::AppendOnly)?;
+    Definition::new(ID, record.clone(), 7, FileMode::AppendOnly, false)?;
     assert!(matches!(
         Settings::daily(".", ID, record, 7),
         Err(Error::Unsupported)
@@ -107,6 +107,47 @@ fn config_size_applies_to_escaped_output_and_precedes_parsing() -> Result<()> {
     decode(&source)?;
     source.push_str("\n[");
     assert!(matches!(decode(&source), Err(Error::Unsupported)));
+    Ok(())
+}
+
+#[test]
+fn sealing_binds_the_route_and_preserves_settings_on_failure() -> Result<()> {
+    let mut settings = Settings::daily(".", ID, schema(), 7)?;
+    settings.toml.push_str("\n[hints]\ncache_pages = 42\n");
+    let original = settings.toml.clone();
+    settings.enable_sealing()?;
+    let enabled = settings.toml.clone();
+    assert!(enabled.contains("sealing = true"));
+    assert_eq!(parse(&settings)?.ignored_hints, ["cache_pages"]);
+    settings.enable_sealing()?;
+    assert_eq!(settings.toml, enabled);
+    for replacement in ["sealing = false", "sealing = 1", "sealing = 'true'"] {
+        settings.toml = enabled.replace("sealing = true", replacement);
+        assert!(matches!(parse(&settings), Err(Error::Unsupported)));
+    }
+    settings.toml = enabled.replace("sealing = true", "");
+    assert!(matches!(parse(&settings), Err(Error::ContractMismatch)));
+    settings.toml = original;
+    settings.toml.push('#');
+    settings.toml.extend(std::iter::repeat_n(
+        'x',
+        MAX_CONFIG_BYTES - settings.toml.len(),
+    ));
+    let before = settings.toml.clone();
+    assert!(matches!(settings.enable_sealing(), Err(Error::Unsupported)));
+    assert_eq!(settings.toml, before);
+    Ok(())
+}
+
+#[test]
+fn enabling_sealing_accepts_inline_storage() -> Result<()> {
+    let mut settings = Settings::daily(".", ID, schema(), 7)?;
+    let mut document = settings.toml.parse::<DocumentMut>().unwrap();
+    let storage = document.remove("storage").unwrap().into_table().unwrap();
+    document["storage"] = value(storage.into_inline_table());
+    settings.toml = document.to_string();
+    settings.enable_sealing()?;
+    assert!(parse(&settings)?.sealing);
     Ok(())
 }
 

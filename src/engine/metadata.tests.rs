@@ -109,7 +109,7 @@ fn each_layout_pins_replacement_in_both_directions() -> Result<()> {
             header.profile.required_readers,
             header.profile.required_writers
         );
-        assert!(header.diagnostics(10, 12)[0].message.contains(
+        assert!(header.diagnostics(10, 12, "OPEN")[0].message.contains(
             "mode=versioned revision_field=305419896 rule=max(revision,commit_seq,op_index)"
         ));
         let extra = FeatureRequirement { id: 33, version: 5 };
@@ -227,7 +227,7 @@ fn mutations_pin_both_directions_and_never_upgrade_or_downgrade() -> Result<()> 
     assert_eq!(header.profile.required_readers, required);
     assert_eq!(header.profile.required_writers, required);
     assert!(header.mutations());
-    assert!(header.diagnostics(0, 0)[1].message.contains("MPM1"));
+    assert!(header.diagnostics(0, 0, "OPEN")[1].message.contains("MPM1"));
     let mut bytes = header.encode()?;
     assert_eq!(&bytes[98..100], &[4, 0]);
     assert_eq!(Header::decode(&bytes, false)?, header);

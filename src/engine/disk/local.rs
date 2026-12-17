@@ -30,6 +30,8 @@ pub struct LocalFile {
     // Serialize writes, resizes and barriers on this descriptor. Record
     // an I/O failure before a concurrent writer can issue another syscall.
     mutation: Mutex<bool>,
+    #[cfg(test)]
+    fail_step: std::sync::atomic::AtomicUsize,
 }
 
 fn directory(path: &Path) -> Result<fs::File> {
@@ -175,6 +177,8 @@ impl LocalFile {
             directory,
             read_only,
             mutation: Mutex::new(false),
+            #[cfg(test)]
+            fail_step: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -191,6 +195,11 @@ impl LocalFile {
 
     fn mutate(&self, op: impl FnOnce() -> Result<()>) -> Result<()> {
         let mut failed = self.mutation_guard()?;
+        #[cfg(test)]
+        if tests::interrupt_mutation(self) {
+            *failed = true;
+            return Err(io::Error::other("interrupted storage mutation").into());
+        }
         op().inspect_err(|error| {
             *failed = matches!(error, Error::Io(_));
         })

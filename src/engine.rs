@@ -4,6 +4,7 @@
 //! Strict scans materialize a bounded snapshot and sort it stably in memory.
 //! A separate streaming API reads ordered snapshots one frame at a time.
 
+mod archive;
 mod buffered;
 mod changes;
 mod checkpoint;
@@ -19,6 +20,7 @@ mod metadata;
 mod ordered;
 mod pack;
 mod scan;
+mod seal;
 mod streaming;
 mod table;
 use data::pages::grouped;
@@ -29,8 +31,9 @@ pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use maintenance::{CompactionOptions, CompactionReport};
 pub use scan::{Cursor, Guard, Rows};
+pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;
-pub use table::{DailyTable, RouteOutcome};
+pub use table::{ArchiveTable, DailyTable, RouteOutcome};
 
 use crate::{
     Error, Result, Ticket,
@@ -68,6 +71,8 @@ struct State {
     usage: Usage,
     access: Access,
     compactable: bool,
+    draining: bool,
+    sealed_index: Option<std::sync::Arc<scan::SnapshotCache>>,
     last_ingest: Option<IngestOrder>,
     maximum: Option<Row>,
 }
@@ -139,7 +144,12 @@ fn open_with(options: &FileOptions, open: impl FnOnce(bool) -> Result<Disk>) -> 
     let read_only = options.storage.read_only;
     let disk = open(read_only)?;
     let (header, usage) = validate_open(&disk, &expected, read_only)?;
-    Ok(Partition::new(header, disk, usage, read_only))
+    let sealed = disk.phase() == disk::Phase::Sealed;
+    let file = Partition::new(header, disk, usage, read_only);
+    if sealed {
+        file.verify_archive()?;
+    }
+    Ok(file)
 }
 
 fn validate_open(
@@ -156,6 +166,9 @@ fn validate_open(
     }
     let usage = inspect_usage(disk, &header)?;
     if !read_only {
+        if disk.phase() != disk::Phase::Open {
+            return Err(Error::Sealed);
+        }
         // Confirm publication, without claiming to have checked historical pages.
         disk.confirm_recovery()?;
     }
@@ -242,6 +255,8 @@ impl Partition {
                 usage,
                 access,
                 compactable,
+                draining: false,
+                sealed_index: None,
                 last_ingest: None,
                 maximum: None,
             }),
@@ -317,6 +332,9 @@ impl State {
             Access::Reader => Err(Error::Unsupported),
             Access::Failed => Err(Error::UnknownOutcome),
             Access::Closed => Err(Error::StaleOwner),
+            Access::Writer if self.draining || self.disk.phase() != disk::Phase::Open => {
+                Err(Error::Sealed)
+            }
             Access::Writer if self.compactable => self.disk.check_writer(),
             Access::Writer => Ok(()),
         }
@@ -324,6 +342,10 @@ impl State {
 
     fn persist(&mut self, op: impl FnOnce(&mut Disk) -> Result<()>) -> Result<()> {
         self.writable()?;
+        self.persist_owned(op)
+    }
+
+    fn persist_owned(&mut self, op: impl FnOnce(&mut Disk) -> Result<()>) -> Result<()> {
         op(&mut self.disk).inspect_err(|_| {
             self.access = Access::Failed;
             // A rewrite may have durably switched banks before the mirror
@@ -520,7 +542,14 @@ impl Capabilities for Partition {
         if !self.schema().key_fields.is_empty() {
             supported.extend([Capability::PointGet, Capability::MultiGet]);
         }
-        if self.state()?.access == Access::Writer {
+        let state = self.state()?;
+        if state.disk.phase() == disk::Phase::Sealed {
+            supported.push(Capability::Sealed);
+        }
+        if state.access == Access::Writer
+            && !state.draining
+            && state.disk.phase() == disk::Phase::Open
+        {
             supported.extend([Capability::ColumnarInsert, Capability::ForceSync]);
             if metadata::grouped(self.schema()) {
                 supported.extend([Capability::AdaptiveCodec, Capability::AdaptiveGranularity]);
@@ -576,6 +605,11 @@ impl CommandControl for Inspector {
         if matches!(mode, Mode::ReadOnly) && matches!(command, Command::Analyze) {
             return self.analyze();
         }
+        let sealed = self.disk.phase() == disk::Phase::Sealed;
+        let command = match command {
+            Command::Verify if sealed => Command::Check,
+            other => other,
+        };
         if !matches!(mode, Mode::ReadOnly) || !matches!(command, Command::Inspect | Command::Check)
         {
             return Err(Error::Unsupported);
@@ -585,7 +619,14 @@ impl CommandControl for Inspector {
         } else {
             (inspect_usage(&self.disk, &self.header)?, None)
         };
-        let mut report = self.header.diagnostics(self.disk.generation(), usage.rows);
+        let mut report = self.header.diagnostics(
+            self.disk.generation(),
+            usage.rows,
+            seal::phase_name(self.disk.phase()),
+        );
+        if sealed {
+            report.push(self.archive_report(usage, matches!(command, Command::Check))?);
+        }
         report.extend(self.disk.root_diagnostics());
         if matches!(command, Command::Check)
             && (self.header.compactable() || self.header.schema.revision_field.is_some())

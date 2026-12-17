@@ -92,6 +92,7 @@ fn only_the_first_frame_may_be_a_checkpoint_and_it_must_match_the_root() -> Resu
         commit,
         checkpoint_rows,
         groups: 0,
+        sealed: false,
     };
     for (mut reader, bytes) in [
         (stream(1, 1), &frame),
@@ -111,6 +112,54 @@ fn only_the_first_frame_may_be_a_checkpoint_and_it_must_match_the_root() -> Resu
         reader.next(&header, &frame, None),
         Err(Error::Corrupt)
     ));
+    Ok(())
+}
+
+#[test]
+fn sorted_origins_require_a_single_sealed_frame_and_a_complete_permutation() -> Result<()> {
+    let mut options = trades::options();
+    options.enable_compaction()?;
+    let legacy = Header::requested(&options)?;
+    options.enable_sealing()?;
+    let header = Header::requested(&options)?;
+    let raw = data::encode(&header.schema, &[trades::trade(2, 1), trades::trade(4, 5)])?;
+    let origins = [(2, 0), (1, 0)];
+    let sorted = encode_archive(&origins, &raw)?;
+    let mut stream = Stream {
+        commit: 1,
+        checkpoint_rows: 2,
+        groups: 0,
+        sealed: true,
+    };
+    assert_eq!(stream.next(&header, &sorted, None)?.2, origins);
+    assert!(matches!(
+        stream.next(&header, &sorted, None),
+        Err(Error::Corrupt)
+    ));
+    assert!(matches!(decode(&legacy, &sorted, 2), Err(Error::Corrupt)));
+    let unordered = encode(&origins, &raw)?;
+    assert!(matches!(
+        decode(&header, &unordered, 2),
+        Err(Error::Corrupt)
+    ));
+    for (sealed, bytes) in [
+        (false, sorted),
+        (true, encode(&[(1, 0), (2, 0)], &raw)?),
+        (true, encode_archive(&[(1, 0), (1, 0)], &raw)?),
+        (true, encode_archive(&[(2, 1), (1, 0)], &raw)?),
+        (true, encode_archive(&[(3, 0), (1, 0)], &raw)?),
+    ] {
+        let mut reader = Stream {
+            commit: 1,
+            checkpoint_rows: 2,
+            groups: 0,
+            sealed,
+        };
+        assert!(matches!(
+            reader.next(&header, &bytes, None),
+            Err(Error::Corrupt)
+        ));
+    }
     Ok(())
 }
 

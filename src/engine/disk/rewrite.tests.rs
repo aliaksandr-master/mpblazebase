@@ -2,6 +2,9 @@ use super::super::{roots::BANK_BYTES, *};
 use super::Fake;
 use crate::engine::{Header, tests::trades};
 
+#[path = "seal.tests.rs"]
+mod seal;
+
 // Keep a sparse bank offset in Fake without cloning hundreds of MiB for
 // each crash image. The lower bank fixture and headers fit below 128 KiB.
 #[derive(Default, Clone)]

@@ -5,6 +5,7 @@ mod ingestion;
 mod mutations;
 mod replacement;
 mod routing;
+mod sealing;
 mod selective;
 
 use common::{columns, options, trade};

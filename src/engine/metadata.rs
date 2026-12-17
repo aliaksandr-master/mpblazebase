@@ -29,6 +29,10 @@ const COMPACTION: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_4331,
     version: 1,
 };
+const SEALING: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_5331,
+    version: 1,
+};
 const VERSIONED: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_5631,
     version: 1,
@@ -114,6 +118,23 @@ impl FileOptions {
         Ok(())
     }
 
+    /// Create or reopen a sealable raw partition. This also enables
+    /// compaction. Use the same options for the entire file lifetime.
+    ///
+    /// # Errors
+    /// Rejects unsupported storage, schemas or feature combinations.
+    pub fn enable_sealing(&mut self) -> Result<()> {
+        let mut profile = self.profile.clone();
+        for requirement in [COMPACTION, SEALING] {
+            if !profile.required_readers.contains(&requirement) {
+                profile.required_readers.push(requirement.clone());
+                profile.required_writers.push(requirement);
+            }
+        }
+        self.profile = Header::from_options(self, profile, &self.compression)?.profile;
+        Ok(())
+    }
+
     /// Opt in to grouped pages for creation or reopen. This pins version 1
     /// of the MPG2 feature for both readers and writers, even when individual
     /// pages fall back to raw bytes. Existing files are never upgraded.
@@ -187,11 +208,16 @@ impl Header {
         self.profile.required_readers.contains(&COMPACTION)
     }
 
+    pub(super) fn sealable(&self) -> bool {
+        self.profile.required_readers.contains(&SEALING)
+    }
+
     fn layout(&self) -> u16 {
         u16::from(grouped(&self.schema))
             | (u16::from(self.journal()) << 1)
             | (u16::from(self.mutations()) << 2)
             | (u16::from(self.compactable()) << 3)
+            | (u16::from(self.sealable()) << 4)
     }
 
     pub(super) fn buffered(options: &FileOptions) -> Result<Self> {
@@ -216,6 +242,7 @@ impl Header {
             && self.schema == expected.schema
             && self.mutations() == expected.mutations()
             && self.compactable() == expected.compactable()
+            && self.sealable() == expected.sealable()
     }
 
     pub(super) fn requested(options: &FileOptions) -> Result<Self> {
@@ -272,6 +299,10 @@ impl Header {
             self.mutations(),
             self.compactable(),
         ) {
+            (None, false, true) if layout.is_empty() && self.sealable() => &[COMPACTION, SEALING],
+            (Some(_), true, true) if layout.is_empty() && self.sealable() => {
+                &[VERSIONED, MUTATIONS, COMPACTION, SEALING]
+            }
             (None, false, true) if layout.is_empty() => &[COMPACTION],
             (Some(_), true, true) if layout.is_empty() => &[VERSIONED, MUTATIONS, COMPACTION],
             (Some(_), true, false) if layout.is_empty() => &[VERSIONED, MUTATIONS],
@@ -283,6 +314,7 @@ impl Header {
             || self.profile.format_minor != 0
             || readers.strip_prefix(layout) != Some(mode)
             || (!read_only && writers != readers)
+            || (writers.contains(&SEALING) && !self.sealable())
             || (writers.contains(&COMPACTION) && !self.compactable())
             || (writers.contains(&MUTATIONS) && !self.mutations())
             || (persisted && readers.iter().any(|f| !writers.contains(f)))
@@ -320,7 +352,7 @@ impl Header {
         Ok(header)
     }
 
-    pub(super) fn diagnostics(&self, generation: u64, rows: usize) -> Vec<Diagnostic> {
+    pub(super) fn diagnostics(&self, generation: u64, rows: usize, state: &str) -> Vec<Diagnostic> {
         let mode = self.schema.revision_field.map_or_else(
             || "append-only".to_owned(),
             |id| format!("versioned revision_field={id} rule=max(revision,commit_seq,op_index)"),
@@ -329,7 +361,7 @@ impl Header {
             Diagnostic {
                 component: "file".into(),
                 message: format!(
-                    "partition={} generation={generation} state=OPEN rows={rows} table={:032x} format={FORMAT_MAJOR}.0 mode={mode}",
+                    "partition={} generation={generation} state={state} rows={rows} table={:032x} format={FORMAT_MAJOR}.0 mode={mode}",
                     self.partition,
                     u128::from_be_bytes(self.table_id),
                 ),
@@ -338,6 +370,8 @@ impl Header {
                 component: "storage".into(),
                 message: if self.journal() {
                     "Positioned (local MPQ1 journal, raw pages), read-only".into()
+                } else if self.sealable() {
+                    "Positioned (local MPS1 archive, raw pages), read-only".into()
                 } else if self.compactable() {
                     "Positioned (local MPC1 compaction, raw pages), read-only".into()
                 } else if self.mutations() {

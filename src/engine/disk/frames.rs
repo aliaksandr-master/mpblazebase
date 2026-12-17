@@ -41,6 +41,10 @@ impl<F: File> Frames<F> {
         self.pin.checkpoint_rows
     }
 
+    pub(in crate::engine) fn sealed(&self) -> bool {
+        self.pin.sealed
+    }
+
     pub(in crate::engine) fn advance(&mut self) -> Result<bool> {
         Ok(self.step()?.is_some())
     }

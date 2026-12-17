@@ -296,3 +296,57 @@ fn compactable_cli_previews_do_not_switch_roots() -> Result<()> {
     assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
     Ok(())
 }
+
+#[test]
+fn seal_cli_previews_a_closed_file_and_verifies_the_digest() -> Result<()> {
+    use mpblaze_base::{
+        accelerators::FileFactory,
+        engine::Local,
+        write::{Batch, Writer},
+    };
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("archive file");
+    let mut profile = common::options();
+    profile.enable_sealing()?;
+    let file = Local.create_file(&path, &profile)?;
+    file.accept(Batch::durable(vec![common::trade(2, 20)]))?;
+    let run = |op: &str, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mpblaze"))
+            .arg(op)
+            .arg(&path)
+            .args(flags)
+            .output()
+    };
+    assert!(!run("seal", &[])?.status.success());
+    drop(file);
+    let before = std::fs::read(&path)?;
+    assert!(!run("verify", &[])?.status.success());
+    assert!(!run("seal", &["--dryrun"])?.status.success());
+    let preview = run("seal", &["--dry-run"])?;
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("sealed=false"));
+    assert_eq!(std::fs::read(&path)?, before);
+    let done = run("seal", &[])?;
+    assert!(done.status.success());
+    let report = String::from_utf8_lossy(&done.stdout);
+    assert!(report.contains("sealed=true through=1 visible_rows=1"));
+    let digest = report.trim_end().split_once("digest=").unwrap().1;
+    assert_eq!(digest.len(), 64);
+    for cmd in ["inspect", "check", "verify"] {
+        let output = run(cmd, &[])?;
+        assert!(output.status.success());
+        let message = String::from_utf8_lossy(&output.stdout);
+        assert!(message.contains("state=SEALED"));
+        assert!(message.contains(digest));
+        assert!(message.contains(if cmd == "inspect" {
+            "verified=false"
+        } else {
+            "verified=true"
+        }));
+    }
+    assert!(!run("compact", &[])?.status.success());
+    Ok(())
+}

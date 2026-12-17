@@ -103,7 +103,7 @@ fn page_codecs_require_explicit_compatible_options_before_io() -> Result<()> {
     assert_eq!(opts.profile.required_writers, expected);
     assert_eq!(opts.profile.optional[0].id, 8);
     let header = Header::requested(&opts)?;
-    assert!(header.diagnostics(0, 0)[1].message.contains("MPG2"));
+    assert!(header.diagnostics(0, 0, "OPEN")[1].message.contains("MPG2"));
     opts.compression = Compression::Uncompressed;
     rejected(&opts);
     opts.enable_page_codecs()?;

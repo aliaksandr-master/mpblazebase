@@ -88,12 +88,11 @@ impl Snapshot for Guard<'_> {
 impl Snapshots for Partition {
     type Guard<'a> = Guard<'a>;
     fn snapshot(&self) -> Result<Guard<'_>> {
-        let state = self.state()?;
-        Ok(Guard {
-            owner: self,
-            prefix: state.disk.prefix(),
-            usage: state.usage,
-            cache: Arc::new(SnapshotCache {
+        let mut state = self.state()?;
+        let cache = if let Some(cache) = &state.sealed_index {
+            Arc::clone(cache)
+        } else {
+            let cache = Arc::new(SnapshotCache {
                 pin: state.disk.pin(),
                 epoch: state.disk.epoch(),
                 index: OnceLock::new(),
@@ -101,7 +100,19 @@ impl Snapshots for Partition {
                 ordered: AtomicBool::new(
                     state.usage.rows == 0 || self.schema().sort_key.is_empty(),
                 ),
-            }),
+            });
+            // Finalization is irreversible. Only this file's immutable
+            // generation can share its verified directory across guards.
+            if state.disk.phase() == super::disk::Phase::Sealed {
+                state.sealed_index = Some(Arc::clone(&cache));
+            }
+            cache
+        };
+        Ok(Guard {
+            owner: self,
+            prefix: state.disk.prefix(),
+            usage: state.usage,
+            cache,
         })
     }
 }

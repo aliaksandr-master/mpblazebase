@@ -15,7 +15,12 @@ use jiff::{
     tz::Offset,
 };
 
-use super::{Cell, Guard, Local, Partition, Row, TableRoot, admitted, data};
+use super::{
+    Cell, Guard, Local, Partition, Row, SealedFile, TableRoot, admitted, data,
+    disk::{Disk, Phase},
+    metadata::Header,
+    validate_open,
+};
 use crate::{
     Error, Key, PartitionId, Result, Ticket,
     accelerators::{FileFactory, Values},
@@ -117,9 +122,7 @@ impl TableFactory for Local {
 
     fn create(&self, settings: &Settings) -> Result<DailyTable> {
         let definition = settings::parse(settings)?;
-        let root = TableRoot::open(&settings.root)?;
-        root.write_config(None, &settings.toml)?;
-        Ok(DailyTable::new(root, settings.clone(), definition))
+        DailyTable::create(settings, definition)
     }
 
     fn open(&self, settings: &Settings) -> Result<DailyTable> {
@@ -143,6 +146,7 @@ impl Control for DailyTable {
         if candidate.root != current.settings.root
             || next.table_id != current.definition.table_id
             || next.field != current.definition.field
+            || next.sealing != current.definition.sealing
             || next.schema != current.definition.schema
         {
             return Err(Error::ContractMismatch);
@@ -175,6 +179,12 @@ impl Router for DailyTable {
 }
 
 impl DailyTable {
+    fn create(settings: &Settings, definition: Definition) -> Result<Self> {
+        let root = TableRoot::open(&settings.root)?;
+        root.write_config(None, &settings.toml)?;
+        Ok(Self::new(root, settings.clone(), definition))
+    }
+
     fn new(root: TableRoot, settings: Settings, definition: Definition) -> Self {
         Self {
             root,
@@ -219,7 +229,7 @@ impl DailyTable {
 
     fn access(&self, active: &Active, id: PartitionId, create: bool) -> Result<Partition> {
         let (day, path) = route(id)?;
-        let spec = active.definition.options(id);
+        let spec = active.definition.options(id)?;
         let mut file = if create {
             self.root.create_file(Path::new(&path), &spec)?
         } else {
@@ -276,12 +286,22 @@ impl DailyTable {
             .collect())
     }
 
+    // Validate identity before reporting a closed day. No rows are exposed
+    // here, so a late arrival need not verify an entire archive.
+    fn probe(&self, active: &Active, id: PartitionId) -> Result<Phase> {
+        let mut spec = active.definition.options(id)?;
+        spec.storage.read_only = true;
+        let expected = Header::requested(&spec)?;
+        let disk = Disk::open_at(&self.root, Path::new(&self.file(id)?), true)?;
+        validate_open(&disk, &expected, true)?;
+        Ok(disk.phase())
+    }
+
     // Only missing routes may be created. A failed open never truncates a file.
     fn preflight(&self, active: &Active, id: PartitionId) -> Result<Result<bool>> {
-        let mut spec = active.definition.options(id);
-        spec.storage.read_only = true;
-        match self.root.open_file(Path::new(&self.file(id)?), &spec) {
-            Ok(_) => Ok(Ok(false)),
+        match self.probe(active, id) {
+            Ok(Phase::Open) => Ok(Ok(false)),
+            Ok(Phase::Sealing | Phase::Sealed) => Ok(Err(Error::Sealed)),
             Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(Ok(true)),
             Err(Error::Conflict) => Ok(Err(Error::Conflict)),
             Err(Error::Io(e))
@@ -311,7 +331,89 @@ impl Table for DailyTable {
     }
 }
 
-// This format has no sealed file type. A regular partition must not satisfy
+/// Daily UTC routing with verified, read-only access to sealed days.
+/// Enable [`Settings::enable_sealing`] before creating a new table.
+pub struct ArchiveTable(DailyTable);
+
+impl ArchiveTable {
+    /// Create a new table in an existing root under application control.
+    ///
+    /// # Errors
+    /// Rejects an existing configuration, invalid settings or a missing opt-in.
+    pub fn create(settings: &Settings) -> Result<Self> {
+        let definition = settings::parse(settings)?;
+        if !definition.sealing {
+            return Err(Error::Unsupported);
+        }
+        DailyTable::create(settings, definition).map(Self)
+    }
+
+    /// Reopen a sealable table with the exact persisted configuration.
+    ///
+    /// # Errors
+    /// Rejects inaccessible, incompatible or unconfigured tables.
+    pub fn open(settings: &Settings) -> Result<Self> {
+        let table = Local.open(settings)?;
+        if !table.current()?.definition.sealing {
+            return Err(Error::Unsupported);
+        }
+        Ok(Self(table))
+    }
+
+    /// Submit each UTC day once. A closed day returns [`Error::Sealed`]
+    /// in its own [`RouteOutcome`]. Inspect every outcome before retrying.
+    ///
+    /// # Errors
+    /// Invalid requests and identity mismatches fail before any submission.
+    pub fn append(&self, batch: Batch<Row>) -> Result<Vec<RouteOutcome>> {
+        self.0.append(batch)
+    }
+}
+
+impl Router for ArchiveTable {
+    fn partition(&self, key: &Key) -> Result<PartitionId> {
+        self.0.partition(key)
+    }
+
+    fn file(&self, id: PartitionId) -> Result<String> {
+        self.0.file(id)
+    }
+}
+
+impl Control for ArchiveTable {
+    fn generate(&self) -> Result<Settings> {
+        self.0.generate()
+    }
+
+    fn reload(&self, candidate: &Settings) -> Result<()> {
+        self.0.reload(candidate)
+    }
+}
+
+impl Table for ArchiveTable {
+    type Open = Partition;
+    type Sealed = SealedFile;
+
+    fn create_partition(&self, key: &Key) -> Result<Partition> {
+        self.0.create_partition(key)
+    }
+
+    fn open_partition(&self, id: PartitionId) -> Result<Partition> {
+        self.0.open_partition(id)
+    }
+
+    fn sealed_partition(&self, id: PartitionId) -> Result<SealedFile> {
+        let mut options = self.0.current()?.definition.options(id)?;
+        options.storage.read_only = true;
+        let file = self
+            .0
+            .root
+            .open_file(Path::new(&self.file(id)?), &options)?;
+        SealedFile::verified(file)
+    }
+}
+
+// DailyTable retains its original associated type. A regular partition must not satisfy
 // the sealed reader contract just because a table requires an associated type.
 impl SealedPartition for Infallible {}
 impl Snapshots for Infallible {

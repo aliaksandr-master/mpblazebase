@@ -17,6 +17,7 @@ use zerocopy::{
 mod tests;
 
 const MAGIC: [u8; 4] = *b"MPC1";
+const SORTED: [u8; 4] = *b"MPS1";
 type Position = (u64, u32);
 type Decoded<'a> = (&'a [u8], Vec<Mark>, Vec<Position>);
 
@@ -39,13 +40,21 @@ pub(super) fn prefix_size(count: usize) -> usize {
 }
 
 pub(super) fn encode(origins: &[Position], inner: &[u8]) -> Result<Vec<u8>> {
+    envelope(MAGIC, origins, inner)
+}
+
+pub(super) fn encode_archive(origins: &[Position], inner: &[u8]) -> Result<Vec<u8>> {
+    envelope(SORTED, origins, inner)
+}
+
+fn envelope(magic: [u8; 4], origins: &[Position], inner: &[u8]) -> Result<Vec<u8>> {
     if !(1..=data::MAX_CELLS).contains(&origins.len())
         || inner.len() > data::MAX_BYTES - prefix_size(origins.len())
     {
         return Err(Error::Backpressure);
     }
     let head = Head {
-        magic: MAGIC,
+        magic,
         count: U32::new(u32::try_from(origins.len()).map_err(|_| Error::Backpressure)?),
     };
     let mut bytes = Vec::with_capacity(prefix_size(origins.len()) + inner.len());
@@ -72,11 +81,24 @@ fn positions(
     through: u64,
     limit: usize,
     mutable: bool,
+    sorted: bool,
 ) -> Result<Vec<Position>> {
-    let mut positions = Vec::with_capacity(entries.len());
+    let positions: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.commit.get(), entry.operation.get()))
+        .collect();
+    // MPC1 is already in commit order. MPS1 preserves that order only
+    // within ties, so validate a permutation and keep the original mapping.
+    let mut ordered;
+    let check = if sorted {
+        ordered = positions.clone();
+        ordered.sort_unstable();
+        &ordered
+    } else {
+        &positions
+    };
     let mut last = (0_u64, 0_u32);
-    for entry in entries {
-        let current = (entry.commit.get(), entry.operation.get());
+    for &current in check {
         if current.0 == 0 || current.0 > through || current.1 as usize >= limit || current <= last {
             return Err(Error::Corrupt);
         }
@@ -85,7 +107,6 @@ fn positions(
             return Err(Error::Corrupt);
         }
         last = current;
-        positions.push(current);
     }
     if !mutable && last.0 != through {
         return Err(Error::Corrupt);
@@ -93,17 +114,18 @@ fn positions(
     Ok(positions)
 }
 
-pub(super) fn decode<'a>(header: &Header, payload: &'a [u8], commit: u64) -> Result<Decoded<'a>> {
+fn decode<'a>(header: &Header, payload: &'a [u8], commit: u64) -> Result<Decoded<'a>> {
     let schema = &header.schema;
     let mutable = header.mutations();
-    if !payload.starts_with(&MAGIC) {
+    let sorted = payload.starts_with(&SORTED);
+    if !sorted && !payload.starts_with(&MAGIC) {
         if !mutable && !payload.starts_with(b"MPG1") {
             return Err(Error::Corrupt);
         }
         let (pages, marks) = delta::decode(schema, payload)?;
         return Ok((pages, marks, Vec::new()));
     }
-    if !header.compactable() || payload.len() > data::MAX_BYTES {
+    if !header.compactable() || (sorted && !header.sealable()) || payload.len() > data::MAX_BYTES {
         return Err(Error::Corrupt);
     }
     let (head, rest) = Head::ref_from_prefix(payload).map_err(|_| Error::Corrupt)?;
@@ -121,7 +143,11 @@ pub(super) fn decode<'a>(header: &Header, payload: &'a [u8], commit: u64) -> Res
     if count != rows(pages)? {
         return Err(Error::Corrupt);
     }
-    Ok((pages, marks, positions(entries, commit, limit, mutable)?))
+    Ok((
+        pages,
+        marks,
+        positions(entries, commit, limit, mutable, sorted)?,
+    ))
 }
 
 /// Check placement against the pinned root, including a rewrite of a single
@@ -130,6 +156,7 @@ pub(super) struct Stream {
     pub(super) commit: u64,
     pub(super) groups: u64,
     checkpoint_rows: u64,
+    sealed: bool,
 }
 
 impl Stream {
@@ -138,6 +165,7 @@ impl Stream {
             commit: frames.base_generation(),
             groups: 0,
             checkpoint_rows: frames.checkpoint_rows(),
+            sealed: frames.sealed(),
         }
     }
 
@@ -149,6 +177,9 @@ impl Stream {
     ) -> Result<Decoded<'a>> {
         self.commit = self.commit.checked_add(1).ok_or(Error::Corrupt)?;
         self.groups += 1;
+        if self.sealed != payload.starts_with(&SORTED) || (self.sealed && self.groups != 1) {
+            return Err(Error::Corrupt);
+        }
         if !header.compactable() && !header.mutations() {
             return Ok((
                 journal::indexed_pages(header, payload, operations)?,

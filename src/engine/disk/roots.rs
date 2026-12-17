@@ -3,13 +3,16 @@
 use zerocopy::{FromBytes, IntoBytes, little_endian::U64};
 
 use super::{
-    Error, FRAME_LIMIT, FRAME_OVERHEAD, File, Hash, Prefix, Result, Root, SLOT_BODY, SLOT_BYTES,
-    STRIDE, Slot, read,
+    Error, FRAME_LIMIT, FRAME_OVERHEAD, File, Hash, Phase, Prefix, Result, Root, SLOT_BODY,
+    SLOT_BYTES, STRIDE, Slot, read,
 };
 use crate::engine::{data::MAX_CELLS, metadata::Header};
 
 pub(super) const BANK_BYTES: u64 = 128 * 1024 * 1024;
 const SIGNATURE: u64 = 0b101;
+const OPEN: u64 = 0b010;
+const SEALING: u64 = 0b011;
+const SEALED: u64 = 0b100;
 const MAX_COMMIT: u64 = (1 << 40) - 1;
 const ROW_MASK: u64 = (1 << 20) - 1;
 const _: () = assert!(MAX_CELLS as u64 <= ROW_MASK);
@@ -29,6 +32,7 @@ struct Envelope {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Layout {
+    pub(super) phase: Option<Phase>,
     pub(super) epoch: u64,
     pub(super) bank: Option<usize>,
     pub(super) checkpoint_rows: u64,
@@ -37,9 +41,12 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn initial(header: &[u8]) -> Self {
-        let compactable = Header::decode(header, true).is_ok_and(|h| h.compactable());
+        let Ok(profile) = Header::decode(header, true) else {
+            return Self::legacy(0);
+        };
         Self {
-            bank: compactable.then_some(0),
+            bank: profile.compactable().then_some(0),
+            phase: profile.sealable().then_some(Phase::Open),
             ..Self::legacy(0)
         }
     }
@@ -47,6 +54,7 @@ impl Layout {
     pub(super) fn legacy(epoch: u64) -> Self {
         Self {
             epoch,
+            phase: None,
             bank: None,
             checkpoint_rows: 0,
             base_generation: 0,
@@ -88,7 +96,13 @@ impl Layout {
 
     pub(super) fn slot(self, root: Root, header: Hash) -> [u8; SLOT_BYTES] {
         let required = self.bank.map_or(0, |bank| {
-            SIGNATURE << 61
+            let signature = match self.phase {
+                None => SIGNATURE,
+                Some(Phase::Open) => OPEN,
+                Some(Phase::Sealing) => SEALING,
+                Some(Phase::Sealed) => SEALED,
+            };
+            signature << 61
                 | (bank as u64) << 60
                 | self.checkpoint_rows << 40
                 | root.prefix.generation
@@ -109,11 +123,15 @@ impl Layout {
         bytes
     }
 
-    fn decode(record: &Envelope, initial: Prefix) -> Result<(Self, u64)> {
+    fn decode(record: &Envelope, initial: Prefix, sealable: bool) -> Result<(Self, u64)> {
         let required = record.required.get();
-        if required >> 61 != SIGNATURE {
-            return Err(Error::Unsupported);
-        }
+        let phase = match (sealable, required >> 61) {
+            (false, SIGNATURE) => None,
+            (true, OPEN) => Some(Phase::Open),
+            (true, SEALING) => Some(Phase::Sealing),
+            (true, SEALED) => Some(Phase::Sealed),
+            _ => return Err(Error::Unsupported),
+        };
         let epoch = record.generation.get();
         let generation = required & MAX_COMMIT;
         let checkpoint_rows = (required >> 40) & ROW_MASK;
@@ -125,11 +143,20 @@ impl Layout {
             .ok_or(Error::Corrupt)?;
         let frames = overhead / FRAME_OVERHEAD;
         let base_generation = generation.checked_sub(frames).ok_or(Error::Corrupt)?;
+        let extra = epoch.checked_sub(generation).ok_or(Error::Corrupt)?;
+        let valid_phase = match phase {
+            None | Some(Phase::Open) => checkpoint_rows != 0 || extra == 0,
+            Some(Phase::Sealing) => extra > u64::from(checkpoint_rows != 0),
+            Some(Phase::Sealed) => extra >= 3 && frames == u64::from(generation != 0),
+        };
         if active > BANK_BYTES
             || !overhead.is_multiple_of(FRAME_OVERHEAD)
-            || epoch < generation
+            || !valid_phase
             || checkpoint_rows > MAX_CELLS as u64
-            || (checkpoint_rows == 0 && (epoch != generation || bank != 0 || base_generation != 0))
+            || (checkpoint_rows == 0
+                && (bank != 0
+                    || base_generation != 0
+                    || (phase == Some(Phase::Sealed) && generation != 0)))
             || (checkpoint_rows != 0
                 && (epoch == generation
                     || frames == 0
@@ -140,6 +167,7 @@ impl Layout {
         }
         Ok((
             Self {
+                phase,
                 epoch,
                 bank: Some(bank),
                 checkpoint_rows,
@@ -149,23 +177,45 @@ impl Layout {
         ))
     }
 
-    // Adjacent epochs are either an append, a bank switch, or the second
-    // publication of the exact same checkpoint.
-    fn validate_pair(self, root: Root, slots: &[Slot; 2]) -> Result<()> {
-        if let Slot::Valid(previous, old) = slots[1 - self.index()] {
-            let compatible = if root.prefix.generation == previous.prefix.generation {
-                self.checkpoint_rows == root.rows
-                    && self.checkpoint_rows != 0
-                    && (self.bank != old.bank || root == previous)
-            } else {
-                root.prefix.generation == previous.prefix.generation + 1
-                    && self.bank == old.bank
-                    && self.checkpoint_rows == old.checkpoint_rows
-                    && self.base_generation == old.base_generation
-            };
-            if old.epoch.checked_add(1) != Some(self.epoch) || !compatible {
-                return Err(Error::Corrupt);
+    // Closing freezes the current chain. Only the first sealed publication
+    // can move it to the other bank. Empty partitions keep their initial root.
+    fn follows(self, root: Root, old: Self, previous: Root) -> bool {
+        let same_generation = root.prefix.generation == previous.prefix.generation;
+        match (old.phase, self.phase) {
+            (Some(Phase::Open | Phase::Sealing), Some(Phase::Sealing))
+            | (Some(Phase::Sealed), Some(Phase::Sealed)) => {
+                root == previous
+                    && self
+                        == Self {
+                            epoch: self.epoch,
+                            phase: self.phase,
+                            ..old
+                        }
             }
+            (Some(Phase::Sealing), Some(Phase::Sealed)) => {
+                same_generation && (root.prefix.generation == 0 || self.bank != old.bank)
+            }
+            (None, None) | (Some(Phase::Open), Some(Phase::Open)) => {
+                if same_generation {
+                    self.checkpoint_rows == root.rows
+                        && self.checkpoint_rows != 0
+                        && (self.bank != old.bank || root == previous)
+                } else {
+                    root.prefix.generation == previous.prefix.generation + 1
+                        && self.bank == old.bank
+                        && self.checkpoint_rows == old.checkpoint_rows
+                        && self.base_generation == old.base_generation
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn validate_pair(self, root: Root, slots: &[Slot; 2]) -> Result<()> {
+        if let Slot::Valid(previous, old) = slots[1 - self.index()]
+            && (old.epoch.checked_add(1) != Some(self.epoch) || !self.follows(root, old, previous))
+        {
+            return Err(Error::Corrupt);
         }
         Ok(())
     }
@@ -178,7 +228,8 @@ impl Root {
         size: u64,
         header: &[u8],
     ) -> Result<(Self, Layout, [Slot; 2])> {
-        let compactable = Layout::initial(header).bank.is_some();
+        let profile = Layout::initial(header);
+        let compactable = profile.bank.is_some();
         let mut newest: Option<(Self, Layout, u64)> = None;
         let mut slots = [Slot::Empty; 2];
         for (index, status) in slots.iter_mut().enumerate() {
@@ -193,7 +244,7 @@ impl Root {
             let record: Envelope = zerocopy::transmute!(slot);
             let epoch = record.generation.get();
             let (layout, generation) = if compactable {
-                Layout::decode(&record, initial)?
+                Layout::decode(&record, initial, profile.phase.is_some())?
             } else {
                 (Layout::legacy(epoch), epoch)
             };

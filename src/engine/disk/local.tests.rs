@@ -44,6 +44,7 @@ fn invalid_sync_target_cannot_confirm_creation() -> Result<()> {
         directory: fs::File::from(OwnedFd::from(b)),
         read_only: false,
         mutation: Mutex::new(false),
+        fail_step: std::sync::atomic::AtomicUsize::new(0),
     };
     assert!(require_local(&backend.file).is_err());
     check_access(&backend.file, true)?;
@@ -148,6 +149,110 @@ fn failed_spare_write_or_truncation_fences_the_shared_descriptor() -> Result<()>
         drop(original);
         drop(file);
         assert_eq!(Local.open_file(&path, &profile)?.force_sync()?.durable, 1);
+    }
+    Ok(())
+}
+
+pub(super) fn interrupt_mutation(file: &LocalFile) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    file.fail_step
+        .try_update(Relaxed, Relaxed, |step| step.checked_sub(1))
+        == Ok(1)
+}
+
+#[test]
+fn every_sealing_failure_preserves_reads_and_reopens_a_complete_cutoff() -> Result<()> {
+    use crate::{
+        accelerators::FileFactory,
+        compaction::Control,
+        concurrency::Snapshots,
+        engine::{Local, Partition, tests::trades},
+        query::{Query, Reader},
+        write::{Batch, Writer},
+    };
+    let dir = tempfile::tempdir()?;
+    let mut profile = trades::options();
+    profile.enable_sealing()?;
+    let rows = [trades::trade(2, 20), trades::trade(3, 30)];
+    for step in 1..=14 {
+        let path = dir.path().join(format!("resume-{step}"));
+        let file = Local.create_file(&path, &profile)?;
+        for row in rows.iter().rev() {
+            file.accept(Batch::durable(vec![row.clone()]))?;
+        }
+        let query = Query::all(file.schema());
+        let earlier = file.snapshot()?;
+        file.state()?
+            .disk
+            .file
+            .fail_step
+            .store(step, std::sync::atomic::Ordering::Relaxed);
+        let result = file.seal(7);
+        if (5..=8).contains(&step) {
+            assert!(matches!(result, Err(Error::Io(_))));
+        } else {
+            assert!(matches!(result, Err(Error::UnknownOutcome)));
+        }
+        assert!(
+            file.accept(Batch::durable(vec![trades::trade(4, 40)]))
+                .is_err()
+        );
+        assert!(matches!(file.seal(7), Err(Error::UnknownOutcome)));
+        let now = file.snapshot()?;
+        for guard in [&earlier, &now] {
+            assert_eq!(file.read(guard, &query)?.collect::<Result<Vec<_>>>()?, rows);
+        }
+        drop(file);
+        if step == 12 {
+            let disk = super::super::Disk::open(&path, false)?;
+            disk.file
+                .fail_step
+                .store(1, std::sync::atomic::Ordering::Relaxed);
+            assert!(matches!(
+                Partition::seal_disk(disk, false),
+                Err(Error::Io(_))
+            ));
+        }
+        let report = Partition::seal_file(&path, false)?;
+        assert_eq!(report.through, 2);
+        let archive = Partition::open_sealed(&path, &profile)?;
+        assert_eq!(archive.report(), report);
+        assert_eq!(
+            archive
+                .read(&archive.snapshot()?, &query)?
+                .collect::<Result<Vec<_>>>()?,
+            rows
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_compaction_and_trimming_cannot_bypass_the_seal_barrier() -> Result<()> {
+    use crate::{
+        accelerators::FileFactory,
+        compaction::{Control, Policy},
+        engine::{Local, Partition, tests::trades},
+        write::{Batch, Writer},
+    };
+    let dir = tempfile::tempdir()?;
+    let mut profile = trades::options();
+    profile.enable_sealing()?;
+    for step in 1..=9 {
+        let path = dir.path().join(format!("maintenance-{step}"));
+        let file = Local.create_file(&path, &profile)?;
+        file.accept(Batch::durable(vec![trades::trade(2, 20)]))?;
+        file.compact(7, Policy::Manual)?;
+        file.state()?
+            .disk
+            .file
+            .fail_step
+            .store(step, std::sync::atomic::Ordering::Relaxed);
+        assert!(file.defragment(7).is_err());
+        assert!(matches!(file.seal(7), Err(Error::UnknownOutcome)));
+        drop(file);
+        assert_eq!(Partition::seal_file(&path, false)?.visible_rows, 1);
+        assert_eq!(Partition::open_sealed(&path, &profile)?.report().through, 1);
     }
     Ok(())
 }

@@ -15,7 +15,7 @@ use tempfile::tempdir;
 const ID: [u8; 16] = [42; 16];
 const EPOCH: u64 = 19_700_101;
 
-fn schema() -> Record {
+pub(super) fn schema() -> Record {
     let mut schema = options().schema;
     let mut clock = schema.fields[1].clone();
     clock.id = 7;
@@ -31,7 +31,7 @@ fn schema() -> Record {
     schema
 }
 
-fn row(ns: i64, revision: u64, price: i64) -> Row {
+pub(super) fn row(ns: i64, revision: u64, price: i64) -> Row {
     vec![
         Cell::U64(42),
         Cell::I64(price),
