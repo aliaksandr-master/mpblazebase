@@ -135,6 +135,8 @@ fn pinned_history_survives_two_bank_moves_and_late_keys() -> Result<()> {
     let opts = CompactionOptions::from_toml("[compaction]\npolicy='manual'\nfields_per_pass=1")?;
     let preview = file.rewrite(&opts, true)?;
     assert!(!preview.published);
+    assert_eq!(preview.source_epoch, before.generation());
+    assert_eq!(preview.input_groups, 3);
     assert_eq!(preview.retained_rows, 3);
     assert_eq!(preview.reserve_bytes, 128 * 1024 * 1024);
     assert!(preview.scratch_bytes >= 384 * preview.input_rows * 3);
@@ -155,7 +157,10 @@ fn pinned_history_survives_two_bank_moves_and_late_keys() -> Result<()> {
         row(7, 75, 2)
     );
     assert!(analysis(&file)?.contains("reserve_bytes=0 "));
-    assert_eq!(file.rewrite(&opts, true)?.reserve_bytes, 0);
+    let blocked = file.rewrite(&opts, true)?;
+    assert_eq!(blocked.source_epoch, current.generation());
+    assert_eq!(blocked.input_groups, 1);
+    assert_eq!(blocked.reserve_bytes, 0);
     assert!(matches!(
         file.compact(7, Policy::Manual),
         Err(Error::Backpressure)
