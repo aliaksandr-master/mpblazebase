@@ -14,7 +14,11 @@ const NAME: &str = "mpblaze.toml";
 
 impl TableRoot {
     pub(in crate::engine) fn read_config(&self) -> Result<String> {
-        let file = descriptor(self.directory(), Path::new(NAME), OFlags::RDONLY)?;
+        self.read_document(Path::new(NAME))
+    }
+
+    pub(in crate::engine) fn read_document(&self, name: &Path) -> Result<String> {
+        let file = descriptor(self.directory(), name, OFlags::RDONLY)?;
         let metadata = file.metadata()?;
         // An open descriptor can have zero links after an atomic replacement.
         if !metadata.is_file() || metadata.nlink() > 1 || metadata.len() > LIMIT as u64 {

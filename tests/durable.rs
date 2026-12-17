@@ -3,6 +3,7 @@ mod compaction;
 mod compression;
 mod ingestion;
 mod mutations;
+mod named;
 mod parallel;
 mod paths;
 mod replacement;

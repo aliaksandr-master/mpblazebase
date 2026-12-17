@@ -22,12 +22,14 @@ pub enum Expr {
 }
 
 /// View evaluation policy.
+#[derive(Clone)]
 pub enum UpdateMode {
     Synchronous,
     Asynchronous,
 }
 
 /// A named view definition.
+#[derive(Clone)]
 pub struct Definition {
     pub name: String,
     pub expressions: Vec<Expr>,
@@ -47,12 +49,14 @@ pub trait Functions {
 }
 
 /// Named view parameter.
+#[derive(Clone)]
 pub struct Parameter {
     pub name: String,
     pub data_type: super::schema::DataType,
 }
 
 /// Typed view plan including grouping.
+#[derive(Clone)]
 pub struct Plan {
     pub definition: Definition,
     pub parameters: Vec<Parameter>,

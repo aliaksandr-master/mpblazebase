@@ -241,6 +241,17 @@ pub struct Rows {
     remaining: std::ops::Range<usize>,
 }
 
+impl Rows {
+    // The selective reader already owns fully decoded rows. IntoIter can
+    // transfer the original allocation without constructing a second list.
+    pub(super) fn materialize(self) -> Result<Vec<Row>> {
+        match self.data {
+            Collected::General(rows) => Ok(rows.collect()),
+            Collected::Fixed(_) => self.collect(),
+        }
+    }
+}
+
 impl Iterator for Rows {
     type Item = Result<Row>;
 
