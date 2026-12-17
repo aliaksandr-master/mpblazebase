@@ -11,6 +11,8 @@ use crate::{
 };
 use std::collections::{BTreeMap, btree_map::Entry};
 
+mod saved;
+
 const MAX_GROUPS: usize = 65_536;
 const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -23,6 +25,7 @@ enum Key {
 struct Dimension {
     column: usize,
     interval: Option<i64>,
+    unsigned: bool,
 }
 
 struct Reduction {
@@ -40,8 +43,8 @@ fn column(projection: &[u32], id: u32) -> Result<usize> {
 
 impl Dimension {
     fn bind(expr: &Expr, projection: &[u32], interval: u64) -> Result<Self> {
-        let (id, interval) = match expr {
-            Expr::Field { id, .. } if interval == 0 => (*id, None),
+        let (id, interval, unsigned) = match expr {
+            Expr::Field { id, data_type } if interval == 0 => (*id, None, data_type.name == "u64"),
             Expr::Call { function, args, .. } if function == "time_bucket" && interval > 0 => {
                 let Some(Expr::Field { id, .. }) = args.first() else {
                     return Err(Error::ContractMismatch);
@@ -49,6 +52,7 @@ impl Dimension {
                 (
                     *id,
                     Some(i64::try_from(interval).map_err(|_| Error::ContractMismatch)?),
+                    false,
                 )
             }
             _ => return Err(Error::ContractMismatch),
@@ -56,6 +60,7 @@ impl Dimension {
         Ok(Self {
             column: column(projection, id)?,
             interval,
+            unsigned,
         })
     }
 
@@ -120,12 +125,14 @@ impl Reduction {
 
 type States = BTreeMap<Vec<Key>, Vec<State>>;
 
-pub(super) struct Groups {
+pub(in crate::engine::named) struct Groups {
     dimensions: Vec<Dimension>,
     reductions: Vec<Reduction>,
     key: Vec<Key>,
     pending: States,
     totals: States,
+    // Only track() allocates ledger entries. Ordinary reads use push().
+    ids: BTreeMap<Vec<Key>, u32>,
     limit: usize,
     bytes_per_group: usize,
     peak: usize,
@@ -137,7 +144,11 @@ fn initial(reductions: &[Reduction]) -> Vec<State> {
 }
 
 impl Groups {
-    pub(super) fn new(plan: &Plan, projection: &[u32], intervals: &[u64]) -> Result<Self> {
+    pub(in crate::engine::named) fn new(
+        plan: &Plan,
+        projection: &[u32],
+        intervals: &[u64],
+    ) -> Result<Self> {
         if plan.group_by.len() != intervals.len() {
             return Err(Error::ContractMismatch);
         }
@@ -166,6 +177,7 @@ impl Groups {
             key: Vec::with_capacity(intervals.len()),
             pending: States::new(),
             totals: States::new(),
+            ids: BTreeMap::new(),
             limit,
             bytes_per_group,
             peak: 0,
@@ -173,7 +185,7 @@ impl Groups {
         })
     }
 
-    pub(super) fn push(&mut self, row: &[Cell], ordinal: u64) -> Result<()> {
+    pub(in crate::engine::named) fn push(&mut self, row: &[Cell], ordinal: u64) -> Result<()> {
         self.key.clear();
         for dimension in &self.dimensions {
             self.key.push(dimension.key(row)?);
@@ -228,7 +240,7 @@ impl Groups {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<(Vec<Row>, usize, usize)> {
+    pub(in crate::engine::named) fn finish(mut self) -> Result<(Vec<Row>, usize, usize)> {
         if self.dimensions.is_empty() && self.pending.is_empty() && self.totals.is_empty() {
             self.pending.insert(Vec::new(), initial(&self.reductions));
         }

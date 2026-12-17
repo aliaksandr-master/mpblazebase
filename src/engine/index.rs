@@ -258,6 +258,7 @@ impl Catalog {
             frames,
             touched: HashSet::new(),
             reads: 0,
+            page_bytes: 0,
         }
     }
 }
@@ -268,6 +269,7 @@ pub(super) struct Projector<'a> {
     frames: Frames,
     touched: HashSet<usize>,
     reads: usize,
+    pub(super) page_bytes: u64,
 }
 
 // One page failure can affect many requests. Preserve the OS code when
@@ -308,6 +310,7 @@ impl Projector<'_> {
                 let page = &self.catalog.pages[base + field];
                 self.touched.insert(base + field);
                 self.reads += 1;
+                self.page_bytes += page.block.length;
                 let cells = self
                     .frames
                     .read_page(&page.block)

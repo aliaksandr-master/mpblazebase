@@ -9,6 +9,7 @@ mod local;
 pub(super) mod projection;
 mod rewrite;
 mod roots;
+pub(super) mod saved;
 pub(super) use frames::Frames;
 pub(super) use local::LocalFile;
 pub use local::{LocalFs, TableRoot};

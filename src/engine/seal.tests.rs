@@ -204,7 +204,7 @@ fn poisoning_an_owner_fails_closed_across_archive_operations() -> Result<()> {
     });
     drop(drain);
     assert!(matches!(
-        file.publish_archive(&snapshot, output, false),
+        file.publish_archive(&snapshot, output, false, None),
         Err(Error::UnknownOutcome)
     ));
     assert!(matches!(file.drain(), Err(Error::UnknownOutcome)));
@@ -226,13 +226,13 @@ fn a_stale_or_oversized_candidate_does_not_close_admission() -> Result<()> {
     let mut oversized = archive::build(&file, &snap)?;
     oversized.rows = data::MAX_CELLS + 1;
     assert!(matches!(
-        file.publish_archive(&snap, oversized, true),
+        file.publish_archive(&snap, oversized, true, None),
         Err(Error::Backpressure)
     ));
     let stale = archive::build(&file, &snap)?;
     file.accept(Batch::durable(vec![trades::trade(4, 50)]))?;
     assert!(matches!(
-        file.publish_archive(&snap, stale, true),
+        file.publish_archive(&snap, stale, true, None),
         Err(Error::Conflict)
     ));
     file.flush()
@@ -258,7 +258,7 @@ fn invalid_candidates_are_never_published_and_can_be_rebuilt() -> Result<()> {
         }
         let drain = file.drain()?;
         assert!(matches!(
-            file.publish_archive(&snap, output, false),
+            file.publish_archive(&snap, output, false, None),
             Err(Error::Corrupt)
         ));
         drop(drain);

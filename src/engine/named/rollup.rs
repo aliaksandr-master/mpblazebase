@@ -11,7 +11,7 @@ use std::num::NonZeroUsize;
 
 mod groups;
 
-use groups::Groups;
+pub(super) use groups::Groups;
 
 /// Work performed for one snapshot and one set of parameters.
 #[derive(Debug, Default, Clone, Copy)]

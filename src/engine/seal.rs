@@ -69,6 +69,12 @@ pub struct SealedFile {
 }
 
 impl SealedFile {
+    /// Borrow the verified, read-only partition for queries and named views.
+    #[must_use]
+    pub const fn partition(&self) -> &Partition {
+        &self.file
+    }
+
     // All read-only opens of a sealed file verify its logical contents.
     pub(super) fn verified(file: Partition) -> Result<Self> {
         let report = {
@@ -147,6 +153,8 @@ impl Drop for Drain<'_> {
     }
 }
 
+type BeforeSeal<'a> = &'a mut dyn FnMut(&mut State) -> Result<()>;
+
 impl State {
     fn seal_owner(&self) -> Result<()> {
         match self.access {
@@ -215,6 +223,15 @@ impl Partition {
     }
 
     pub(super) fn finalize(&self, id: PartitionId, dry_run: bool) -> Result<SealReport> {
+        self.finalize_with(id, dry_run, None)
+    }
+
+    pub(super) fn finalize_with(
+        &self,
+        id: PartitionId,
+        dry_run: bool,
+        save: Option<BeforeSeal<'_>>,
+    ) -> Result<SealReport> {
         if !self.header.sealable() {
             return Err(Error::Unsupported);
         }
@@ -223,6 +240,9 @@ impl Partition {
         }
         let _job = self.rewrite.try_lock().map_err(|_| Error::Conflict)?;
         if self.state()?.disk.phase() == Phase::Sealed {
+            if save.is_some() {
+                return Err(Error::Sealed);
+            }
             if !dry_run {
                 self.state()?.seal_owner()?;
             }
@@ -233,7 +253,7 @@ impl Partition {
         let source = self.state()?.disk.read_view();
         verify(&source, &self.header)?;
         let output = archive::build(self, &before)?;
-        self.publish_archive(&before, output, dry_run)
+        self.publish_archive(&before, output, dry_run, save)
     }
 
     fn publish_archive(
@@ -241,6 +261,7 @@ impl Partition {
         before: &Guard<'_>,
         output: archive::Output,
         dry_run: bool,
+        save: Option<BeforeSeal<'_>>,
     ) -> Result<SealReport> {
         if output.rows > data::MAX_CELLS || output.payload.len() > data::MAX_BYTES {
             return Err(Error::Backpressure);
@@ -261,6 +282,10 @@ impl Partition {
                 return Ok(report);
             }
             state.seal_owner()?;
+            state.persist_owned(|disk| disk.discard_pending())?;
+            if let Some(save) = save {
+                save(&mut state)?;
+            }
             state.persist_owned(Disk::begin_seal)?;
             let prepared = state.disk.prepare_seal(&output.payload, output.rows)?;
             let view = state.disk.prepared_view(&prepared)?;

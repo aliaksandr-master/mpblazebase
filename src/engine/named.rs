@@ -18,8 +18,10 @@ mod binding;
 mod compiler;
 mod emit;
 mod fingerprint;
+mod ledger;
 mod parser;
 mod rollup;
+mod saved;
 mod syntax;
 mod typed;
 
@@ -27,6 +29,7 @@ pub use artifact::ViewArtifact;
 pub use binding::{ViewFunctions, ViewValue};
 pub use compiler::ViewCompiler;
 pub use rollup::{AggregateReport, AggregateStats};
+pub use saved::{RefreshReport, SavedReport, SavedView};
 
 struct Generation {
     number: u64,

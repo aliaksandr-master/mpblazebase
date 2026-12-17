@@ -3,6 +3,7 @@ mod common;
 mod compaction;
 mod compression;
 mod ingestion;
+mod materialized;
 mod mutations;
 mod named;
 mod parallel;

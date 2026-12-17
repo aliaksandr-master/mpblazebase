@@ -39,8 +39,8 @@ pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use maintenance::{CompactionOptions, CompactionReport};
 pub use named::{
-    AggregateReport, AggregateStats, ViewArtifact, ViewBinding, ViewCatalog, ViewCompiler,
-    ViewFunctions, ViewValue,
+    AggregateReport, AggregateStats, RefreshReport, SavedReport, SavedView, ViewArtifact,
+    ViewBinding, ViewCatalog, ViewCompiler, ViewFunctions, ViewValue,
 };
 pub use pipeline::ScanMetrics;
 pub use reduction::{Measure, Metric, Sample};
@@ -87,6 +87,7 @@ struct State {
     access: Access,
     compactable: bool,
     draining: bool,
+    saved_digest: Option<[u8; 32]>,
     sealed_index: Option<std::sync::Arc<scan::SnapshotCache>>,
     last_ingest: Option<IngestOrder>,
     maximum: Option<Row>,
@@ -271,6 +272,7 @@ impl Partition {
                 access,
                 compactable,
                 draining: false,
+                saved_digest: None,
                 sealed_index: None,
                 last_ingest: None,
                 maximum: None,
@@ -680,6 +682,18 @@ impl CommandControl for Inspector {
                 ),
             });
             if self.header.compactable()
+                && let Ok(Some(record)) = self.disk.saved()
+            {
+                report.push(Diagnostic {
+                    component: "materialization".into(),
+                    message: format!(
+                        "status=checksummed through={} payload_bytes={} seal={} coverage=unchecked",
+                        record.through,
+                        record.payload.len(),
+                        record.seal
+                    ),
+                });
+            } else if self.header.compactable()
                 && self.disk.phase() == disk::Phase::Open
                 && let Some(message) = projection::diagnostic(&file, &guard)
             {
