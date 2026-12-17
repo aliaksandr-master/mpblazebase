@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/migration.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.15.0](../stages/1.15.0.md) | Planned | Validate additive projections and require an explicit rebuild for incompatible contracts. |
+## Design and usage
 
 ### Add a nullable field
 
@@ -31,6 +27,11 @@ A compatible addition can stay virtual for older pages. A later compaction may m
 
 ## Implemented behavior
 
-None yet.
+Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-schema) on a dedicated local root. See the [example](../../clients/rust/examples/evolution.rs), [generation tests](../../tests/evolution/mod.rs) and [projection tests](../../src/engine/named/projected.tests.rs).
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.15.0](../stages/1.15.0.md) | Experimental | Migrate a nullable addition or rebuild an append-only key in a separate file. |
+
+
+Verified: local generation tests | Assumptions: cooperative local access | Check before sharing: storage qualification.

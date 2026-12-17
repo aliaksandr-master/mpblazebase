@@ -6,13 +6,15 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.15.0](../stages/1.15.0.md) | Planned | Coordinate contract changes with schema migration. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Enable qualified multi-process ownership explicitly. |
 
 ## Implemented behavior
 
+Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-schema) on a dedicated local root. See the [example](../../clients/rust/examples/evolution.rs), [generation tests](../../tests/evolution/mod.rs) and [projection tests](../../src/engine/named/projected.tests.rs).
+
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.15.0](../stages/1.15.0.md) | Experimental | Switch the settings and file of one UTC day as a unit. |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Generate a daily table contract, preserve optional hints and reload the request limit. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Configure queue limits and sync scheduling. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Declare replacement semantics explicitly for new contracts. |

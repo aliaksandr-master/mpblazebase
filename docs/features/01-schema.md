@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/schema.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.15.0](../stages/1.15.0.md) | Planned | Validate additive changes against the fields each reader needs. |
-
 ## Design and usage
 
 ### Define a record before creating a file
@@ -18,7 +12,7 @@ Pass the descriptor in [FileOptions](../../src/accelerators.rs) with the table I
 
 A schema assigns stable IDs, types, nullability and parameters to fields. Identity, partition routing and physical order are separate choices. A trade can use `(venue, trading_day, trade_id)` as its key when the day is part of its identity. Do not add a day to a globally unique identity merely to accelerate scans.
 
-The file contains a canonical schema descriptor. `schema_hash` covers the schema name, version and ordered field descriptors. `contract_hash` covers the append-only mode, key fields and ascending sort order. The [table configuration](12-configuration.md) binds both digests to the chosen routing field in a separate `route_hash`. See [migration](13-migration.md) for planned schema changes.
+The file contains a canonical schema descriptor. `schema_hash` covers the schema name, version and ordered field descriptors. `contract_hash` covers the append-only mode, key fields and ascending sort order. The [table configuration](12-configuration.md) binds both digests to the chosen routing field in a separate `route_hash`. See [migration](13-migration.md) for schema changes.
 
 At creation, validate every field and comparator before publishing a root. On reopen, compare the embedded descriptor with the requested one. In the strict profile, reject a mismatch even if the caller only wants a subset. See the [compatibility rules](../compatibility.md) for older programs.
 
@@ -36,8 +30,11 @@ A Rust derive can emit a static descriptor, key comparator and borrowed column a
 
 ## Implemented behavior
 
+Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-schema) on a dedicated local root. See the [example](../../clients/rust/examples/evolution.rs), [generation tests](../../tests/evolution/mod.rs) and [projection tests](../../src/engine/named/projected.tests.rs).
+
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.15.0](../stages/1.15.0.md) | Experimental | Validate a trailing nullable extension and preserve field IDs. |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Require an exact descriptor match when opening a single append-only file. |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Bind the daily route to a non-nullable timestamp field in the record key. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Opt in to a revision field and replacement order. |

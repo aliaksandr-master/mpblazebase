@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/maintenance.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.15.0](../stages/1.15.0.md) | Planned | Preview and verify migrations and rebuilds. |
-
 ## Design and usage
 
 ### Diagnose a file
@@ -40,8 +34,11 @@ Install signal handling only on request. The handler notifies a worker, which st
 
 ## Implemented behavior
 
+Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-schema) on a dedicated local root. See the [example](../../clients/rust/examples/evolution.rs), [generation tests](../../tests/evolution/mod.rs) and [projection tests](../../src/engine/named/projected.tests.rs).
+
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.15.0](../stages/1.15.0.md) | Experimental | Compare, preview and install day contracts. |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Inspect one file by path and check structural integrity without modifying it. |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Resolve a UTC day from the saved table configuration without opening a partition. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Ask the owner to sync and handle opt-in shutdown signals. |

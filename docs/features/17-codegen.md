@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/codegen.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.15.0](../stages/1.15.0.md) | Planned | Reuse a projected binding across a proven compatible addition. |
+## Design and usage
 
 ### Generate a typed entry point
 
@@ -36,8 +32,11 @@ Validate a projected schema fingerprint, table contract, normalized view and fun
 
 ## Implemented behavior
 
+Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-schema) on a dedicated local root. See the [example](../../clients/rust/examples/evolution.rs), [generation tests](../../tests/evolution/mod.rs) and [projection tests](../../src/engine/named/projected.tests.rs).
+
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.15.0](../stages/1.15.0.md) | Experimental | Reuse strict generated views through a checked projection. |
 | [1.13.0](../stages/1.13.0.md) | Experimental | Generate selected Rust row and aggregate functions and validate them before use. |
 
 The [compiler](../../src/engine/named/compiler.rs) selects ordinary and grouped definitions from a pinned catalog. [Generated Rust](../../src/engine/named/emit.rs) contains a typed plan, argument encoder and result decoder. The [runtime](../../src/engine/named/artifact.rs) checks the schema, function registry, plan and [typed signature](../../src/engine/named/typed.rs). The scanner and reducer are shared. Macro integration remains planned.

@@ -6,7 +6,9 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.14.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use [EvolvingDay](../../docs/user-guide.md#change-a-day-schema) for a dedicated UTC day. The [example](examples/evolution.rs) keeps the first snapshot alive while installing a new fee column.
+
+Use the [root Cargo package](../../Cargo.toml), version 1.15.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
