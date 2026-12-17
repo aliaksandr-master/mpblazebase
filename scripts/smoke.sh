@@ -7,7 +7,7 @@ flags=(--locked --offline --frozen)
 target=$(cargo metadata "${flags[@]}" --no-deps --format-version 1 | jq -er .target_directory)
 mkdir -p "$target"
 scratch=$(mktemp -d "$target/guide.XXXXXXXX")
-trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart}; rmdir "$scratch"' EXIT
+trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart,sealed.mpart}; rmdir "$scratch"' EXIT
 
 cargo build "${flags[@]}" --lib --bin mpblaze --example durable --message-format json >"$scratch/build.json"
 cargo build "${flags[@]}" --profile dist --bin mpblaze --example durable --message-format json >"$scratch/dist.json"
@@ -65,6 +65,8 @@ cargo run "${flags[@]}" --example ingestion -- create "$scratch/queued.mpart"
 cargo run "${flags[@]}" --example replacement -- create "$scratch/revisions.mpart"
 cargo run "${flags[@]}" --example mutations -- create "$scratch/mutations.mpart"
 cargo run "${flags[@]}" --example compaction -- create "$scratch/compact.mpart"
+cargo run "${flags[@]}" --example sealing -- create "$scratch/sealed.mpart"
+cargo run "${flags[@]}" --bin mpblaze -- verify "$scratch/sealed.mpart"
 cargo run "${flags[@]}" --bin mpblaze -- analyze "$scratch/compact.mpart"
 cargo run "${flags[@]}" --bin mpblaze -- compact "$scratch/compact.mpart" --dry-run
 cargo run "${flags[@]}" --bin mpblaze -- defragment "$scratch/compact.mpart"

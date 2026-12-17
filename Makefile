@@ -37,7 +37,8 @@ endif
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
 	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations \
-	example-compaction bench-compaction analyze compact optimize defragment
+	example-compaction bench-compaction analyze compact optimize defragment \
+	example-sealing bench-sealing seal verify-file
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -202,17 +203,27 @@ example-compaction: ## Rewrite duplicate rows and verify a pinned snapshot on a 
 bench-compaction: ## Measure foreground p99 during maintenance and rewrite amplification
 	cargo run $(LOCKED) --profile dist --example compaction -- bench
 
+example-sealing: ## Seal and verify a new FILE, preserving duplicates
+	cargo run $(LOCKED) --example sealing -- create "$$FILE"
+
+bench-sealing: ## Measure scanning before and after archive finalization
+	cargo run $(LOCKED) --profile dist --example sealing -- bench
+
+verify-file: ## Check the logical digest and structure of a sealed FILE
+	cargo run $(LOCKED) --bin mpblaze -- verify "$$FILE"
+
 analyze: ## Report address space and reusable capacity for FILE
 	cargo run $(LOCKED) --bin mpblaze -- analyze "$$FILE"
 
 compact: ## Preview compaction of FILE, set APPLY=1 to publish
 optimize: ## Preview a rewrite of FILE, set APPLY=1 to publish
 defragment: ## Preview relocation to the lower bank of FILE, set APPLY=1 to publish
-compact optimize defragment:
+seal: ## Preview finalization of FILE, set APPLY=1 to close admission permanently
+compact optimize defragment seal:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
 	@bash scripts/release.sh clean && \

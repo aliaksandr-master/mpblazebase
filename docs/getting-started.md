@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.7.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.8.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -100,7 +100,7 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.7.0"
+mpblaze-base = "=1.8.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
@@ -171,6 +171,7 @@ For later runs, replace `Local.create_file(path, &options)?` with `Local.open_fi
 - [Write typed columns](user-guide.md#write-rows-or-columns) to avoid constructing one vector per input row.
 - [Choose a read path](user-guide.md#choose-a-read-path) based on input order, memory and when you can handle errors.
 - [Compact an active partition](user-guide.md#compact-a-partition) using a separate file. Run `make example-compaction FILE=history.mpart` and then `make analyze FILE=history.mpart`. Expect three physical inputs and two retained keys in the example.
+- [Seal a new partition](user-guide.md#seal-a-partition) using `make example-sealing FILE=archive.mpart`. Run `make verify-file FILE=archive.mpart` and look for `visible_rows=2` and `verified=true`.
 - [Diagnose an error](user-guide.md#troubleshooting) before retrying a failed write.
 
 Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.

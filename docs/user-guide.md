@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.7.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.8.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.7.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.8.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -161,6 +161,29 @@ max_amplification_milli = 128000
 The four limits shown are defaults. Omit `fields_per_pass` to gather all fields together. A concurrent commit can cause `Conflict`. Retry on a fresh snapshot. `Backpressure` can indicate an exhausted budget, a pinned bank or the [profile limits](stages/1.7.0.md#compatibility-and-limits). After `UnknownOutcome`, reopen and verify before resuming.
 
 Compaction preserves visible values and logical version tokens. It discards superseded values, so mutation coverage describes the remaining physical groups. The checkpoint watermark conservatively includes the last covered commit. Keep a separate history if you need every change.
+
+## Seal a partition
+
+Use `FileOptions::enable_sealing()` before creating a new raw append-only or mutable partition. This reserves MPS1 and enables compaction. Pass the same options on reopen. A previously created MPC1 file cannot acquire the seal capability. The [Rust example](../clients/rust/examples/sealing.rs) creates, closes and verifies a new archive.
+
+To finalize an existing MPS1 file, stop its owner and preview the count and digest first. **Applying a seal permanently stops writes to that partition.**
+
+```sh
+make inspect FILE=history.mpart
+make seal FILE=history.mpart
+make seal FILE=history.mpart APPLY=1
+make verify-file FILE=history.mpart
+```
+
+Make previews by default. Direct CLI use requires `mpblaze seal history.mpart --dry-run` to preview. The `inspect` command reads the manifest and reports `verified=false`. Both `verify` and `check` recompute the logical hash on a sealed partition. Compare with the digest saved by your application. A digest stored in the same file cannot prove authenticity.
+
+On a live strict owner, import `mpblaze_base::compaction::Control` and call `file.seal(partition_id)?`. Admission stops under the writer lock. Every accepted ticket is already durable. An earlier snapshot remains readable. Release older snapshots holding the spare bank if you receive `Backpressure`. A second maintenance job gets `Conflict`. Direct late writes return `Sealed`.
+
+After a failed or uncertain seal, drop the owner and inspect the file. On `OPEN`, reconcile the last durable ticket before retrying. On `SEALING`, retry `make seal FILE=history.mpart APPLY=1` to complete the transition. On `SEALED`, verify the digest and both recovery slots. Investigate corruption or an incomplete pair before relying on the archive. There is no unseal command.
+
+`Partition::open_sealed(path, &options)` checks the manifest, frame chain, sorted order and logical digest before returning a `SealedFile`. Its `report()` contains the cutoff, visible count and digest. Snapshots reuse the verified index. Read-only `Local.open_file` also verifies a sealed generation. Budget for this full pass on open. The [format and measurements](stages/1.8.0.md) describe the space and latency costs.
+
+For daily data, generate settings with `Settings::daily` or `Settings::daily_versioned` and call `settings.enable_sealing()?` before `ArchiveTable::create(&settings)`. Open the day with `Table::open_partition`, seal it and drop the writer. Use `Table::sealed_partition` for verified reads. After restart use `ArchiveTable::open(&settings)`. Inspect each `RouteOutcome` separately. A late write to a sealed day can fail while a write to the next day succeeds.
 
 ## Compress column pages
 
