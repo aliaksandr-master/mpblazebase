@@ -1,110 +1,38 @@
-//! Validate all query operands before reading a snapshot.
+//! Validate query operands before reading a snapshot.
 use super::{
-    Collected, Cursor, Diagnostic, Guard, Order, Partition, Query, Record, Row, ScanHint, Usage,
-    data,
+    Collected, Cursor, Diagnostic, Guard, Order, Partition, Query, Record, Row, ScanHint, data,
 };
 use crate::{
-    Error, Key, Result,
+    Error, Result,
     engine::{
-        Cell, checkpoint,
-        delta::Mark,
-        expression::{KeyDecoder, Predicate, decode_key},
+        conditions,
+        expression::{Predicate, decode_key},
+        index::{Catalog, Projector},
         ordered::compare_keys,
+        projection,
+        ranking::OrderKey,
     },
-    mutation::Version,
 };
-use std::{
-    borrow::Cow,
-    cmp::Ordering,
-    collections::{BinaryHeap, HashMap, HashSet},
-};
+use std::{borrow::Cow, collections::HashSet};
 
-fn compare(row: &[Cell], identity: &[usize], bound: &[Cell]) -> Ordering {
-    identity
-        .iter()
-        .zip(bound)
-        .map(|(&i, b)| data::compare(&row[i], b))
-        .find(|c| !c.is_eq())
-        .unwrap_or(Ordering::Equal)
-}
+#[path = "full.rs"]
+mod full;
 
 #[derive(Default)]
-struct Winners {
-    points: HashMap<Key, (Version, Option<usize>)>,
-    ranges: Vec<(Row, Row, Version)>,
+struct Used {
+    name: Option<String>,
+    budget: Option<usize>,
+    top: bool,
 }
 
-impl Winners {
-    fn record(
-        &mut self,
-        codec: &KeyDecoder,
-        key: Row,
-        version: Version,
-        position: usize,
-        mark: Option<Mark>,
-    ) -> Result<()> {
-        let position = match mark {
-            Some(Mark::Range(end)) => {
-                match compare_keys(&key, &end) {
-                    Ordering::Greater => return Err(Error::Corrupt),
-                    Ordering::Less => self.ranges.push((key, end, version)),
-                    Ordering::Equal => (),
-                }
-                return Ok(());
-            }
-            Some(Mark::Delete) => None,
-            _ => Some(position),
-        };
-        let candidate = (version, position);
-        let best = self.points.entry(codec.encode(&key)?).or_insert(candidate);
-        if version > best.0 {
-            *best = candidate;
+impl Used {
+    fn accepts(&self, hint: &ScanHint) -> bool {
+        match hint {
+            ScanHint::TopN => self.top,
+            ScanHint::ConditionCache { max_bytes } => self.budget == Some(max_bytes.get()),
+            ScanHint::LightweightProjection { name } => self.name.as_ref() == Some(name),
+            _ => false,
         }
-        Ok(())
-    }
-
-    fn retain(mut self, rows: &mut Vec<Row>, identity: &[usize]) {
-        let mut visible = vec![false; rows.len()];
-        let winners = self
-            .points
-            .into_values()
-            .filter_map(|(v, pos)| pos.map(|pos| (v, pos)));
-        if self.ranges.is_empty() {
-            for (_, pos) in winners {
-                visible[pos] = true;
-            }
-        } else {
-            // Sweep only actual candidate keys. Expired lower-priority ranges
-            // can stay in the heap until they reach its head.
-            let mut candidates: Vec<_> = winners.collect();
-            candidates.sort_unstable_by(|&(_, a), &(_, b)| {
-                identity
-                    .iter()
-                    .map(|&i| data::compare(&rows[a][i], &rows[b][i]))
-                    .find(|c| !c.is_eq())
-                    .unwrap_or(Ordering::Equal)
-            });
-            self.ranges
-                .sort_unstable_by(|a, b| compare_keys(&a.0, &b.0));
-            let mut active = BinaryHeap::new();
-            let mut ranges = self.ranges.iter().enumerate().peekable();
-            for (version, pos) in candidates {
-                let at = |bound: &[Cell]| compare(&rows[pos], identity, bound);
-                while let Some((i, (_, _, v))) = ranges.next_if(|(_, range)| !at(&range.0).is_lt())
-                {
-                    active.push((*v, i));
-                }
-                while active
-                    .peek()
-                    .is_some_and(|&(_, i)| !at(&self.ranges[i].1).is_lt())
-                {
-                    active.pop();
-                }
-                visible[pos] = active.peek().is_none_or(|&(barrier, _)| version > barrier);
-            }
-        }
-        let mut mask = visible.into_iter();
-        rows.retain(|_| mask.next() == Some(true));
     }
 }
 
@@ -112,6 +40,7 @@ struct Plan {
     bounds: Option<(Row, Row)>,
     predicate: Option<Predicate>,
     fields: Vec<usize>,
+    order: Option<OrderKey>,
     reverse: bool,
     limit: usize,
 }
@@ -120,14 +49,16 @@ pub(super) struct Selection {
     pub(super) rows: Vec<Row>,
     mask: Option<Vec<bool>>,
     report: String,
+    used: Used,
     fields: Vec<usize>,
 }
 
 impl Plan {
     fn bind(schema: &Record, query: &Query) -> Result<Self> {
-        if matches!(query.order, Order::By(_)) {
-            return Err(Error::Unsupported);
-        }
+        let order = match &query.order {
+            Order::By(fields) => Some(OrderKey::bind(schema, fields)?),
+            _ => None,
+        };
         let map = data::field_indices(schema);
         let mut seen = HashSet::new();
         if query.projection.is_empty() || query.projection.iter().any(|id| !seen.insert(id)) {
@@ -157,141 +88,192 @@ impl Plan {
             bounds,
             predicate,
             fields,
+            order,
             reverse: matches!(query.order, Order::Descending),
             limit: query.limit.unwrap_or(usize::MAX),
         })
     }
 
-    fn indexed(self, file: &Partition, guard: &Guard<'_>, selection: bool) -> Result<Selection> {
-        let cold = guard.cache.index.get().is_none();
-        let catalog = file.catalog(guard)?;
-        let mut positions = match &self.bounds {
-            Some((a, b)) => catalog.interval(a, b),
-            None => catalog.by_sort.clone(),
-        };
-        if self.reverse {
+    fn positions(
+        &self,
+        file: &Partition,
+        guard: &Guard<'_>,
+        query: &Query,
+        hints: &[ScanHint],
+        catalog: &Catalog,
+        used: &mut Used,
+    ) -> Result<(Vec<usize>, &'static str)> {
+        let path = query.index.as_deref().or_else(|| {
+            hints.iter().find_map(|hint| match hint {
+                ScanHint::LightweightProjection { name } => Some(name.as_str()),
+                _ => None,
+            })
+        });
+        let range = self.bounds.as_ref().map(|(a, b)| catalog.interval(a, b));
+        let mut status = "off";
+        if let (Order::By(fields), Some(name)) = (&query.order, path)
+            && name != "pages"
+        {
+            let (cached, reason) = projection::lookup(file, guard, name, fields)?;
+            status = reason;
+            if let Some(ordered) = cached {
+                used.name = Some(name.to_owned());
+                let positions = if let Some(range) = range {
+                    let allowed: HashSet<_> = range.into_iter().collect();
+                    ordered
+                        .iter()
+                        .copied()
+                        .filter(|row| allowed.contains(row))
+                        .collect()
+                } else if self.predicate.is_none() {
+                    ordered[..self.limit.min(ordered.len())].to_vec()
+                } else {
+                    ordered.to_vec()
+                };
+                return Ok((positions, status));
+            }
+        }
+        let mut positions = range.unwrap_or_else(|| catalog.by_sort.clone());
+        if self.limit == 0 {
+            positions.clear();
+        } else if let Some(order) = &self.order {
+            let mut ranks = order.ranked(file, guard, &positions)?;
+            let compare = |a: &_, b: &_| order.compare(a, b);
+            if used.top && self.predicate.is_none() && self.limit < ranks.len() {
+                ranks.select_nth_unstable_by(self.limit, compare);
+                ranks.truncate(self.limit);
+            }
+            ranks.sort_unstable_by(compare);
+            positions.clear();
+            positions.extend(ranks.into_iter().map(|rank| rank.position));
+        } else if self.reverse {
             positions.reverse();
         }
-        let mut reader = catalog.reader(file.schema(), file.frames(guard)?);
-        if self.predicate.is_none() || self.limit == 0 {
+        Ok((positions, status))
+    }
+
+    fn filter(
+        &self,
+        guard: &Guard<'_>,
+        positions: &mut Vec<usize>,
+        reader: &mut Projector<'_>,
+        used: &Used,
+        selection: bool,
+    ) -> Result<(Option<Vec<bool>>, &'static str, usize)> {
+        let Some(predicate) = &self.predicate else {
             positions.truncate(self.limit);
+            return Ok((None, "off", 0));
+        };
+        if self.limit == 0 {
+            positions.clear();
+            return Ok((selection.then(Vec::new), "off", 0));
         }
-        let mut mask = None;
-        if let Some(predicate) = &self.predicate {
-            let inputs = reader.project(&positions, predicate.fields())?;
-            let mut remaining = self.limit;
-            let mut keep = Vec::with_capacity(inputs.len());
-            for input in inputs {
-                if remaining == 0 {
-                    break;
-                }
-                let matched = predicate.matches(&input);
-                remaining -= usize::from(matched);
-                keep.push(matched);
-            }
-            positions.truncate(keep.len());
-            if selection {
-                mask = Some(keep);
+        let mut load = |rows: &[usize]| -> Result<Vec<bool>> {
+            Ok(reader
+                .project(rows, predicate.fields())?
+                .iter()
+                .map(|input| predicate.matches(input))
+                .collect())
+        };
+        let (mut keep, cache) = if let Some(bytes) = used.budget {
+            conditions::evaluate(guard, predicate, positions, bytes, || load(positions))?
+        } else {
+            // The complete comparator bounds every later candidate, even
+            // when the first key ties. For a sparse filter read the entire
+            // suffix together so no page is fetched once per probe window.
+            let probe = if used.top {
+                self.limit.max(64).min(positions.len())
             } else {
-                let mut iter = keep.into_iter();
-                positions.retain(|_| iter.next() == Some(true));
+                positions.len()
+            };
+            let (prefix, suffix) = positions.split_at(probe);
+            let mut keep = load(prefix)?;
+            if !suffix.is_empty() && keep.iter().filter(|&&b| b).count() < self.limit {
+                keep.extend(load(suffix)?);
+            }
+            (keep, "off")
+        };
+        let evaluated = if matches!(cache, "hit" | "negative-hit") {
+            0
+        } else {
+            keep.len()
+        };
+        if self.limit < keep.len() {
+            let mut remaining = self.limit;
+            if let Some(last) = keep.iter().position(|&b| {
+                remaining -= usize::from(b);
+                remaining == 0
+            }) {
+                keep.truncate(last + 1);
             }
         }
+        positions.truncate(keep.len());
+        let mask = if selection {
+            Some(keep)
+        } else {
+            let mut iter = keep.into_iter();
+            positions.retain(|_| iter.next() == Some(true));
+            None
+        };
+        Ok((mask, cache, evaluated))
+    }
+
+    fn indexed(
+        self,
+        file: &Partition,
+        guard: &Guard<'_>,
+        query: &Query,
+        hints: &[ScanHint],
+    ) -> Result<Selection> {
+        let cold = guard.cache.index.get().is_none();
+        let catalog = file.catalog(guard)?;
+        let mut used = Used {
+            top: query.limit.is_some() && hints.iter().any(|hint| matches!(hint, ScanHint::TopN)),
+            budget: hints
+                .iter()
+                .filter_map(|hint| match hint {
+                    ScanHint::ConditionCache { max_bytes }
+                        if self.predicate.is_some() && self.limit != 0 =>
+                    {
+                        Some(max_bytes.get())
+                    }
+                    _ => None,
+                })
+                .min(),
+            name: None,
+        };
+        let (mut positions, projection) =
+            self.positions(file, guard, query, hints, catalog, &mut used)?;
+        let mut reader = catalog.reader(file.schema(), file.frames(guard)?);
+        let selection = hints
+            .iter()
+            .any(|hint| matches!(hint, ScanHint::SelectionVector));
+        let (mask, cache, evaluated) =
+            self.filter(guard, &mut positions, &mut reader, &used, selection)?;
         let rows = reader.project(&positions, &self.fields)?;
+        let qualified = mask
+            .as_ref()
+            .map_or(rows.len(), |bits| bits.iter().filter(|&&v| v).count());
+        let bound = if used.top && qualified == self.limit {
+            "complete"
+        } else {
+            "none"
+        };
+        let report = if self.order.is_some() || used.top || used.budget.is_some() {
+            format!(
+                "{} projection={projection} cache={cache} top_n={} bound={bound} evaluated={evaluated}",
+                reader.report(cold, true),
+                used.top
+            )
+        } else {
+            reader.report(cold, false)
+        };
         Ok(Selection {
             rows,
             mask,
-            report: reader.report(cold),
+            report,
             fields: self.fields,
-        })
-    }
-
-    // Deliberately independent of the catalog, including row order and filtering.
-    fn full(self, file: &Partition, guard: &Guard<'_>) -> Result<Selection> {
-        let schema = file.schema();
-        let map = data::field_indices(schema);
-        let identity: Vec<_> = schema.key_fields.iter().map(|id| map[id]).collect();
-        let revision = if let Some(id) = schema.revision_field {
-            Some((map[&id], KeyDecoder::new(schema)?))
-        } else {
-            None
-        };
-        let mut frames = file.frames(guard)?;
-        let mut usage = Usage::default();
-        let mut rows = Vec::new();
-        let mut winners = Winners::default();
-        let mut operations = Vec::new();
-        let mut stream = checkpoint::Stream::new(&frames);
-        while frames.advance()? {
-            operations.clear();
-            let (pages, marks, origins) = stream.next(
-                &file.header,
-                frames.payload(),
-                revision.as_ref().map(|_| &mut operations),
-            )?;
-            let flat = crate::engine::grouped::flat(schema, pages)?;
-            let group = data::decode(schema, &flat)?;
-            usage = usage
-                .extend(schema.fields.len(), group.len(), frames.payload().len())
-                .map_err(|_| Error::Corrupt)?;
-            if let Some((field, codec)) = &revision {
-                let mut marks = marks.into_iter();
-                for (offset, row) in group.iter().enumerate() {
-                    let Cell::U64(value) = row[*field] else {
-                        return Err(Error::Corrupt);
-                    };
-                    let key: Row = identity.iter().map(|&i| row[i].clone()).collect();
-                    let (commit_seq, op_index) = origins.get(offset).copied().unwrap_or((
-                        stream.commit,
-                        operations
-                            .get(offset)
-                            .copied()
-                            .unwrap_or(u32::try_from(offset).map_err(|_| Error::Corrupt)?),
-                    ));
-                    let version = Version {
-                        revision: value,
-                        commit_seq,
-                        op_index,
-                    };
-                    winners.record(codec, key, version, rows.len() + offset, marks.next())?;
-                }
-            }
-            rows.extend(group);
-        }
-        if usage != guard.usage {
-            return Err(Error::Corrupt);
-        }
-        if revision.is_some() {
-            winners.retain(&mut rows, &identity);
-        }
-        data::sort(schema, &mut rows);
-        if self.reverse {
-            rows.reverse();
-        }
-        let rows = rows
-            .into_iter()
-            .filter(|row| {
-                let compare = |bound: &[Cell]| compare(row, &identity, bound);
-                self.bounds
-                    .as_ref()
-                    .is_none_or(|(a, b)| !compare(a).is_lt() && compare(b).is_lt())
-                    && self.predicate.as_ref().is_none_or(|p| {
-                        let inputs: Row = p.fields().iter().map(|&i| row[i].clone()).collect();
-                        p.matches(&inputs)
-                    })
-            })
-            .take(self.limit)
-            .map(|row| self.fields.iter().map(|&i| row[i].clone()).collect())
-            .collect();
-        Ok(Selection {
-            rows,
-            mask: None,
-            report: format!(
-                "full scan groups={} columns_decoded={}",
-                stream.groups,
-                schema.fields.len()
-            ),
-            fields: self.fields,
+            used,
         })
     }
 }
@@ -306,13 +288,13 @@ impl Partition {
         &self,
         guard: &Guard<'_>,
         query: &Query,
-        selection: bool,
+        hints: &[ScanHint],
     ) -> Result<Selection> {
         let plan = Plan::bind(self.schema(), query)?;
         if query.index.as_deref() == Some("full") {
             plan.full(self, guard)
         } else {
-            plan.indexed(self, guard, selection)
+            plan.indexed(self, guard, query, hints)
         }
     }
 
@@ -322,8 +304,7 @@ impl Partition {
         query: &Query,
         hints: &[ScanHint],
     ) -> Result<Cursor<'a>> {
-        let selection = hints.iter().any(|h| matches!(h, ScanHint::SelectionVector));
-        let result = self.select(guard, query, selection)?;
+        let result = self.select(guard, query, hints)?;
         let mut projected = self.schema().clone();
         projected.fields = result
             .fields
@@ -335,7 +316,8 @@ impl Partition {
             message: result.report,
         }];
         for hint in hints {
-            if matches!(hint, ScanHint::SelectionVector) && result.mask.is_some()
+            if result.used.accepts(hint)
+                || matches!(hint, ScanHint::SelectionVector) && result.mask.is_some()
                 || matches!(hint, ScanHint::PageOffsetIndex)
                     && query.index.as_deref() != Some("full")
             {
@@ -348,6 +330,7 @@ impl Partition {
         }
         if let Some(name) = &query.index
             && !matches!(name.as_str(), "full" | "pages")
+            && result.used.name.as_ref() != Some(name)
         {
             diagnostics.push(Diagnostic {
                 component: "scan".into(),

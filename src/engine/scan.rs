@@ -58,6 +58,8 @@ pub(super) struct SnapshotCache {
     pub(super) ordered: AtomicBool,
     pub(super) index: OnceLock<super::index::Catalog>,
     pub(super) building: Mutex<()>,
+    pub(super) conditions: Mutex<super::conditions::Cache>,
+    pub(super) projection: Mutex<Option<super::projection::Verified>>,
 }
 
 impl Guard<'_> {
@@ -97,6 +99,8 @@ impl Snapshots for Partition {
                 epoch: state.disk.epoch(),
                 index: OnceLock::new(),
                 building: Mutex::new(()),
+                conditions: Mutex::default(),
+                projection: Mutex::default(),
                 ordered: AtomicBool::new(
                     state.usage.rows == 0 || self.schema().sort_key.is_empty(),
                 ),
@@ -271,7 +275,7 @@ impl Reader for Partition {
     fn read<'a>(&'a self, guard: &'a Guard<'a>, query: &Query) -> Result<Self::Rows<'a>> {
         self.check_guard(guard)?;
         if self.check_query(guard, query).is_err() {
-            let rows = self.select(guard, query, false)?.rows;
+            let rows = self.select(guard, query, &[])?.rows;
             return Ok(Rows {
                 remaining: 0..rows.len(),
                 data: Collected::General(rows.into_iter()),

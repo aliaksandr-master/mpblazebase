@@ -8,6 +8,7 @@ mod archive;
 mod buffered;
 mod changes;
 mod checkpoint;
+mod conditions;
 mod coverage;
 mod data;
 mod delta;
@@ -19,6 +20,8 @@ mod maintenance;
 mod metadata;
 mod ordered;
 mod pack;
+mod projection;
+mod ranking;
 mod scan;
 mod seal;
 mod streaming;
@@ -538,11 +541,16 @@ impl Capabilities for Partition {
             Capability::Uncompressed,
             Capability::PageOffsetIndex,
             Capability::SelectionVector,
+            Capability::ConditionCache,
+            Capability::TopN,
         ];
         if !self.schema().key_fields.is_empty() {
             supported.extend([Capability::PointGet, Capability::MultiGet]);
         }
         let state = self.state()?;
+        if self.header.compactable() && state.disk.phase() == disk::Phase::Open {
+            supported.push(Capability::LightweightProjection);
+        }
         if state.disk.phase() == disk::Phase::Sealed {
             supported.push(Capability::Sealed);
         }
@@ -631,8 +639,15 @@ impl CommandControl for Inspector {
         if matches!(command, Command::Check)
             && (self.header.compactable() || self.header.schema.revision_field.is_some())
         {
-            let frames = self.disk.frames(self.disk.prefix())?;
-            let catalog = index::Catalog::build(&self.header, usage, frames)?;
+            use crate::concurrency::Snapshots;
+            let file = Partition::new(
+                Header::decode(self.disk.header(), true)?,
+                self.disk.read_view(),
+                usage,
+                true,
+            );
+            let guard = file.snapshot()?;
+            let catalog = file.catalog(&guard)?;
             report.push(Diagnostic {
                 component: "visibility".into(),
                 message: format!(
@@ -641,6 +656,15 @@ impl CommandControl for Inspector {
                     catalog.by_sort.len()
                 ),
             });
+            if self.header.compactable()
+                && self.disk.phase() == disk::Phase::Open
+                && let Some(message) = projection::diagnostic(&file, &guard)
+            {
+                report.push(Diagnostic {
+                    component: "projection".into(),
+                    message,
+                });
+            }
         }
         report.extend(stats);
         Ok(report)

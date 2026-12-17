@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 #[path = "expression.tests.rs"]
 mod tests;
 
-fn ordered_kind(field: &Field) -> Result<Kind> {
+pub(super) fn ordered_kind(field: &Field) -> Result<Kind> {
     match Kind::parse(field)? {
         Kind::F32 | Kind::F64 => Err(Error::Unsupported),
         kind => Ok(kind),
@@ -59,6 +59,19 @@ fn variable<'a>(input: &mut &'a [u8], encoding: Encoding) -> Result<&'a [u8]> {
 
 macro_rules! scalars {
     ($($variant:ident $ty:ident $tag:literal,)+) => {
+        fn hash_literal(hash: &mut blake3::Hasher, cell: &Cell) {
+            let mut add = |tag: u8, bytes: &[u8]| {
+                hash.update(&[tag]).update(&bytes.len().to_le_bytes()).update(bytes);
+            };
+            match cell {
+                Cell::Null => add(0, &[]),
+                Cell::Bool(value) => add(Kind::Bool as u8, &[u8::from(*value)]),
+                $(Cell::$variant(value) => add($tag, &value.to_le_bytes()),)+
+                Cell::Binary(value) => add(Kind::Binary as u8, value),
+                Cell::Utf8(value) => add(Kind::Utf8 as u8, value.as_bytes()),
+            }
+        }
+
         fn write_cell(out: &mut Key, cell: &Cell) -> Result<()> {
             match cell {
                 Cell::Null => return Err(Error::ContractMismatch),
@@ -171,20 +184,43 @@ pub(super) fn decode_key(schema: &Record, bytes: &[u8]) -> Result<Row> {
 
 struct Comparison {
     slot: usize,
-    test: fn(Ordering) -> bool,
+    test: Operator,
     literal: Cell,
 }
 
-fn operator(name: &str) -> Result<fn(Ordering) -> bool> {
-    Ok(match name {
-        "eq" => Ordering::is_eq,
-        "ne" => Ordering::is_ne,
-        "gt" => Ordering::is_gt,
-        "ge" => Ordering::is_ge,
-        "lt" => Ordering::is_lt,
-        "le" => Ordering::is_le,
-        _ => return Err(Error::Unsupported),
-    })
+#[derive(Clone, Copy)]
+enum Operator {
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+}
+
+impl Operator {
+    fn parse(name: &str) -> Result<Self> {
+        Ok(match name {
+            "eq" => Self::Eq,
+            "ne" => Self::Ne,
+            "gt" => Self::Gt,
+            "ge" => Self::Ge,
+            "lt" => Self::Lt,
+            "le" => Self::Le,
+            _ => return Err(Error::Unsupported),
+        })
+    }
+
+    fn matches(self, order: Ordering) -> bool {
+        match self {
+            Self::Eq => order.is_eq(),
+            Self::Ne => order.is_ne(),
+            Self::Gt => order.is_gt(),
+            Self::Ge => order.is_ge(),
+            Self::Lt => order.is_lt(),
+            Self::Le => order.is_le(),
+        }
+    }
 }
 
 // Flatten conjunctions at bind time. No tree traversal or field lookup per row.
@@ -232,7 +268,7 @@ impl Predicate {
         let mut comparisons = Vec::new();
         let mut bytes = 0;
         visit(expr, 0, &mut |name, args| {
-            let test = operator(name)?;
+            let test = Operator::parse(name)?;
             let [
                 Expr::Field { id, data_type },
                 Expr::Literal {
@@ -279,11 +315,22 @@ impl Predicate {
         &self.fields
     }
 
+    /// Conjunctions are already flattened. Resolve each slot back to its
+    /// schema index, since different single-field filters all use slot zero.
+    pub(super) fn hash_into(&self, hash: &mut blake3::Hasher) {
+        hash.update(&self.comparisons.len().to_le_bytes());
+        for term in &self.comparisons {
+            hash.update(&self.fields[term.slot].to_le_bytes())
+                .update(&[term.test as u8]);
+            hash_literal(hash, &term.literal);
+        }
+    }
+
     /// The caller supplies exactly the validated cells selected by `fields()`.
     pub(super) fn matches(&self, row: &[Cell]) -> bool {
         self.comparisons.iter().all(|term| {
             let cell = &row[term.slot];
-            !matches!(cell, Cell::Null) && (term.test)(data::compare(cell, &term.literal))
+            !matches!(cell, Cell::Null) && term.test.matches(data::compare(cell, &term.literal))
         })
     }
 }

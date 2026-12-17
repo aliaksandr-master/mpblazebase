@@ -31,7 +31,7 @@ pub struct LocalFile {
     // an I/O failure before a concurrent writer can issue another syscall.
     mutation: Mutex<bool>,
     #[cfg(test)]
-    fail_step: std::sync::atomic::AtomicUsize,
+    pub(in crate::engine::disk) fail_step: std::sync::atomic::AtomicUsize,
 }
 
 fn directory(path: &Path) -> Result<fs::File> {

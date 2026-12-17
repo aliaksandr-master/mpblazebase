@@ -6,6 +6,7 @@ use crate::{Error, Result, maintenance::Diagnostic, storage::File};
 
 mod frames;
 mod local;
+pub(super) mod projection;
 mod rewrite;
 mod roots;
 pub(super) use frames::Frames;

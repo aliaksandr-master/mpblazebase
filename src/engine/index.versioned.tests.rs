@@ -268,3 +268,32 @@ fn grouped_pages_share_publication_and_operation_numbers() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn an_invalid_revision_cannot_supply_a_winner_or_alternate_order_token() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = Local.create_file(&dir.path().join("day"), &options())?;
+    file.accept(Batch::durable(vec![row(2, 80, 1), row(2, 90, 2)]))?;
+    for bad in [0, 1] {
+        let guard = file.snapshot()?;
+        let mut catalog = Catalog::build(&file.header, guard.usage, file.frames(&guard)?)?;
+        let revision = catalog.revision.ok_or(Error::Corrupt)?;
+        catalog.columns[revision][bad] = Cell::Null;
+        catalog.by_key = vec![0, 1];
+        assert!(matches!(catalog.resolve(), Err(Error::Corrupt)));
+        catalog.by_key = vec![bad];
+        catalog.by_sort = vec![bad];
+        guard.cache.index.set(catalog).map_err(|_| Error::Corrupt)?;
+        assert!(matches!(file.get(&guard, &key(2)), Err(Error::Corrupt)));
+        assert!(matches!(
+            file.multi_get(&guard, &[key(2)]),
+            Err(Error::Corrupt)
+        ));
+        let query = Query {
+            order: Order::By(file.schema().sort_key.clone()),
+            ..Query::all(file.schema())
+        };
+        assert!(matches!(file.read(&guard, &query), Err(Error::Corrupt)));
+    }
+    Ok(())
+}

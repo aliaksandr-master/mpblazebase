@@ -3,6 +3,7 @@ mod compaction;
 mod compression;
 mod ingestion;
 mod mutations;
+mod paths;
 mod replacement;
 mod routing;
 mod sealing;
@@ -32,15 +33,7 @@ fn read(file: &Partition) -> Result<Vec<Row>> {
     file.read(&snap, &Query::all(file.schema()))?.collect()
 }
 
-#[test]
-fn visibility_and_barriers() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("trades");
-    let descriptor = options();
-    let file = Local.create_file(&path, &descriptor)?;
-    assert_eq!(file.schema().schema_hash.len(), 32);
-    assert_eq!(file.schema().contract_hash.len(), 32);
-    assert_eq!(file.file_profile()?.format_major, 2);
+fn check_capabilities(file: &Partition) -> Result<()> {
     let supported = file.negotiate(&[
         Capability::ColumnarInsert,
         Capability::BatchScan,
@@ -54,6 +47,8 @@ fn visibility_and_barriers() -> Result<()> {
             Capability::Uncompressed,
             Capability::PageOffsetIndex,
             Capability::SelectionVector,
+            Capability::ConditionCache,
+            Capability::TopN,
             Capability::PointGet,
             Capability::MultiGet,
             Capability::ColumnarInsert,
@@ -66,6 +61,19 @@ fn visibility_and_barriers() -> Result<()> {
         file.negotiate(&[Capability::ConditionalMutations]),
         Err(Error::Unsupported)
     ));
+    Ok(())
+}
+
+#[test]
+fn visibility_and_barriers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("trades");
+    let descriptor = options();
+    let file = Local.create_file(&path, &descriptor)?;
+    assert_eq!(file.schema().schema_hash.len(), 32);
+    assert_eq!(file.schema().contract_hash.len(), 32);
+    assert_eq!(file.file_profile()?.format_major, 2);
+    check_capabilities(&file)?;
     assert_eq!(file.force_sync()?.durable_through, None);
     assert!(matches!(file.barrier(1), Err(Error::Conflict)));
     assert!(file.status(0).is_err());

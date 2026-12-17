@@ -334,13 +334,21 @@ impl Projector<'_> {
         Ok(result)
     }
 
-    pub(super) fn report(&self, cold: bool) -> String {
+    pub(super) fn report(&self, cold: bool, extended: bool) -> String {
         let width = self.catalog.columns.len();
         let groups: HashSet<_> = self.touched.iter().map(|i| i / width).collect();
         let columns: HashSet<_> = self.touched.iter().map(|i| i % width).collect();
         let skipped = self.catalog.pages.len() - self.touched.len();
+        let skipped_groups = if extended {
+            format!(
+                " groups_skipped={}",
+                self.catalog.pages.len() / width - groups.len()
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "index_build={cold} candidate_groups={} pages_read={} pages_skipped={skipped} columns_decoded={}",
+            "index_build={cold} candidate_groups={} pages_read={} pages_skipped={skipped} columns_decoded={}{skipped_groups}",
             groups.len(),
             self.reads,
             columns.len()
@@ -396,7 +404,7 @@ impl IndexedReader for Partition {
                 schema_hash: self.schema().schema_hash.clone(),
             },
             pages: catalog.pages.clone(),
-            projections: Vec::new(),
+            projections: super::projection::indexes(self, guard)?,
         })
     }
 }
