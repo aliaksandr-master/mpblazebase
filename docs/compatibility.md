@@ -35,6 +35,8 @@ The [1.9.0 price projection](stages/1.9.0.md#projection-format) is an optional c
 
 [1.10.0 scans](stages/1.10.0.md) use existing files without rewriting them. Requesting the [MPD1 dictionary profile](stages/1.10.0.md#dictionary-format) requires both readers and writers from 1.10.0 or later, even when individual pages fall back to raw. Omit `dictionary` to keep the previous MPG2 contract.
 
+[1.11.0 views](stages/1.11.0.md) are separate TOML documents. No partition bytes or daily settings change. A plan depends on its schema, contract, function versions and typed expressions. Unknown names fail before execution.
+
 Use a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.

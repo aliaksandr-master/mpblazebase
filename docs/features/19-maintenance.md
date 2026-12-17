@@ -71,4 +71,6 @@ partition=19700101 generation=1 path=1970/01/01.mpart storage=Positioned ignored
 
 `generation` belongs to `mpblaze.toml`. The final field lists quoted, escaped names from `[hints]`. The CLI loads the persisted settings, while `DailyTable::inspect_route` uses its handle's active configuration. Both resolve a path without creating the partition or checking its contents. Use `check FILE` to verify a file separately. The [route tests](../../tests/cli.rs) cover negative timestamps, overflow, hints and absent files.
 
+Use `mpblaze explain-view FILE VIEWS NAME` in [1.11.0](../stages/1.11.0.md) to validate all named definitions and print the selected plan's dependencies without scanning pages. See the [example](../../clients/rust/examples/views.rs) and [CLI tests](../../tests/cli.rs).
+
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

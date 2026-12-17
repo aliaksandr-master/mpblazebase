@@ -6,11 +6,8 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.11.0](../stages/1.11.0.md) | Planned | Load versioned view definitions. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Coordinate contract changes with schema migration. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Enable qualified multi-process ownership explicitly. |
-
-Versioned [views](15-views.md) and [schema migration](13-migration.md) are future extensions. The current reader rejects their sections as unknown requirements.
 
 ## Implemented behavior
 
@@ -20,6 +17,11 @@ Versioned [views](15-views.md) and [schema migration](13-migration.md) are futur
 | [1.4.0](../stages/1.4.0.md) | Experimental | Configure queue limits and sync scheduling. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Declare replacement semantics explicitly for new contracts. |
 | [1.7.0](../stages/1.7.0.md) | Experimental | Choose automatic or manual compaction. |
+| [1.11.0](../stages/1.11.0.md) | Experimental | Validate and atomically replace an in-memory catalog of named views. |
+
+Use a standalone [views document](15-views.md) alongside daily settings. Daily TOML still rejects inline views and [schema migration](13-migration.md) sections.
+
+Load a standalone document using `ViewCatalog::load` or `ViewCatalog::from_toml`. All definitions must pass before `reload` installs a higher generation. See the [example](../../clients/rust/examples/views.rs), [file and concurrency tests](../../tests/named/mod.rs) and [operating guide](../user-guide.md#named-views).
 
 The Rust owner parses a standalone [compaction policy](../user-guide.md#compact-a-partition) using `CompactionOptions::from_toml`. Daily routing settings remain separate. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
 
