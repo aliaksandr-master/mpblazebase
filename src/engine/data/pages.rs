@@ -6,6 +6,8 @@ use super::{
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, little_endian::U64};
 
+pub(in crate::engine) mod index;
+
 const HEADER: usize = 12;
 const ENTRY: usize = 9 + blake3::OUT_LEN;
 
@@ -21,6 +23,22 @@ fn count(n: usize) -> Result<[u8; 4]> {
     Ok(u32::try_from(n)
         .map_err(|_| Error::ContractMismatch)?
         .to_le_bytes())
+}
+
+fn header(rows: usize, columns: usize) -> Result<[u8; HEADER]> {
+    let mut bytes = [0; HEADER];
+    bytes[..4].copy_from_slice(b"MPG1");
+    bytes[4..8].copy_from_slice(&count(rows)?);
+    bytes[8..].copy_from_slice(&count(columns)?);
+    Ok(bytes)
+}
+
+fn descriptor(field: crate::schema::FieldId, kind: Kind, length: usize) -> Result<[u8; 9]> {
+    let mut bytes = [0; 9];
+    bytes[..4].copy_from_slice(&field.to_le_bytes());
+    bytes[4] = kind as u8;
+    bytes[5..].copy_from_slice(&count(length)?);
+    Ok(bytes)
 }
 
 fn append<const N: usize, T: IntoBytes + Immutable + Copy>(
@@ -181,9 +199,7 @@ pub(super) fn budget(schema: &Record, count: usize) -> Result<usize> {
 pub(super) fn encode(fragments: &[ColumnarBatch<'_>], rows: usize, size: usize) -> Result<Vec<u8>> {
     let columns = &fragments[0].columns;
     let mut out = Vec::with_capacity(size);
-    out.extend_from_slice(b"MPG1");
-    out.extend_from_slice(&count(rows)?);
-    out.extend_from_slice(&count(columns.len())?);
+    out.extend_from_slice(&header(rows, columns.len())?);
     out.resize(HEADER + ENTRY * columns.len(), 0);
     for (i, col) in columns.iter().enumerate() {
         let start = out.len();
@@ -211,9 +227,7 @@ pub(super) fn encode(fragments: &[ColumnarBatch<'_>], rows: usize, size: usize) 
         let (prefix, page) = out.split_at_mut(start);
         let (header, dir) = prefix.split_at_mut(HEADER);
         let entry = &mut dir[i * ENTRY..][..ENTRY];
-        entry[..4].copy_from_slice(&col.field.to_le_bytes());
-        entry[4] = kind as u8;
-        entry[5..9].copy_from_slice(&count(page.len())?);
+        entry[..9].copy_from_slice(&descriptor(col.field, kind, page.len())?);
         let digest = checksum(header, &entry[..9], page);
         entry[9..].copy_from_slice(digest.as_bytes());
     }

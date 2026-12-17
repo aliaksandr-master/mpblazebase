@@ -47,7 +47,7 @@ macro_rules! physical {
 
         #[derive(Clone, Copy, PartialEq, Eq)]
         #[repr(u8)]
-        enum Kind {
+        pub(super) enum Kind {
             Bool = 1,
             $($variant = $tag,)+
             Binary = 14,
@@ -63,7 +63,7 @@ macro_rules! physical {
         }
 
         impl Kind {
-            fn accepts(self, value: &Cell, nullable: bool) -> bool {
+            pub(super) fn accepts(self, value: &Cell, nullable: bool) -> bool {
                 match value {
                     Cell::Null => nullable,
                     Cell::Bool(_) => self == Self::Bool,
@@ -73,7 +73,7 @@ macro_rules! physical {
                 }
             }
 
-            fn parse(field: &Field) -> Result<Self> {
+            pub(super) fn parse(field: &Field) -> Result<Self> {
                 let ty = &field.data_type;
                 match (ty.name.as_str(), ty.parameters.as_slice()) {
                     ("bool", []) => Ok(Self::Bool),
@@ -138,7 +138,7 @@ macro_rules! physical {
             }
         }
 
-        fn cell(v: &Values<'_>, index: usize) -> Result<Cell> {
+        pub(super) fn cell(v: &Values<'_>, index: usize) -> Result<Cell> {
             Ok(match v {
                 Values::Bool(v) => Cell::Bool(v[index]),
                 $(Values::$variant(v) => Cell::$variant(v[index]),)+
@@ -149,7 +149,7 @@ macro_rules! physical {
             })
         }
 
-        fn compare(a: &Cell, b: &Cell) -> Ordering {
+        pub(super) fn compare(a: &Cell, b: &Cell) -> Ordering {
             match (a, b) {
                 (Cell::Null, Cell::Null) => Ordering::Equal,
                 (Cell::Null, _) => Ordering::Less,
@@ -163,10 +163,11 @@ macro_rules! physical {
         }
     };
 }
+pub(super) use numbers;
 numbers!(physical);
 
 mod fixed;
-mod pages;
+pub(super) mod pages;
 mod stream;
 pub(super) use fixed::Fixed;
 pub(super) use stream::FrameBatch;
@@ -219,7 +220,7 @@ pub(super) fn validate(schema: &Record) -> Result<()> {
     Ok(())
 }
 
-fn field_indices(schema: &Record) -> HashMap<FieldId, usize> {
+pub(super) fn field_indices(schema: &Record) -> HashMap<FieldId, usize> {
     schema
         .fields
         .iter()
@@ -260,7 +261,7 @@ fn check_shape(fields: usize, count: usize) -> Result<()> {
     Ok(())
 }
 
-fn present(mask: &[u8], i: usize) -> bool {
+pub(super) fn present(mask: &[u8], i: usize) -> bool {
     mask[i / 8] & (1 << (i % 8)) != 0
 }
 

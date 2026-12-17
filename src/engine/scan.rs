@@ -11,7 +11,14 @@ use crate::{
     query::{Order, Query, Reader, Versioned},
     schema::Record,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    borrow::Cow,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+mod select;
 
 pub(super) const BATCH_ROWS: usize = 1024;
 const _: () = assert!(BATCH_ROWS.is_multiple_of(8));
@@ -43,6 +50,8 @@ pub struct Guard<'a> {
     pub(super) prefix: Prefix,
     pub(super) usage: Usage,
     pub(super) ordered: AtomicBool,
+    pub(super) index: OnceLock<super::index::Catalog>,
+    pub(super) building: Mutex<()>,
 }
 
 impl Snapshot for Guard<'_> {
@@ -63,6 +72,8 @@ impl Snapshots for Partition {
         let state = self.state()?;
         Ok(Guard {
             owner: self,
+            index: OnceLock::new(),
+            building: Mutex::new(()),
             prefix: state.disk.prefix(),
             usage: state.usage,
             ordered: AtomicBool::new(state.usage.rows == 0 || self.schema().sort_key.is_empty()),
@@ -151,8 +162,14 @@ impl Partition {
         query: &Query,
         hints: &[ScanHint],
     ) -> Result<Cursor<'a>> {
+        self.check_guard(guard)?;
+        if self.check_query(guard, query).is_err() {
+            return self.select_cursor(guard, query, hints);
+        }
         Ok(Cursor {
-            schema: self.schema(),
+            schema: Cow::Borrowed(self.schema()),
+            selection: None,
+            selected: Vec::new(),
             data: self.collect(guard, query)?,
             buffer: None,
             diagnostics: hints
@@ -206,12 +223,19 @@ impl Reader for Partition {
     type Row = Row;
     type Rows<'a> = Rows;
 
-    fn get(&self, guard: &Guard<'_>, _key: &Key) -> Result<Option<Versioned<Row>>> {
-        self.check_guard(guard)?;
-        Err(Error::Unsupported)
+    fn get(&self, guard: &Guard<'_>, key: &Key) -> Result<Option<Versioned<Row>>> {
+        self.point(guard, key)
     }
 
     fn read<'a>(&'a self, guard: &'a Guard<'a>, query: &Query) -> Result<Self::Rows<'a>> {
+        self.check_guard(guard)?;
+        if self.check_query(guard, query).is_err() {
+            let rows = self.select(guard, query, false)?.rows;
+            return Ok(Rows {
+                remaining: 0..rows.len(),
+                data: Collected::General(rows.into_iter()),
+            });
+        }
         Ok(Rows {
             data: self.collect(guard, query)?,
             remaining: 0..guard.usage.rows,
@@ -221,14 +245,16 @@ impl Reader for Partition {
 
 /// Lending cursor. Batches remain valid until the next call.
 pub struct Cursor<'a> {
-    schema: &'a Record,
+    schema: Cow<'a, Record>,
+    selection: Option<std::vec::IntoIter<bool>>,
+    selected: Vec<u32>,
     data: Collected,
     buffer: Option<Buffer>,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl Cursor<'_> {
-    /// Optional execution hints ignored by this scalar scan.
+    /// Selective scan counters and any ignored execution hints.
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
@@ -245,9 +271,19 @@ impl BatchCursor for Cursor<'_> {
         if n == 0 {
             return Ok(None);
         }
-        let buffer = Buffer::new(self.schema, &rows.as_slice()[..n])?;
+        let buffer = Buffer::new(&self.schema, &rows.as_slice()[..n])?;
         rows.by_ref().take(n).for_each(drop);
-        Ok(Some(self.buffer.insert(buffer).batch()))
+        let mut batch = self.buffer.insert(buffer).batch();
+        if let Some(mask) = &mut self.selection {
+            self.selected.clear();
+            self.selected.extend(
+                (0_u32..)
+                    .zip(mask.take(n))
+                    .filter_map(|(i, keep)| keep.then_some(i)),
+            );
+            batch.selection = Some(&self.selected);
+        }
+        Ok(Some(batch))
     }
 }
 

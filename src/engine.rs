@@ -5,7 +5,10 @@
 
 mod data;
 mod disk;
+mod expression;
+mod index;
 mod metadata;
+mod ordered;
 mod scan;
 mod streaming;
 mod table;
@@ -20,7 +23,7 @@ use crate::{
     Error, Result, Ticket,
     accelerators::{
         Capabilities, Capability, ColumnarBatch, ColumnarWriter, FileFactory, FileOptions,
-        FileProfile, IngestOrder, InsertOptions, RetryPolicy, Values,
+        FileProfile, IngestOrder, InsertOptions, LayoutHint, RetryPolicy, Values,
     },
     commit::Progress,
     maintenance::{Command, CommandControl, Diagnostic, Mode},
@@ -29,6 +32,7 @@ use crate::{
 };
 use disk::Disk;
 use metadata::Header;
+use ordered::Submission;
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard},
@@ -49,6 +53,8 @@ struct State {
     disk: Disk,
     usage: Usage,
     access: Access,
+    last_ingest: Option<IngestOrder>,
+    maximum: Option<Row>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,11 +157,21 @@ fn inspect_usage(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usa
 }
 
 fn verify(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usage> {
+    checked_prefix(disk, header, |payload| {
+        data::validate_payload(&header.schema, payload)
+    })
+}
+
+fn checked_prefix(
+    disk: &Disk<impl disk::Backend>,
+    header: &Header,
+    mut validate: impl FnMut(&[u8]) -> Result<usize>,
+) -> Result<Usage> {
     let expected = inspect_usage(disk, header)?;
     let mut usage = Usage::default();
     disk.visit_prefix(disk.prefix(), |previous, payload| {
         disk.check_spare(previous, usage)?;
-        let rows = data::validate_payload(&header.schema, payload)?;
+        let rows = validate(payload)?;
         usage = usage
             .extend(header.schema.fields.len(), rows, payload.len())
             .map_err(|_| Error::Corrupt)?;
@@ -181,6 +197,8 @@ impl Partition {
                 disk,
                 usage,
                 access,
+                last_ingest: None,
+                maximum: None,
             }),
         }
     }
@@ -195,6 +213,16 @@ impl Partition {
         size: usize,
         encode: impl FnOnce() -> Result<Vec<u8>>,
     ) -> Result<Ticket> {
+        self.publish_with_order(rows, size, Submission::General, encode)
+    }
+
+    fn publish_with_order(
+        &self,
+        rows: usize,
+        size: usize,
+        submission: Submission,
+        encode: impl FnOnce() -> Result<Vec<u8>>,
+    ) -> Result<Ticket> {
         let width = self.schema().fields.len();
         // This check reserves nothing. Release the mutex before encoding and
         // hashing, then account against the latest root under the writer lock.
@@ -203,9 +231,21 @@ impl Partition {
         debug_assert_eq!(payload.len(), size);
         let mut state = self.state()?;
         let usage = state.admit(width, rows, payload.len())?;
+        let (order, maximum) = submission.check_boundary(&self.header, &mut state)?;
         state.persist(|disk| disk.append(&payload, rows))?;
         state.usage = usage;
+        state.last_ingest = Some(order);
+        state.maximum = maximum;
         Ok(state.disk.generation())
+    }
+
+    /// Path of the last successful publication on this handle. Row writes use
+    /// [`IngestOrder::General`]. A newly opened handle starts with `None`.
+    ///
+    /// # Errors
+    /// Returns [`Error::UnknownOutcome`] if the publication lock was poisoned.
+    pub fn last_ingest_order(&self) -> Result<Option<IngestOrder>> {
+        Ok(self.state()?.last_ingest)
     }
 
     /// The canonical, fingerprinted schema of this partition.
@@ -363,10 +403,12 @@ impl ColumnarWriter for Partition {
         options: &InsertOptions,
     ) -> Result<Ticket> {
         admitted(&batch)?;
-        if !matches!(options.order, IngestOrder::General)
-            || !matches!(options.retry, RetryPolicy::Disabled)
+        if !matches!(options.retry, RetryPolicy::Disabled)
             || options.reorder.is_some()
-            || !options.layout.is_empty()
+            || options
+                .layout
+                .iter()
+                .any(|hint| !matches!(hint, LayoutHint::PageOffsetIndex))
         {
             return Err(Error::Unsupported);
         }
@@ -374,7 +416,8 @@ impl ColumnarWriter for Partition {
         if let Some(binding) = self.route {
             binding.check_columns(&plan)?;
         }
-        self.publish(plan.rows, plan.size, || plan.encode())
+        let submission = Submission::validate(self.schema(), &plan, options.order)?;
+        self.publish_with_order(plan.rows, plan.size, submission, || plan.encode())
     }
 }
 
@@ -388,9 +431,17 @@ impl Capabilities for Partition {
             Capability::AppendOnly,
             Capability::BatchScan,
             Capability::Uncompressed,
+            Capability::PageOffsetIndex,
+            Capability::SelectionVector,
         ];
+        if !self.schema().key_fields.is_empty() {
+            supported.extend([Capability::PointGet, Capability::MultiGet]);
+        }
         if self.state()?.access == Access::Writer {
             supported.extend([Capability::ColumnarInsert, Capability::ForceSync]);
+            if !self.schema().sort_key.is_empty() {
+                supported.extend([Capability::Presorted, Capability::OrderedAppend]);
+            }
         }
         if required.iter().all(|feature| supported.contains(feature)) {
             Ok(supported)

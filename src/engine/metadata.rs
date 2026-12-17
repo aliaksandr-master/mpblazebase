@@ -67,7 +67,7 @@ impl Default for InsertOptions {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Header {
-    table_id: [u8; 16],
+    pub(super) table_id: [u8; 16],
     pub(super) partition: u64,
     pub(super) schema: Record,
     pub(super) profile: FileProfile,

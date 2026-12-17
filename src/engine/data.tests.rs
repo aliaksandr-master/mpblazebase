@@ -734,7 +734,7 @@ fn v1_fixture_uses_little_endian_and_checks_lengths_before_decoding() -> Result<
     Ok(())
 }
 
-fn schema(names: &[&str]) -> Record {
+pub(super) fn schema(names: &[&str]) -> Record {
     Record {
         name: "events".into(),
         version: 1,

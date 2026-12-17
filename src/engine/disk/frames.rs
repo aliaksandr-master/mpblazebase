@@ -10,6 +10,7 @@ const LENGTH: usize = size_of::<u64>();
 
 pub(in crate::engine) struct Frames<F = LocalFile> {
     file: Arc<F>,
+    data_start: u64,
     pinned: Prefix,
     current: Option<Prefix>,
     buffer: Vec<u8>,
@@ -21,6 +22,7 @@ impl<F: File> Frames<F> {
     pub(super) fn new(file: Arc<F>, initial: Prefix, pinned: Prefix) -> Self {
         Self {
             file,
+            data_start: initial.end,
             pinned,
             current: Some(initial),
             buffer: Vec::new(),
@@ -35,6 +37,24 @@ impl<F: File> Frames<F> {
 
     pub(in crate::engine) fn payload(&self) -> &[u8] {
         &self.buffer[self.payload.clone()]
+    }
+
+    pub(in crate::engine) fn next_payload(&mut self) -> Result<Option<(u64, &[u8])>> {
+        // A successful step has already checked the length word and full frame.
+        Ok(self
+            .step()?
+            .map(|previous| (previous.end + LENGTH as u64, self.payload())))
+    }
+
+    pub(in crate::engine) fn read_page(&self, block: &crate::layout::Block) -> Result<Vec<u8>> {
+        if block.length == 0 || block.offset.saturating_sub(self.data_start) < LENGTH as u64 {
+            return Err(Error::Corrupt);
+        }
+        // A page must leave room for at least the enclosing frame's digest.
+        let body = body_size(block.offset, block.length, FRAME_LIMIT, self.pinned.end)?;
+        let mut bytes = vec![0; body - size_of::<Hash>()];
+        read(self.file.as_ref(), block.offset, &mut bytes)?;
+        Ok(bytes)
     }
 
     // Return the preceding prefix for spare-root verification. Taking the

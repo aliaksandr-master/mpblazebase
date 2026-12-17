@@ -163,6 +163,7 @@ pub struct ColumnarBatch<'a> {
 }
 
 /// Checked against the physical sort key across all fragments in the batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IngestOrder {
     General,
     Presorted,
@@ -255,6 +256,7 @@ pub struct IndexScope {
 }
 
 /// Page location in a single run, validated before pruning or seeking.
+#[derive(Clone)]
 pub struct PageOffset {
     pub run: u64,
     pub field: FieldId,

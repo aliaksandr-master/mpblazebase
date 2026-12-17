@@ -1,5 +1,6 @@
 mod common;
 mod routing;
+mod selective;
 
 use common::{columns, options, trade};
 use mpblaze_base::{
@@ -45,12 +46,18 @@ fn visibility_and_barriers() -> Result<()> {
             Capability::AppendOnly,
             Capability::BatchScan,
             Capability::Uncompressed,
+            Capability::PageOffsetIndex,
+            Capability::SelectionVector,
+            Capability::PointGet,
+            Capability::MultiGet,
             Capability::ColumnarInsert,
-            Capability::ForceSync
+            Capability::ForceSync,
+            Capability::Presorted,
+            Capability::OrderedAppend,
         ]
     );
     assert!(matches!(
-        file.negotiate(&[Capability::PointGet]),
+        file.negotiate(&[Capability::ConditionalMutations]),
         Err(Error::Unsupported)
     ));
     assert_eq!(file.force_sync()?.durable_through, None);
@@ -265,8 +272,16 @@ fn invalid_input_leaves_the_previous_root_unchanged() -> Result<()> {
     for i in 0..4 {
         let mut settings = InsertOptions::default();
         match i {
-            0 => settings.order = IngestOrder::OrderedAppend,
-            1 => settings.layout.push(LayoutHint::PageOffsetIndex),
+            0 => {
+                settings.order = IngestOrder::OrderedAppend;
+                settings
+                    .layout
+                    .push(LayoutHint::SparseSerialization { field: 1 });
+            }
+            1 => settings.layout.push(LayoutHint::LightweightProjection {
+                name: "alternate".into(),
+                order: vec![],
+            }),
             2 => {
                 settings.retry = RetryPolicy::Deduplicate {
                     retention: Duration::ZERO,
@@ -323,9 +338,9 @@ fn foreign_guards_and_unavailable_queries() -> Result<()> {
     ));
     assert!(matches!(
         first.get(&guard, &vec![]),
-        Err(Error::Unsupported)
+        Err(Error::ContractMismatch)
     ));
-    for i in 0..6 {
+    for i in 0..5 {
         let mut q = Query::all(first.schema());
         match i {
             0 => {
@@ -334,13 +349,17 @@ fn foreign_guards_and_unavailable_queries() -> Result<()> {
                     end: vec![],
                 });
             }
-            1 => q.limit = Some(0),
-            2 => q.index = Some(String::new()),
-            3 => q.order = Order::Descending,
-            4 => q.filter = Some(Expr::Parameter("n".into())),
-            _ => q.projection = vec![2, 1],
+            1 => q.projection.clear(),
+            2 => q.order = Order::By(vec![]),
+            3 => q.filter = Some(Expr::Parameter("n".into())),
+            _ => q.projection = vec![2, 2],
         }
-        assert!(matches!(first.read(&guard, &q), Err(Error::Unsupported)));
+        let error = first.read(&guard, &q).unwrap_err();
+        if matches!(i, 2 | 3) {
+            assert!(matches!(error, Error::Unsupported));
+        } else {
+            assert!(matches!(error, Error::ContractMismatch));
+        }
     }
     Ok(())
 }

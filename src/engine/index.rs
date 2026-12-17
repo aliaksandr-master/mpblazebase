@@ -1,0 +1,387 @@
+//! A directory built once from the verified immutable prefix of a guard.
+use super::{
+    Cell, Guard, Partition, Row, Usage,
+    data::{
+        self,
+        pages::index::{describe, gather, page_bytes},
+    },
+    disk::Frames,
+    expression::{KeyDecoder, decode_key},
+};
+use crate::{
+    Error, Key, Result,
+    accelerators::{IndexScope, IndexedReader, LookupResult, MultiGet, PageOffset, ScanIndexes},
+    mutation::Version,
+    query::Versioned,
+    schema::Record,
+};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+};
+
+pub(super) struct Catalog {
+    pages: Vec<PageOffset>,
+    columns: Vec<Vec<Cell>>,
+    identity: Vec<usize>,
+    by_key: Vec<usize>,
+    pub(super) by_sort: Vec<usize>,
+    rank: Vec<usize>,
+}
+
+fn permutation(columns: &[Vec<Cell>], fields: &[usize], count: usize) -> Vec<usize> {
+    let compare = |&a: &usize, &b: &usize| {
+        fields
+            .iter()
+            .map(|&i| data::compare(&columns[i][a], &columns[i][b]))
+            .find(|c| !c.is_eq())
+            .unwrap_or(Ordering::Equal)
+    };
+    let mut order: Vec<_> = (0..count).collect();
+    if !order.is_sorted_by(|a, b| !compare(a, b).is_gt()) {
+        order.sort_by(compare);
+    }
+    order
+}
+
+impl Catalog {
+    fn build(schema: &Record, expected: Usage, mut frames: Frames) -> Result<Self> {
+        let map = data::field_indices(schema);
+        let identity: Vec<_> = schema.key_fields.iter().map(|f| map[f]).collect();
+        let sort = data::sort_indices(schema);
+        let width = schema.fields.len();
+        let mut columns = vec![Vec::new(); width];
+        let mut pages = Vec::new();
+        let mut usage = Usage::default();
+        let mut run = 0;
+        while let Some((offset, payload)) = frames.next_payload()? {
+            run += 1;
+            let group = describe(schema, payload, offset, run, usage.rows as u64)?;
+            let n = group[0].rows.get() as usize;
+            usage = usage
+                .extend(width, n, payload.len())
+                .map_err(|_| Error::Corrupt)?;
+            if usage.rows > expected.rows {
+                return Err(Error::Corrupt);
+            }
+            let positions: Vec<_> = (0..n).collect();
+            for &i in identity.iter().chain(&sort) {
+                if columns[i].len() != usage.rows {
+                    let bytes = page_bytes(payload, offset, &group[i])?;
+                    columns[i].extend(gather(&schema.fields[i], &group[i], bytes, &positions)?);
+                }
+            }
+            pages.extend(group);
+        }
+        if usage != expected {
+            return Err(Error::Corrupt);
+        }
+        let by_sort = permutation(&columns, &sort, usage.rows);
+        let by_key = if identity == sort {
+            by_sort.clone()
+        } else {
+            permutation(&columns, &identity, usage.rows)
+        };
+        let mut rank = vec![0; usage.rows];
+        for (i, &row) in by_sort.iter().enumerate() {
+            rank[row] = i;
+        }
+        Ok(Self {
+            pages,
+            columns,
+            identity,
+            by_key,
+            by_sort,
+            rank,
+        })
+    }
+
+    fn compare_key(&self, row: usize, key: &[Cell]) -> Ordering {
+        self.identity
+            .iter()
+            .zip(key)
+            .map(|(&i, b)| data::compare(&self.columns[i][row], b))
+            .find(|c| !c.is_eq())
+            .unwrap_or(Ordering::Equal)
+    }
+
+    fn lower(&self, key: &[Cell]) -> usize {
+        self.by_key
+            .partition_point(|&row| self.compare_key(row, key).is_lt())
+    }
+
+    pub(super) fn interval(&self, start: &[Cell], end: &[Cell]) -> Vec<usize> {
+        let mut selected = self.by_key[self.lower(start)..self.lower(end)].to_vec();
+        if !selected.is_sorted_by_key(|&row| self.rank[row]) {
+            selected.sort_unstable_by_key(|&row| self.rank[row]);
+        }
+        selected
+    }
+
+    fn lookup(&self, key: &[Cell]) -> Result<Option<usize>> {
+        let found = self.lower(key);
+        let mut matches = self.by_key[found..]
+            .iter()
+            .copied()
+            .take_while(|&row| self.compare_key(row, key).is_eq());
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(Error::Conflict);
+        }
+        Ok(first)
+    }
+
+    fn group(&self, row: usize) -> usize {
+        let width = self.columns.len();
+        let mut lo = 0;
+        let mut hi = self.pages.len() / width;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.pages[mid * width].first_row <= row as u64 {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo - 1) * width
+    }
+
+    fn version(&self, row: usize) -> Result<Version> {
+        let page = &self.pages[self.group(row)];
+        Ok(Version {
+            revision: 0,
+            commit_seq: page.run,
+            op_index: u32::try_from(row as u64 - page.first_row).map_err(|_| Error::Corrupt)?,
+        })
+    }
+
+    pub(super) fn reader<'a>(&'a self, schema: &'a Record, frames: Frames) -> Projector<'a> {
+        Projector {
+            catalog: self,
+            schema,
+            frames,
+            touched: HashSet::new(),
+            reads: 0,
+        }
+    }
+}
+
+pub(super) struct Projector<'a> {
+    catalog: &'a Catalog,
+    schema: &'a Record,
+    frames: Frames,
+    touched: HashSet<usize>,
+    reads: usize,
+}
+
+// One page failure can affect many requests. Preserve the OS code when
+// duplicating an I/O failure for each slot, including repeated keys.
+fn page_failure(error: &Error) -> Error {
+    match error {
+        Error::Io(source) => Error::Io(source.raw_os_error().map_or_else(
+            || std::io::Error::new(source.kind(), source.to_string()),
+            std::io::Error::from_raw_os_error,
+        )),
+        _ => Error::Corrupt,
+    }
+}
+
+impl Projector<'_> {
+    // Group positions for physical I/O, then scatter values back to query order.
+    pub(super) fn project(&mut self, positions: &[usize], fields: &[usize]) -> Result<Vec<Row>> {
+        self.read_groups(positions, fields)?.into_iter().collect()
+    }
+
+    fn read_groups(&mut self, positions: &[usize], fields: &[usize]) -> Result<Vec<Result<Row>>> {
+        let mut result: Vec<_> = positions
+            .iter()
+            .map(|_| Ok(Vec::with_capacity(fields.len())))
+            .collect();
+        let mut order: Vec<_> = (0..positions.len()).collect();
+        order.sort_unstable_by_key(|&i| positions[i]);
+        let mut rest = order.as_slice();
+        while let Some(&first) = rest.first() {
+            let base = self.catalog.group(positions[first]);
+            let entry = &self.catalog.pages[base];
+            let start = usize::try_from(entry.first_row).map_err(|_| Error::Corrupt)?;
+            let end = start + entry.rows.get() as usize;
+            let count = rest.partition_point(|&i| positions[i] < end);
+            let (group, tail) = rest.split_at(count);
+            let offsets: Vec<_> = group.iter().map(|&i| positions[i] - start).collect();
+            for &field in fields {
+                let page = &self.catalog.pages[base + field];
+                self.touched.insert(base + field);
+                self.reads += 1;
+                let cells = self
+                    .frames
+                    .read_page(&page.block)
+                    .and_then(|bytes| gather(&self.schema.fields[field], page, &bytes, &offsets));
+                match cells {
+                    Ok(cells) => {
+                        for (&i, cell) in group.iter().zip(cells) {
+                            if let Ok(row) = &mut result[i] {
+                                row.push(cell);
+                            }
+                        }
+                    }
+                    Err(error @ (Error::Io(_) | Error::Corrupt)) => {
+                        for &i in group {
+                            result[i] = Err(page_failure(&error));
+                        }
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            rest = tail;
+        }
+        Ok(result)
+    }
+
+    pub(super) fn report(&self, cold: bool) -> String {
+        let width = self.catalog.columns.len();
+        let groups: HashSet<_> = self.touched.iter().map(|i| i / width).collect();
+        let columns: HashSet<_> = self.touched.iter().map(|i| i % width).collect();
+        let skipped = self.catalog.pages.len() - self.touched.len();
+        format!(
+            "index_build={cold} candidate_groups={} pages_read={} pages_skipped={skipped} columns_decoded={}",
+            groups.len(),
+            self.reads,
+            columns.len()
+        )
+    }
+}
+
+impl Partition {
+    pub(super) fn catalog<'a>(&self, guard: &'a Guard<'_>) -> Result<&'a Catalog> {
+        self.check_guard(guard)?;
+        if let Some(index) = guard.index.get() {
+            return Ok(index);
+        }
+        let _lock = guard.building.lock().map_err(|_| Error::UnknownOutcome)?;
+        if let Some(index) = guard.index.get() {
+            return Ok(index);
+        }
+        let index = Catalog::build(self.schema(), guard.usage, self.frames(guard)?)?;
+        Ok(guard.index.get_or_init(|| index))
+    }
+
+    pub(super) fn point(&self, guard: &Guard<'_>, key: &Key) -> LookupResult<Row> {
+        self.check_guard(guard)?;
+        let decoded = decode_key(self.schema(), key)?;
+        let catalog = self.catalog(guard)?;
+        let Some(row) = catalog.lookup(&decoded)? else {
+            return Ok(None);
+        };
+        let mut reader = catalog.reader(self.schema(), self.frames(guard)?);
+        let fields: Vec<_> = (0..self.schema().fields.len()).collect();
+        let mut rows = reader.project(&[row], &fields)?;
+        Ok(Some(Versioned {
+            row: rows.swap_remove(0),
+            version: catalog.version(row)?,
+        }))
+    }
+}
+
+impl IndexedReader for Partition {
+    fn indexes(&self, guard: &Guard<'_>) -> Result<ScanIndexes> {
+        let catalog = self.catalog(guard)?;
+        Ok(ScanIndexes {
+            scope: IndexScope {
+                table_id: self.header.table_id,
+                partition: self.header.partition,
+                generation: guard.prefix.generation,
+                visible_through: guard.prefix.generation,
+                contract_hash: self.schema().contract_hash.clone(),
+                schema_hash: self.schema().schema_hash.clone(),
+            },
+            pages: catalog.pages.clone(),
+            projections: Vec::new(),
+        })
+    }
+}
+
+impl MultiGet for Partition {
+    fn multi_get(&self, guard: &Guard<'_>, keys: &[Key]) -> Result<Vec<LookupResult<Row>>> {
+        self.multi_get_with_budget(guard, keys, 4 * data::MAX_BYTES)
+    }
+}
+
+impl Partition {
+    fn multi_get_with_budget(
+        &self,
+        guard: &Guard<'_>,
+        keys: &[Key],
+        mut budget: usize,
+    ) -> Result<Vec<LookupResult<Row>>> {
+        self.check_guard(guard)?;
+        if self.schema().key_fields.is_empty() {
+            return Err(Error::Unsupported);
+        }
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let width = self.schema().fields.len();
+        if keys.len() > data::MAX_CELLS / width {
+            return Err(Error::Backpressure);
+        }
+        let catalog = self.catalog(guard)?;
+        let mut found = Vec::new();
+        let codec = KeyDecoder::new(self.schema())?;
+        let mut cache = HashMap::new();
+        let slots: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                let decoded = codec.decode(key)?;
+                let slot = *cache
+                    .entry(key)
+                    .or_insert_with(|| match catalog.lookup(&decoded) {
+                        Ok(Some(row)) => {
+                            found.push(row);
+                            Ok(Some(found.len() - 1))
+                        }
+                        Ok(None) => Ok(None),
+                        Err(_) => Err(()),
+                    });
+                slot.map_err(|()| Error::Conflict)
+            })
+            .collect();
+        let mut reader = catalog.reader(self.schema(), self.frames(guard)?);
+        let rows = reader.read_groups(&found, &(0..width).collect::<Vec<_>>())?;
+        // Check the entire scatter before allocating duplicate variable-width values.
+        for &i in slots.iter().filter_map(|s| s.as_ref().ok()?.as_ref()) {
+            if let Ok(row) = &rows[i] {
+                for cell in row {
+                    let size = match cell {
+                        Cell::Binary(v) => v.len(),
+                        Cell::Utf8(v) => v.len(),
+                        _ => 0,
+                    };
+                    budget = budget.checked_sub(size).ok_or(Error::Backpressure)?;
+                }
+            }
+        }
+        slots
+            .into_iter()
+            .map(|slot| {
+                let i = match slot {
+                    Err(error) => return Ok(Err(error)),
+                    Ok(None) => return Ok(Ok(None)),
+                    Ok(Some(i)) => i,
+                };
+                let row = match &rows[i] {
+                    Ok(row) => row,
+                    Err(error) => return Ok(Err(page_failure(error))),
+                };
+                Ok(Ok(Some(Versioned {
+                    row: row.clone(),
+                    version: catalog.version(found[i])?,
+                })))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "index.tests.rs"]
+mod tests;

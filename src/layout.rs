@@ -1,6 +1,7 @@
 //! Layout contracts.
 
 /// Address and integrity information for a data block.
+#[derive(Clone)]
 pub struct Block {
     pub offset: u64,
     pub length: u64,

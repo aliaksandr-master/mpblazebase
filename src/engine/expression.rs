@@ -1,0 +1,286 @@
+//! Bind key and predicate inputs once, before reading any rows.
+
+use super::{
+    Cell, Partition, Row,
+    data::{self, Kind},
+};
+use crate::{
+    Error, Key, Result,
+    schema::{Field, Record},
+    views::Expr,
+};
+use std::cmp::Ordering;
+
+#[cfg(test)]
+#[path = "expression.tests.rs"]
+mod tests;
+
+fn ordered_kind(field: &Field) -> Result<Kind> {
+    match Kind::parse(field)? {
+        Kind::F32 | Kind::F64 => Err(Error::Unsupported),
+        kind => Ok(kind),
+    }
+}
+
+fn check_size(size: usize) -> Result<()> {
+    if size > data::MAX_BYTES {
+        return Err(Error::Backpressure);
+    }
+    Ok(())
+}
+
+fn write_bytes(out: &mut Key, value: &[u8]) -> Result<()> {
+    check_size(out.len() + 4 + value.len())?;
+    let len = u32::try_from(value.len()).map_err(|_| Error::Backpressure)?;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(value);
+    Ok(())
+}
+
+fn take<const N: usize>(input: &mut &[u8]) -> Result<[u8; N]> {
+    let (value, rest) = input.split_first_chunk().ok_or(Error::ContractMismatch)?;
+    *input = rest;
+    Ok(*value)
+}
+
+#[derive(Clone, Copy)]
+enum Encoding {
+    Key,
+    Literal,
+}
+
+fn variable<'a>(input: &mut &'a [u8], encoding: Encoding) -> Result<&'a [u8]> {
+    let len = match encoding {
+        Encoding::Key => u32::from_le_bytes(take(input)?) as usize,
+        Encoding::Literal => input.len(),
+    };
+    input.split_off(..len).ok_or(Error::ContractMismatch)
+}
+
+macro_rules! scalars {
+    ($($variant:ident $ty:ident $tag:literal,)+) => {
+        fn write_cell(out: &mut Key, cell: &Cell) -> Result<()> {
+            match cell {
+                Cell::Null => return Err(Error::ContractMismatch),
+                Cell::Bool(value) => out.push(u8::from(*value)),
+                $(Cell::$variant(value) => out.extend_from_slice(&value.to_le_bytes()),)+
+                Cell::Binary(value) => write_bytes(out, value)?,
+                Cell::Utf8(value) => write_bytes(out, value.as_bytes())?,
+            }
+            Ok(())
+        }
+
+        fn read_cell(kind: Kind, input: &mut &[u8], encoding: Encoding) -> Result<Cell> {
+            Ok(match kind {
+                Kind::Bool => match take(input)? {
+                    [0] => Cell::Bool(false),
+                    [1] => Cell::Bool(true),
+                    _ => return Err(Error::ContractMismatch),
+                },
+                $(Kind::$variant => Cell::$variant($ty::from_le_bytes(take(input)?)),)+
+                Kind::Binary => Cell::Binary(variable(input, encoding)?.to_vec()),
+                Kind::Utf8 => Cell::Utf8(std::str::from_utf8(variable(input, encoding)?)
+                    .map_err(|_| Error::ContractMismatch)?.to_owned()),
+            })
+        }
+    };
+}
+data::numbers!(scalars);
+
+impl Partition {
+    /// Encode only the identity cells, in the order of [`Record::key_fields`].
+    /// Integers use fixed-width little-endian bytes, booleans use one byte (0 or 1),
+    /// and UTF-8 and binary values carry a little-endian `u32` byte length.
+    /// Key ordering uses the typed values, not the lexicographic order of these bytes.
+    ///
+    /// # Errors
+    /// Returns [`Error::Unsupported`] for a keyless partition, [`Error::ContractMismatch`]
+    /// for the wrong number or type of cells, and [`Error::Backpressure`] above 64 MiB.
+    pub fn encode_key(&self, values: &[Cell]) -> Result<Key> {
+        let decoder = KeyDecoder::new(self.schema())?;
+        if values.len() != decoder.kinds().len() {
+            return Err(Error::ContractMismatch);
+        }
+        let mut bytes = Key::new();
+        for (kind, cell) in decoder.kinds().iter().zip(values) {
+            if !kind.accepts(cell, false) {
+                return Err(Error::ContractMismatch);
+            }
+            write_cell(&mut bytes, cell)?;
+        }
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+}
+
+pub(super) enum KeyDecoder {
+    Single(Kind),
+    Composite(Vec<Kind>),
+}
+
+impl KeyDecoder {
+    pub(super) fn new(schema: &Record) -> Result<Self> {
+        match schema.key_fields.as_slice() {
+            [] => Err(Error::Unsupported),
+            [id] => {
+                let field = schema
+                    .fields
+                    .iter()
+                    .find(|f| f.id == *id)
+                    .ok_or(Error::InvalidSchema)?;
+                Ok(Self::Single(ordered_kind(field)?))
+            }
+            ids => {
+                let indices = data::field_indices(schema);
+                let mut kinds = Vec::with_capacity(ids.len());
+                for id in ids {
+                    let index = *indices.get(id).ok_or(Error::InvalidSchema)?;
+                    kinds.push(ordered_kind(&schema.fields[index])?);
+                }
+                Ok(Self::Composite(kinds))
+            }
+        }
+    }
+
+    fn kinds(&self) -> &[Kind] {
+        match self {
+            Self::Single(kind) => std::slice::from_ref(kind),
+            Self::Composite(kinds) => kinds,
+        }
+    }
+
+    pub(super) fn decode(&self, mut bytes: &[u8]) -> Result<Row> {
+        check_size(bytes.len())?;
+        let mut row = Row::with_capacity(self.kinds().len());
+        for &kind in self.kinds() {
+            row.push(read_cell(kind, &mut bytes, Encoding::Key)?);
+        }
+        if !bytes.is_empty() {
+            return Err(Error::ContractMismatch);
+        }
+        Ok(row)
+    }
+}
+
+pub(super) fn decode_key(schema: &Record, bytes: &[u8]) -> Result<Row> {
+    KeyDecoder::new(schema)?.decode(bytes)
+}
+
+struct Comparison {
+    slot: usize,
+    test: fn(Ordering) -> bool,
+    literal: Cell,
+}
+
+fn operator(name: &str) -> Result<fn(Ordering) -> bool> {
+    Ok(match name {
+        "eq" => Ordering::is_eq,
+        "ne" => Ordering::is_ne,
+        "gt" => Ordering::is_gt,
+        "ge" => Ordering::is_ge,
+        "lt" => Ordering::is_lt,
+        "le" => Ordering::is_le,
+        _ => return Err(Error::Unsupported),
+    })
+}
+
+// Flatten conjunctions at bind time. No tree traversal or field lookup per row.
+fn visit(
+    expr: &Expr,
+    depth: usize,
+    bind: &mut impl FnMut(&str, &[Expr]) -> Result<()>,
+) -> Result<()> {
+    let Expr::Call {
+        function,
+        args,
+        data_type,
+    } = expr
+    else {
+        return Err(Error::Unsupported);
+    };
+    if depth >= 32 {
+        return Err(Error::Unsupported);
+    }
+    if data_type.name != "bool" || !data_type.parameters.is_empty() {
+        return Err(Error::ContractMismatch);
+    }
+    if function != "and" {
+        return bind(function, args);
+    }
+    if args.len() < 2 {
+        return Err(Error::ContractMismatch);
+    }
+    for arg in args {
+        visit(arg, depth + 1, bind)?;
+    }
+    Ok(())
+}
+
+pub(super) struct Predicate {
+    fields: Vec<usize>,
+    comparisons: Vec<Comparison>,
+}
+
+impl Predicate {
+    pub(super) fn bind(schema: &Record, expr: &Expr) -> Result<Self> {
+        let indices = data::field_indices(schema);
+        let mut slots = vec![None; schema.fields.len()];
+        let mut fields = Vec::new();
+        let mut comparisons = Vec::new();
+        let mut bytes = 0;
+        visit(expr, 0, &mut |name, args| {
+            let test = operator(name)?;
+            let [
+                Expr::Field { id, data_type },
+                Expr::Literal {
+                    data_type: ty,
+                    value,
+                },
+            ] = args
+            else {
+                return Err(Error::Unsupported);
+            };
+            let index = *indices.get(id).ok_or(Error::ContractMismatch)?;
+            let field = &schema.fields[index];
+            if data_type != &field.data_type || ty != data_type {
+                return Err(Error::ContractMismatch);
+            }
+            bytes += value.len();
+            check_size(bytes)?;
+            if comparisons.len() >= data::MAX_CELLS {
+                return Err(Error::Backpressure);
+            }
+            let mut raw = value.as_slice();
+            let literal = read_cell(ordered_kind(field)?, &mut raw, Encoding::Literal)?;
+            if !raw.is_empty() {
+                return Err(Error::ContractMismatch);
+            }
+            let slot = *slots[index].get_or_insert_with(|| {
+                fields.push(index);
+                fields.len() - 1
+            });
+            comparisons.push(Comparison {
+                slot,
+                test,
+                literal,
+            });
+            Ok(())
+        })?;
+        Ok(Self {
+            fields,
+            comparisons,
+        })
+    }
+
+    pub(super) fn fields(&self) -> &[usize] {
+        &self.fields
+    }
+
+    /// The caller supplies exactly the validated cells selected by `fields()`.
+    pub(super) fn matches(&self, row: &[Cell]) -> bool {
+        self.comparisons.iter().all(|term| {
+            let cell = &row[term.slot];
+            !matches!(cell, Cell::Null) && (term.test)(data::compare(cell, &term.literal))
+        })
+    }
+}
