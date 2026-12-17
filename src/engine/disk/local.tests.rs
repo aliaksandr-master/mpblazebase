@@ -43,13 +43,14 @@ fn invalid_sync_target_cannot_confirm_creation() -> Result<()> {
         file: fs::File::from(OwnedFd::from(a)),
         directory: fs::File::from(OwnedFd::from(b)),
         read_only: false,
-        mutation: Mutex::new(()),
+        mutation: Mutex::new(false),
     };
     assert!(require_local(&backend.file).is_err());
     check_access(&backend.file, true)?;
     assert!(check_access(&backend.file, false).is_err());
     assert!(backend.sync_parent().is_err());
-    assert!(backend.sync_data().is_err());
+    assert!(matches!(backend.sync_data(), Err(Error::Io(_))));
+    assert!(matches!(backend.sync_all(), Err(Error::UnknownOutcome)));
     assert!(matches!(backend.read_at(0, &mut [0; 4]), Err(Error::Io(_))));
     Ok(())
 }
@@ -106,5 +107,47 @@ fn shared_resize_never_truncates_a_concurrent_write() -> Result<()> {
     let mut tail = [0; 4];
     assert_eq!(file.read_at(4096, &mut tail)?, 4);
     assert_eq!(&tail, b"tail");
+    Ok(())
+}
+
+#[test]
+fn failed_spare_write_or_truncation_fences_the_shared_descriptor() -> Result<()> {
+    use crate::{
+        accelerators::FileFactory,
+        compaction::{Control, Policy},
+        engine::{Local, tests::trades},
+        write::{Batch, Writer},
+    };
+    let dir = tempfile::tempdir()?;
+    let mut profile = trades::options();
+    profile.enable_compaction()?;
+    for trim in [false, true] {
+        let path = dir.path().join(format!("fence-{trim}"));
+        let file = Local.create_file(&path, &profile)?;
+        let append = || file.accept(Batch::durable(vec![trades::trade(2, 20)]));
+        append()?;
+        if trim {
+            file.compact(7, Policy::Manual)?;
+            file.compact(7, Policy::Manual)?;
+        }
+        // Keep the exclusive lock alive but let the OS reject writes.
+        let original = {
+            let mut state = file.state()?;
+            let local = std::sync::Arc::get_mut(&mut state.disk.file).unwrap();
+            std::mem::replace(&mut local.file, fs::File::open(&path)?)
+        };
+        let result = if trim {
+            file.defragment(7)
+        } else {
+            file.compact(7, Policy::Manual)
+        };
+        assert!(matches!(result, Err(Error::Io(_))));
+        assert!(matches!(file.force_sync(), Err(Error::UnknownOutcome)));
+        assert!(matches!(append(), Err(Error::UnknownOutcome)));
+        assert!(matches!(file.sync_all(), Err(Error::UnknownOutcome)));
+        drop(original);
+        drop(file);
+        assert_eq!(Local.open_file(&path, &profile)?.force_sync()?.durable, 1);
+    }
     Ok(())
 }

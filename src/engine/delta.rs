@@ -32,6 +32,8 @@ struct Head {
     span_or_columns: U32,
 }
 
+pub(super) const HEADER_BYTES: usize = size_of::<Head>();
+
 // Removing each field also rejects a repeated id without a second set.
 pub(super) fn patch_indices(schema: &Record, mask: &[u32]) -> Result<Vec<usize>> {
     if mask.is_empty() || mask.len() > schema.fields.len() {
@@ -63,42 +65,46 @@ pub(super) fn encode(schema: &Record, rows: &[Row], marks: &[Mark]) -> Result<Ve
     Ok(out)
 }
 
-fn prefix(schema: &Record, marks: &[Mark], limit: usize) -> Result<Vec<u8>> {
+pub(super) fn prefix(schema: &Record, marks: &[Mark], limit: usize) -> Result<Vec<u8>> {
     let keys = KeyDecoder::new(schema)?;
-    let mut out = Vec::with_capacity(size_of::<Head>() + marks.len());
-    out.resize(size_of::<Head>(), 0);
-    for mark in marks {
+    let minimum = HEADER_BYTES + marks.len();
+    if minimum > limit {
+        return Err(Error::Backpressure);
+    }
+    let mut out = Vec::with_capacity(minimum);
+    out.resize(HEADER_BYTES, 0);
+    for (i, mark) in marks.iter().enumerate() {
+        // The variable record needs its length word and must leave room
+        // for every remaining one-byte tag, including the current one.
+        let pending = marks.len() - i + size_of::<U32>();
         match mark {
             Mark::Put => out.push(PUT),
             Mark::Delete => out.push(DELETE),
             Mark::Patch(ids) => {
                 patch_indices(schema, ids)?;
+                let bytes = size_of_val(ids.as_slice());
+                data::pages::reserve(&mut out, pending + bytes, limit)?;
                 out.push(PATCH);
-                out.extend_from_slice(count(size_of_val(ids.as_slice()))?.as_bytes());
+                out.extend_from_slice(count(bytes)?.as_bytes());
                 for id in ids {
                     out.extend_from_slice(&id.to_le_bytes());
                 }
             }
             Mark::Range(end) => {
                 let key = keys.encode(end)?;
+                data::pages::reserve(&mut out, pending + key.len(), limit)?;
                 out.push(RANGE);
                 out.extend_from_slice(count(key.len())?.as_bytes());
-                if key.len() > limit.saturating_sub(out.len()) {
-                    return Err(Error::Backpressure);
-                }
                 out.extend_from_slice(&key);
             }
-        }
-        if out.len() > limit {
-            return Err(Error::Backpressure);
         }
     }
     let head = Head {
         magic: MAGIC,
         rows: count(marks.len())?,
-        span_or_columns: count(out.len() - size_of::<Head>())?,
+        span_or_columns: count(out.len() - HEADER_BYTES)?,
     };
-    out[..size_of::<Head>()].copy_from_slice(head.as_bytes());
+    out[..HEADER_BYTES].copy_from_slice(head.as_bytes());
     Ok(out)
 }
 

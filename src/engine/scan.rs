@@ -1,7 +1,7 @@
 use super::{
     Partition, Row, Usage,
     data::{self, Buffer, Fixed},
-    disk::{Frames, Prefix},
+    disk::{Frames, Pin, Prefix},
 };
 use crate::{
     Error, Key, Result,
@@ -53,6 +53,8 @@ pub struct Guard<'a> {
 }
 
 pub(super) struct SnapshotCache {
+    pin: Pin,
+    pub(super) epoch: u64,
     pub(super) ordered: AtomicBool,
     pub(super) index: OnceLock<super::index::Catalog>,
     pub(super) building: Mutex<()>,
@@ -76,7 +78,7 @@ impl Snapshot for Guard<'_> {
         self.prefix.generation
     }
     fn generation(&self) -> u64 {
-        self.prefix.generation
+        self.cache.epoch
     }
     fn partition(&self) -> u64 {
         self.owner.header.partition
@@ -92,6 +94,8 @@ impl Snapshots for Partition {
             prefix: state.disk.prefix(),
             usage: state.usage,
             cache: Arc::new(SnapshotCache {
+                pin: state.disk.pin(),
+                epoch: state.disk.epoch(),
                 index: OnceLock::new(),
                 building: Mutex::new(()),
                 ordered: AtomicBool::new(
@@ -114,7 +118,8 @@ impl Partition {
     pub(super) fn check_query(&self, guard: &Guard<'_>, query: &Query) -> Result<()> {
         self.check_guard(guard)?;
         let schema = self.schema();
-        if schema.revision_field.is_some()
+        if self.header.compactable()
+            || schema.revision_field.is_some()
             || query.range.is_some()
             || query.filter.is_some()
             || query.limit.is_some()
@@ -133,7 +138,9 @@ impl Partition {
 
     pub(super) fn frames(&self, guard: &Guard<'_>) -> Result<Frames> {
         // Clone the handle under the mutex. Committed bytes are immutable.
-        self.state()?.disk.frames(guard.prefix)
+        self.state()?
+            .disk
+            .pinned_frames(guard.prefix, &guard.cache.pin)
     }
 
     fn collect(&self, guard: &Guard<'_>, query: &Query) -> Result<Collected> {

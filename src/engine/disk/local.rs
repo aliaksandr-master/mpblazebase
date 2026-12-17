@@ -27,8 +27,9 @@ pub struct LocalFile {
     file: fs::File,
     directory: fs::File,
     read_only: bool,
-    // Keep grow-only resize atomic with respect to positioned writes.
-    mutation: Mutex<()>,
+    // Serialize writes, resizes and barriers on this descriptor. Record
+    // an I/O failure before a concurrent writer can issue another syscall.
+    mutation: Mutex<bool>,
 }
 
 fn directory(path: &Path) -> Result<fs::File> {
@@ -173,16 +174,40 @@ impl LocalFile {
             file,
             directory,
             read_only,
-            mutation: Mutex::new(()),
+            mutation: Mutex::new(false),
         })
     }
 
-    fn writable(&self) -> Result<()> {
+    fn mutation_guard(&self) -> Result<std::sync::MutexGuard<'_, bool>> {
         if self.read_only {
-            Err(Error::Unsupported)
-        } else {
-            Ok(())
+            return Err(Error::Unsupported);
         }
+        let failed = self.mutation.lock().map_err(|_| Error::UnknownOutcome)?;
+        if *failed {
+            return Err(Error::UnknownOutcome);
+        }
+        Ok(failed)
+    }
+
+    fn mutate(&self, op: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut failed = self.mutation_guard()?;
+        op().inspect_err(|error| {
+            *failed = matches!(error, Error::Io(_));
+        })
+    }
+
+    fn barrier(&self) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        rustix::fs::fcntl_fullfsync(&self.file).map_err(io::Error::from)?;
+        #[cfg(not(target_os = "macos"))]
+        self.file.sync_all()?;
+        Ok(())
+    }
+}
+
+impl super::Disk<LocalFile> {
+    pub(in crate::engine) fn check_writer(&self) -> Result<()> {
+        self.file.mutation_guard().map(drop)
     }
 }
 
@@ -272,21 +297,21 @@ impl File for LocalFile {
     }
 
     fn write_at(&self, offset: u64, bytes: &[u8]) -> Result<()> {
-        self.writable()?;
-        let _guard = self.mutation.lock().map_err(|_| Error::UnknownOutcome)?;
-        write_all(offset, bytes, |at, src| {
-            rustix::io::pwrite(&self.file, src, at).map_err(io::Error::from)
+        self.mutate(|| {
+            write_all(offset, bytes, |at, src| {
+                rustix::io::pwrite(&self.file, src, at).map_err(io::Error::from)
+            })
         })
     }
 
     fn set_len(&self, length: u64) -> Result<()> {
-        self.writable()?;
-        check_range(length, 0)?;
-        let _guard = self.mutation.lock().map_err(|_| Error::UnknownOutcome)?;
-        if length < self.len()? {
-            return Err(Error::Unsupported);
-        }
-        Ok(self.file.set_len(length)?)
+        self.mutate(|| {
+            check_range(length, 0)?;
+            if length < self.len()? {
+                return Err(Error::Unsupported);
+            }
+            Ok(self.file.set_len(length)?)
+        })
     }
 
     fn sync_data(&self) -> Result<()> {
@@ -294,16 +319,19 @@ impl File for LocalFile {
     }
 
     fn sync_all(&self) -> Result<()> {
-        self.writable()?;
-        #[cfg(target_os = "macos")]
-        rustix::fs::fcntl_fullfsync(&self.file).map_err(io::Error::from)?;
-        #[cfg(not(target_os = "macos"))]
-        self.file.sync_all()?;
-        Ok(())
+        self.mutate(|| self.barrier())
     }
 }
 
 impl Backend for LocalFile {
+    fn trim_tail(&self, length: u64) -> Result<()> {
+        self.mutate(|| {
+            check_range(length, 0)?;
+            self.file.set_len(length)?;
+            self.barrier()
+        })
+    }
+
     fn len(&self) -> Result<u64> {
         Ok(self.file.metadata()?.len())
     }

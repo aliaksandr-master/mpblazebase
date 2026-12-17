@@ -6,6 +6,7 @@
 
 mod buffered;
 mod changes;
+mod checkpoint;
 mod coverage;
 mod data;
 mod delta;
@@ -13,8 +14,10 @@ mod disk;
 mod expression;
 mod index;
 mod journal;
+mod maintenance;
 mod metadata;
 mod ordered;
+mod pack;
 mod scan;
 mod streaming;
 mod table;
@@ -24,6 +27,7 @@ pub use buffered::{Buffered, ControlSocket, QueueMetrics, QueueOptions};
 pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
+pub use maintenance::{CompactionOptions, CompactionReport};
 pub use scan::{Cursor, Guard, Rows};
 pub use streaming::StreamCursor;
 pub use table::{DailyTable, RouteOutcome};
@@ -53,6 +57,7 @@ pub struct Local;
 
 /// One file and one publication order, including for callers sharing the handle.
 pub struct Partition {
+    rewrite: Mutex<()>,
     header: Header,
     route: Option<table::Binding>,
     state: Mutex<State>,
@@ -62,6 +67,7 @@ struct State {
     disk: Disk,
     usage: Usage,
     access: Access,
+    compactable: bool,
     last_ingest: Option<IngestOrder>,
     maximum: Option<Row>,
 }
@@ -163,12 +169,18 @@ fn inspect_usage(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usa
     if usage.rows > generation.saturating_mul(data::MAX_CELLS / width) {
         return Err(Error::Corrupt);
     }
+    if header.compactable() {
+        maintenance::bound(usage, width, disk.checkpoint_rows()).map_err(|_| Error::Corrupt)?;
+    }
     Usage::default()
         .extend(width, usage.rows, usage.bytes)
         .map_err(|_| Error::Corrupt)
 }
 
 fn verify(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<(Usage, Option<Diagnostic>)> {
+    if header.compactable() {
+        return checkpoint::verify(disk, header);
+    }
     if header.journal() {
         return journal::check(disk, header).map(|usage| (usage, None));
     }
@@ -220,13 +232,16 @@ impl Partition {
         } else {
             Access::Writer
         };
+        let compactable = header.compactable();
         Self {
+            rewrite: Mutex::new(()),
             header,
             route: None,
             state: Mutex::new(State {
                 disk,
                 usage,
                 access,
+                compactable,
                 last_ingest: None,
                 maximum: None,
             }),
@@ -290,7 +305,11 @@ impl Partition {
 impl State {
     fn admit(&self, width: usize, rows: usize, size: usize) -> Result<Usage> {
         self.writable()?;
-        self.usage.extend(width, rows, size)
+        let next = self.usage.extend(width, rows, size)?;
+        if self.compactable {
+            maintenance::bound(next, width, self.disk.checkpoint_rows())?;
+        }
+        Ok(next)
     }
 
     fn writable(&self) -> Result<()> {
@@ -298,13 +317,21 @@ impl State {
             Access::Reader => Err(Error::Unsupported),
             Access::Failed => Err(Error::UnknownOutcome),
             Access::Closed => Err(Error::StaleOwner),
+            Access::Writer if self.compactable => self.disk.check_writer(),
             Access::Writer => Ok(()),
         }
     }
 
     fn persist(&mut self, op: impl FnOnce(&mut Disk) -> Result<()>) -> Result<()> {
         self.writable()?;
-        op(&mut self.disk).inspect_err(|_| self.access = Access::Failed)
+        op(&mut self.disk).inspect_err(|_| {
+            self.access = Access::Failed;
+            // A rewrite may have durably switched banks before the mirror
+            // failed. New guards must use the counts of that active root.
+            if let Ok(usage) = self.disk.usage() {
+                self.usage = usage;
+            }
+        })
     }
 
     fn known(&self, ticket: Ticket) -> Result<()> {
@@ -320,7 +347,7 @@ impl State {
 
     fn progress(&self) -> Result<Progress> {
         self.writable()?;
-        // Strict admission is serialized. Exactly one successful ticket owns each root.
+        // Maintenance roots preserve the sequence of accepted writes.
         let generation = self.disk.generation();
         Ok(Progress {
             accepted: generation,
@@ -440,7 +467,8 @@ impl ColumnarWriter for Partition {
         options: &InsertOptions,
     ) -> Result<Ticket> {
         admitted(&batch)?;
-        if self.header.mutations() && options.order != IngestOrder::General
+        if (self.header.mutations() || self.header.compactable())
+            && options.order != IngestOrder::General
             || !matches!(options.retry, RetryPolicy::Disabled)
             || options.reorder.is_some()
             || !metadata::grouped(self.schema())
@@ -505,9 +533,15 @@ impl Capabilities for Partition {
                     supported.push(Capability::SparseSerialization);
                 }
             }
+            if self.header.compactable() {
+                supported.extend([
+                    Capability::VerticalCompaction,
+                    Capability::WriteAmplificationLimit,
+                ]);
+            }
             if self.header.mutations() {
                 supported.extend([Capability::ConditionalMutations, Capability::RangeDelete]);
-            } else if !self.schema().sort_key.is_empty() {
+            } else if !self.header.compactable() && !self.schema().sort_key.is_empty() {
                 supported.extend([Capability::Presorted, Capability::OrderedAppend]);
             }
         }
@@ -539,6 +573,9 @@ impl Inspector {
 
 impl CommandControl for Inspector {
     fn execute(&self, command: Command, mode: Mode, _dry_run: bool) -> Result<Vec<Diagnostic>> {
+        if matches!(mode, Mode::ReadOnly) && matches!(command, Command::Analyze) {
+            return self.analyze();
+        }
         if !matches!(mode, Mode::ReadOnly) || !matches!(command, Command::Inspect | Command::Check)
         {
             return Err(Error::Unsupported);
@@ -550,7 +587,9 @@ impl CommandControl for Inspector {
         };
         let mut report = self.header.diagnostics(self.disk.generation(), usage.rows);
         report.extend(self.disk.root_diagnostics());
-        if matches!(command, Command::Check) && self.header.schema.revision_field.is_some() {
+        if matches!(command, Command::Check)
+            && (self.header.compactable() || self.header.schema.revision_field.is_some())
+        {
             let frames = self.disk.frames(self.disk.prefix())?;
             let catalog = index::Catalog::build(&self.header, usage, frames)?;
             report.push(Diagnostic {

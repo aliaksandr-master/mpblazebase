@@ -51,9 +51,26 @@ pub(super) struct Boundary {
 }
 
 impl Catalog {
+    // Keep every physical deletion, including empty ranges and markers
+    // superseded by later writes. Restore physical order for stable sort ties.
+    pub(in crate::engine) fn rewrite_rows(&self) -> Vec<usize> {
+        if self.revision.is_none() {
+            return (0..self.by_key.len()).collect();
+        }
+        let mut rows: Vec<_> = self
+            .by_key
+            .iter()
+            .chain(&self.tombstones)
+            .copied()
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
     pub(super) fn apply_deletions(&mut self, deletions: Vec<Deletion>) -> Result<()> {
         let mut events = Vec::new();
         for Deletion { row, end } in deletions {
+            self.tombstones.push(row);
             let key: Row = self
                 .identity
                 .iter()

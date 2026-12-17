@@ -25,6 +25,10 @@ const JOURNAL: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_5131,
     version: 1,
 };
+const COMPACTION: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_4331,
+    version: 1,
+};
 const VERSIONED: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_5631,
     version: 1,
@@ -91,6 +95,23 @@ impl FileOptions {
         options.profile.required_readers.push(MUTATIONS);
         options.profile.required_writers.push(MUTATIONS);
         options
+    }
+
+    /// Reserve a second address range inside a new strict local file.
+    /// Use the same options on reopen. Only raw append-only and mutation
+    /// profiles can opt in. Existing files are never converted.
+    ///
+    /// # Errors
+    /// Rejects unsupported layouts and invalid contracts before changing
+    /// the options or creating a file.
+    pub fn enable_compaction(&mut self) -> Result<()> {
+        let mut profile = self.profile.clone();
+        if !profile.required_readers.contains(&COMPACTION) {
+            profile.required_readers.push(COMPACTION);
+            profile.required_writers.push(COMPACTION);
+        }
+        self.profile = Header::from_options(self, profile, &self.compression)?.profile;
+        Ok(())
     }
 
     /// Opt in to grouped pages for creation or reopen. This pins version 1
@@ -162,15 +183,24 @@ impl Header {
         self.profile.required_readers.contains(&MUTATIONS)
     }
 
+    pub(super) fn compactable(&self) -> bool {
+        self.profile.required_readers.contains(&COMPACTION)
+    }
+
     fn layout(&self) -> u16 {
         u16::from(grouped(&self.schema))
             | (u16::from(self.journal()) << 1)
             | (u16::from(self.mutations()) << 2)
+            | (u16::from(self.compactable()) << 3)
     }
 
     pub(super) fn buffered(options: &FileOptions) -> Result<Self> {
         let mut header = Self::requested(options)?;
-        if options.storage.read_only || grouped(&header.schema) || header.mutations() {
+        if options.storage.read_only
+            || grouped(&header.schema)
+            || header.mutations()
+            || header.compactable()
+        {
             return Err(Error::Unsupported);
         }
         header.profile.required_readers.insert(0, JOURNAL);
@@ -185,6 +215,7 @@ impl Header {
             && self.partition == expected.partition
             && self.schema == expected.schema
             && self.mutations() == expected.mutations()
+            && self.compactable() == expected.compactable()
     }
 
     pub(super) fn requested(options: &FileOptions) -> Result<Self> {
@@ -236,16 +267,23 @@ impl Header {
         };
         let readers = &self.profile.required_readers;
         let writers = &self.profile.required_writers;
-        let mode: &[FeatureRequirement] = match (self.schema.revision_field, self.mutations()) {
-            (Some(_), true) if layout.is_empty() => &[VERSIONED, MUTATIONS],
-            (Some(_), false) => &[VERSIONED],
-            (None, false) => &[],
+        let mode: &[FeatureRequirement] = match (
+            self.schema.revision_field,
+            self.mutations(),
+            self.compactable(),
+        ) {
+            (None, false, true) if layout.is_empty() => &[COMPACTION],
+            (Some(_), true, true) if layout.is_empty() => &[VERSIONED, MUTATIONS, COMPACTION],
+            (Some(_), true, false) if layout.is_empty() => &[VERSIONED, MUTATIONS],
+            (Some(_), false, false) => &[VERSIONED],
+            (None, false, false) => &[],
             _ => return Err(Error::Unsupported),
         };
         if self.profile.format_major != FORMAT_MAJOR
             || self.profile.format_minor != 0
             || readers.strip_prefix(layout) != Some(mode)
             || (!read_only && writers != readers)
+            || (writers.contains(&COMPACTION) && !self.compactable())
             || (writers.contains(&MUTATIONS) && !self.mutations())
             || (persisted && readers.iter().any(|f| !writers.contains(f)))
         {
@@ -300,6 +338,8 @@ impl Header {
                 component: "storage".into(),
                 message: if self.journal() {
                     "Positioned (local MPQ1 journal, raw pages), read-only".into()
+                } else if self.compactable() {
+                    "Positioned (local MPC1 compaction, raw pages), read-only".into()
                 } else if self.mutations() {
                     "Positioned (local MPM1 mutations, raw pages), read-only".into()
                 } else if grouped(&self.schema) {

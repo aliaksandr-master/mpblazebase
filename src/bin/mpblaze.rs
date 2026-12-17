@@ -1,6 +1,6 @@
-//! Read-only diagnostics and explicit synchronization through a live owner.
+//! Local file diagnostics, maintenance and synchronization through a live owner.
 use mpblaze_base::{
-    engine::{ControlSocket, DailyTable, Inspector},
+    engine::{ControlSocket, DailyTable, Inspector, Partition},
     maintenance::{Command, CommandControl, Mode},
 };
 use std::{
@@ -8,6 +8,14 @@ use std::{
     path::Path,
     process::ExitCode,
 };
+
+fn report(events: &[mpblaze_base::maintenance::Diagnostic]) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    for event in events {
+        writeln!(out, "{}: {}", event.component, event.message)?;
+    }
+    out.flush()
+}
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -18,6 +26,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.next(),
             args.next(),
         ) {
+            (Some("analyze"), Some(path), None) => (Command::Analyze, path),
+            (Some(operation @ ("compact" | "optimize" | "defragment")), Some(path), flag)
+                if flag.as_ref().is_none_or(|f| f == "--dry-run") && args.next().is_none() => {
+                let command = match operation {
+                    "compact" => Command::Compact,
+                    "optimize" => Command::Optimize,
+                    _ => Command::Defragment,
+                };
+                let events = Partition::maintain_file(Path::new(&path), command, flag.is_some())?;
+                report(&events)?;
+                return Ok(());
+            }
             (Some("inspect"), Some(path), None) => (Command::Inspect, path),
             (Some("check"), Some(path), None) => (Command::Check, path),
             (Some("force-sync"), Some(socket), None) => {
@@ -32,18 +52,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check> FILE | route ROOT TIMESTAMP_NS | force-sync SOCKET"
+                "usage: mpblaze <inspect|check|analyze> FILE | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment> FILE [--dry-run]"
                     .into(),
             ),
         };
     let checking = matches!(command, Command::Check);
-    let report = Inspector::open(Path::new(&path))?.execute(command, Mode::ReadOnly, false)?;
-    let degraded = report.iter().any(|event| event.component == "warning");
-    let mut out = io::stdout().lock();
-    for event in report {
-        writeln!(out, "{}: {}", event.component, event.message)?;
-    }
-    out.flush()?;
+    let events = Inspector::open(Path::new(&path))?.execute(command, Mode::ReadOnly, false)?;
+    let degraded = events.iter().any(|event| event.component == "warning");
+    report(&events)?;
     if checking && degraded {
         return Err("incomplete root pair".into());
     }

@@ -367,6 +367,7 @@ pub struct RewriteBudget {
 }
 
 /// Vertical passes reuse one winner permutation across all column groups.
+#[derive(Clone, Copy)]
 pub enum CompactionStrategy {
     Automatic,
     Vertical { fields_per_pass: NonZeroUsize },

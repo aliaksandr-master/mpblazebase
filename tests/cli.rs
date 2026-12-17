@@ -230,3 +230,69 @@ cache_pages = 9
     assert!(!dir.path().join("1970").exists());
     Ok(())
 }
+
+#[test]
+fn compactable_cli_previews_do_not_switch_roots() -> Result<()> {
+    use mpblaze_base::{
+        accelerators::FileFactory,
+        engine::Local,
+        write::{Batch, Writer},
+    };
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("compaction file");
+    let mut profile = common::options();
+    profile.enable_compaction()?;
+    let file = Local.create_file(&path, &profile)?;
+    file.accept(Batch::durable(vec![common::trade(2, 10)]))?;
+    file.accept(Batch::durable(vec![common::trade(2, 20)]))?;
+    let run = |op: &str, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mpblaze"))
+            .arg(op)
+            .arg(&path)
+            .args(flags)
+            .output()
+    };
+    assert!(!run("compact", &[])?.status.success());
+    drop(file);
+    let initial = std::fs::read(&path)?;
+    let report = run("analyze", &[])?;
+    assert!(report.status.success());
+    assert!(String::from_utf8_lossy(&report.stdout).contains("reserve_bytes=134217728 "));
+    assert!(!run("compact", &["--dry-run", "unused"])?.status.success());
+    assert!(!run("compact", &["--apply"])?.status.success());
+    for name in ["compact", "optimize", "defragment"] {
+        let output = run(name, &["--dry-run"])?;
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("published=false"));
+        assert_eq!(std::fs::read(&path)?, initial);
+    }
+    assert!(run("compact", &[])?.status.success());
+    assert!(run("optimize", &[])?.status.success());
+    let report = run("analyze", &[])?;
+    assert!(report.status.success());
+    let message = String::from_utf8_lossy(&report.stdout);
+    assert!(message.contains("trimmable_bytes="));
+    assert!(!message.contains("trimmable_bytes=0 "));
+    for name in [
+        "defragment",
+        "compact",
+        "defragment",
+        "optimize",
+        "defragment",
+    ] {
+        let output = run(name, &[])?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(run("check", &[])?.status.success());
+    }
+    let report = run("analyze", &[])?;
+    assert!(String::from_utf8_lossy(&report.stdout).contains("bank=0 "));
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}

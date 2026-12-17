@@ -9,9 +9,22 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, little_endian::U64};
 mod codec;
 pub(in crate::engine) mod grouped;
 pub(in crate::engine) mod index;
+pub(in crate::engine) mod pack;
 
 const HEADER: usize = 12;
 const ENTRY: usize = 9 + blake3::OUT_LEN;
+
+// Bound geometric growth when the next marker or page crosses a power of two.
+pub(in crate::engine) fn reserve(out: &mut Vec<u8>, bytes: usize, limit: usize) -> Result<()> {
+    let remaining = limit - out.len();
+    if bytes > remaining {
+        return Err(Error::Backpressure);
+    }
+    if bytes > out.capacity() - out.len() {
+        out.reserve_exact(bytes.max(out.len()).min(remaining));
+    }
+    Ok(())
+}
 
 fn checksum(header: &[u8], descriptor: &[u8], page: &[u8]) -> blake3::Hash {
     blake3::Hasher::new()
@@ -234,18 +247,29 @@ pub(super) fn encode(fragments: &[ColumnarBatch<'_>], rows: usize, size: usize) 
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(&header(rows, columns.len())?);
     out.resize(HEADER + ENTRY * columns.len(), 0);
-    for (i, col) in columns.iter().enumerate() {
+    write_pages(&mut out, fragments, rows, 0, 0)?;
+    Ok(out)
+}
+
+fn write_pages(
+    out: &mut Vec<u8>,
+    fragments: &[ColumnarBatch<'_>],
+    rows: usize,
+    header_start: usize,
+    first_column: usize,
+) -> Result<()> {
+    for (i, col) in fragments[0].columns.iter().enumerate() {
         let start = out.len();
-        write_column(&mut out, fragments, rows, i)?;
+        write_column(out, fragments, rows, i)?;
         let kind = shape(&col.values).0;
         let (prefix, page) = out.split_at_mut(start);
-        let (header, dir) = prefix.split_at_mut(HEADER);
-        let entry = &mut dir[i * ENTRY..][..ENTRY];
+        let (header, dir) = prefix[header_start..].split_at_mut(HEADER);
+        let entry = &mut dir[(first_column + i) * ENTRY..][..ENTRY];
         entry[..9].copy_from_slice(&descriptor(col.field, kind, page.len())?);
         let digest = checksum(header, &entry[..9], page);
         entry[9..].copy_from_slice(digest.as_bytes());
     }
-    Ok(out)
+    Ok(())
 }
 
 fn number(bytes: &[u8]) -> usize {

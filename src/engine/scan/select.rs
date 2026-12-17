@@ -6,8 +6,8 @@ use super::{
 use crate::{
     Error, Key, Result,
     engine::{
-        Cell,
-        delta::{self, Mark},
+        Cell, checkpoint,
+        delta::Mark,
         expression::{KeyDecoder, Predicate, decode_key},
         ordered::compare_keys,
     },
@@ -221,20 +221,14 @@ impl Plan {
         let mut rows = Vec::new();
         let mut winners = Winners::default();
         let mut operations = Vec::new();
-        let mut commit = 0_u64;
+        let mut stream = checkpoint::Stream::new(&frames);
         while frames.advance()? {
-            commit += 1;
             operations.clear();
-            let (pages, marks) = if file.header.mutations() {
-                delta::decode(schema, frames.payload())?
-            } else {
-                let pages = crate::engine::journal::indexed_pages(
-                    &file.header,
-                    frames.payload(),
-                    revision.as_ref().map(|_| &mut operations),
-                )?;
-                (pages, Vec::new())
-            };
+            let (pages, marks, origins) = stream.next(
+                &file.header,
+                frames.payload(),
+                revision.as_ref().map(|_| &mut operations),
+            )?;
             let flat = crate::engine::grouped::flat(schema, pages)?;
             let group = data::decode(schema, &flat)?;
             usage = usage
@@ -247,13 +241,17 @@ impl Plan {
                         return Err(Error::Corrupt);
                     };
                     let key: Row = identity.iter().map(|&i| row[i].clone()).collect();
-                    let version = Version {
-                        revision: value,
-                        commit_seq: commit,
-                        op_index: operations
+                    let (commit_seq, op_index) = origins.get(offset).copied().unwrap_or((
+                        stream.commit,
+                        operations
                             .get(offset)
                             .copied()
                             .unwrap_or(u32::try_from(offset).map_err(|_| Error::Corrupt)?),
+                    ));
+                    let version = Version {
+                        revision: value,
+                        commit_seq,
+                        op_index,
                     };
                     winners.record(codec, key, version, rows.len() + offset, marks.next())?;
                 }
@@ -290,7 +288,7 @@ impl Plan {
             mask: None,
             report: format!(
                 "full scan groups={} columns_decoded={}",
-                guard.prefix.generation,
+                stream.groups,
                 schema.fields.len()
             ),
             fields: self.fields,

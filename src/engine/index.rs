@@ -1,6 +1,6 @@
 //! A directory built once from the verified immutable prefix of a guard.
 use super::{
-    Cell, Guard, Header, Partition, Row, Usage,
+    Cell, Guard, Header, Partition, Row, Usage, checkpoint,
     data::{
         self,
         pages::index::{describe, gather, page_bytes},
@@ -24,8 +24,10 @@ mod barriers;
 
 pub(super) struct Catalog {
     pages: Vec<PageOffset>,
-    starts: Vec<usize>,
+    starts: Vec<(usize, u64)>,
     operations: Vec<u32>,
+    origins: Vec<(u64, u32)>,
+    tombstones: Vec<usize>,
     columns: Vec<Vec<Cell>>,
     identity: Vec<usize>,
     revision: Option<usize>,
@@ -62,17 +64,17 @@ impl Catalog {
         let mut usage = Usage::default();
         let mut starts = Vec::new();
         let mut operations = Vec::new();
+        let mut origins = Vec::new();
         let mut deletions = Vec::new();
+        let mut stream = checkpoint::Stream::new(&frames);
         while let Some((offset, payload)) = frames.next_payload()? {
-            starts.push(usage.rows);
             let stored = payload.len();
-            let payload = if header.mutations() {
-                let (pages, marks) = super::delta::decode(schema, payload)?;
-                barriers::collect(&mut deletions, usage.rows, marks);
-                pages
-            } else {
-                super::journal::indexed_pages(header, payload, Some(&mut operations))?
-            };
+            let (payload, marks, tokens) = stream.next(header, payload, Some(&mut operations))?;
+            starts.push((usage.rows, stream.commit));
+            if !tokens.is_empty() {
+                origins = tokens;
+            }
+            barriers::collect(&mut deletions, usage.rows, marks);
             let offset = offset
                 .checked_add((stored - payload.len()) as u64)
                 .ok_or(Error::Corrupt)?;
@@ -110,6 +112,8 @@ impl Catalog {
             pages,
             starts,
             operations,
+            origins,
+            tombstones: Vec::new(),
             columns,
             identity,
             revision,
@@ -219,7 +223,19 @@ impl Catalog {
     }
 
     pub(super) fn version(&self, row: usize) -> Result<Version> {
-        let page = &self.pages[self.group(row)];
+        let (commit_seq, op_index) = if let Some(&origin) = self.origins.get(row) {
+            origin
+        } else {
+            let run = self.pages[self.group(row)].run;
+            let (start, commit) =
+                self.starts[usize::try_from(run - 1).map_err(|_| Error::Corrupt)?];
+            let index = self
+                .operations
+                .get(row)
+                .copied()
+                .unwrap_or(u32::try_from(row - start).map_err(|_| Error::Corrupt)?);
+            (commit, index)
+        };
         Ok(Version {
             revision: match self.revision {
                 Some(i) => {
@@ -230,15 +246,8 @@ impl Catalog {
                 }
                 None => 0,
             },
-            commit_seq: page.run,
-            op_index: if let Some(&original) = self.operations.get(row) {
-                original
-            } else {
-                u32::try_from(
-                    row - self.starts[usize::try_from(page.run - 1).map_err(|_| Error::Corrupt)?],
-                )
-                .map_err(|_| Error::Corrupt)?
-            },
+            commit_seq,
+            op_index,
         })
     }
 
@@ -381,7 +390,7 @@ impl IndexedReader for Partition {
             scope: IndexScope {
                 table_id: self.header.table_id,
                 partition: self.header.partition,
-                generation: guard.prefix.generation,
+                generation: guard.cache.epoch,
                 visible_through: guard.prefix.generation,
                 contract_hash: self.schema().contract_hash.clone(),
                 schema_hash: self.schema().schema_hash.clone(),

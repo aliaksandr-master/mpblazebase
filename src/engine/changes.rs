@@ -139,7 +139,7 @@ impl Partition {
             prepare(&guard, &mut group)?;
             let payload = delta::encode(schema, &group.rows, &group.marks)?;
             let mut state = self.state()?;
-            if state.disk.generation() != guard.generation() {
+            if state.disk.epoch() != guard.generation() {
                 // A concurrent publication may have changed a base or the
                 // commit sequence used for a later operation in this batch.
                 continue;
@@ -155,7 +155,10 @@ impl Partition {
     }
 
     fn points(&self, guard: &Guard<'_>, group: &mut Group, operations: &[Operation]) -> Result<()> {
-        let commit_seq = guard.generation().checked_add(1).ok_or(Error::OutOfSpace)?;
+        let commit_seq = guard
+            .visible_through()
+            .checked_add(1)
+            .ok_or(Error::OutOfSpace)?;
         let schema = self.schema();
         let codec = KeyDecoder::new(schema)?;
         let mut staged = self.bases(guard, operations, &codec)?;

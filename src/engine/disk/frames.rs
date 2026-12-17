@@ -3,14 +3,16 @@
 
 use std::{ops::Range, sync::Arc};
 
-use super::{Error, FRAME_LIMIT, File, Hash, LocalFile, Prefix, Result, body_size, number, read};
+use super::{
+    Error, FRAME_LIMIT, File, Hash, LocalFile, Pin, Prefix, Result, body_size, number, read,
+};
 
 pub(super) const WINDOW: usize = 64 * 1024;
 const LENGTH: usize = size_of::<u64>();
 
 pub(in crate::engine) struct Frames<F = LocalFile> {
     file: Arc<F>,
-    data_start: u64,
+    pin: Pin,
     pinned: Prefix,
     current: Option<Prefix>,
     buffer: Vec<u8>,
@@ -19,16 +21,24 @@ pub(in crate::engine) struct Frames<F = LocalFile> {
 }
 
 impl<F: File> Frames<F> {
-    pub(super) fn new(file: Arc<F>, initial: Prefix, pinned: Prefix) -> Self {
+    pub(super) fn new(file: Arc<F>, pin: Pin, pinned: Prefix) -> Self {
         Self {
             file,
-            data_start: initial.end,
+            current: Some(pin.start),
+            pin,
             pinned,
-            current: Some(initial),
             buffer: Vec::new(),
             unread: 0..0,
             payload: 0..0,
         }
+    }
+
+    pub(in crate::engine) fn base_generation(&self) -> u64 {
+        self.pin.start.generation
+    }
+
+    pub(in crate::engine) fn checkpoint_rows(&self) -> u64 {
+        self.pin.checkpoint_rows
     }
 
     pub(in crate::engine) fn advance(&mut self) -> Result<bool> {
@@ -47,7 +57,7 @@ impl<F: File> Frames<F> {
     }
 
     pub(in crate::engine) fn read_page(&self, block: &crate::layout::Block) -> Result<Vec<u8>> {
-        if block.length == 0 || block.offset.saturating_sub(self.data_start) < LENGTH as u64 {
+        if block.length == 0 || block.offset.saturating_sub(self.pin.start.end) < LENGTH as u64 {
             return Err(Error::Corrupt);
         }
         // A page must leave room for at least the enclosing frame's digest.

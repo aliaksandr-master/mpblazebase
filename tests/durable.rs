@@ -1,4 +1,5 @@
 mod common;
+mod compaction;
 mod compression;
 mod ingestion;
 mod mutations;

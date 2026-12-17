@@ -1,7 +1,7 @@
 //! Mutation summaries are derived from the exact pinned prefix, never used
 //! as permission to skip an unresolved group.
 use super::{
-    Disk, Guard, Header, Partition, Row, Usage, checked_prefix, data,
+    Disk, Guard, Header, Partition, Row, Usage, checked_prefix, checkpoint, data,
     delta::{self, Mark},
     disk::Backend,
     expression::decode_key,
@@ -11,7 +11,7 @@ use crate::{CommitSeq, Error, Result, maintenance::Diagnostic, mutation::Range, 
 use std::collections::BTreeSet;
 
 /// Physical contributions overlapping the requested identity interval.
-/// One group is one publication, even for an ordinary row or column batch.
+/// A checkpoint groups its retained operations at the rewrite's logical cutoff.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MutationGroup {
@@ -25,8 +25,8 @@ pub struct MutationGroup {
 }
 
 /// Changes intersecting a half-open interval of a single snapshot.
-/// The watermark identifies the last overlapping commit, including late data.
-/// No group is certified clean before compaction.
+/// The watermark identifies the last overlapping physical group's cutoff.
+/// No group is certified clean, even after compaction.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MutationCoverage {
@@ -44,13 +44,39 @@ impl MutationGroup {
             Mark::Range(_) => self.ranges += 1,
         }
     }
+}
 
-    fn report(&self, groups: usize, deltas: usize) -> Diagnostic {
+#[derive(Default)]
+pub(super) struct Stats {
+    total: MutationGroup,
+    groups: usize,
+    deltas: usize,
+}
+
+impl Stats {
+    pub(super) fn update(&mut self, rows: usize, marks: &[Mark]) {
+        self.groups += 1;
+        if marks.is_empty() {
+            self.total.puts += rows;
+        } else {
+            self.deltas += usize::from(marks.iter().any(|m| !matches!(m, Mark::Put)));
+            for mark in marks {
+                self.total.record(mark);
+            }
+        }
+    }
+
+    pub(super) fn report(&self) -> Diagnostic {
+        let Self {
+            total,
+            groups,
+            deltas,
+        } = self;
         Diagnostic {
             component: "mutations".into(),
             message: format!(
                 "groups={groups} delta_groups={deltas} puts={} patches={} deletes={} deleted_ranges={} clean_groups=0",
-                self.puts, self.patches, self.deletes, self.ranges
+                total.puts, total.patches, total.deletes, total.ranges
             ),
         }
     }
@@ -60,24 +86,14 @@ pub(super) fn verify_mutations(
     disk: &Disk<impl Backend>,
     header: &Header,
 ) -> Result<(Usage, Option<Diagnostic>)> {
-    let mut total = MutationGroup::default();
-    let mut groups = 0;
-    let mut deltas = 0;
+    let mut stats = Stats::default();
     let usage = checked_prefix(disk, header, |payload| {
         let (pages, marks) = delta::decode(&header.schema, payload)?;
         let rows = data::validate_payload(&header.schema, pages)?;
-        groups += 1;
-        if marks.is_empty() {
-            total.puts += rows;
-        } else {
-            deltas += usize::from(marks.iter().any(|m| !matches!(m, Mark::Put)));
-            for mark in &marks {
-                total.record(mark);
-            }
-        }
+        stats.update(rows, &marks);
         Ok(rows)
     })?;
-    Ok((usage, Some(total.report(groups, deltas))))
+    Ok((usage, Some(stats.report())))
 }
 
 struct Interval {
@@ -103,11 +119,11 @@ impl Interval {
     fn collect(
         &self,
         file: &Partition,
-        payload: &[u8],
+        pages: &[u8],
+        marks: &[Mark],
         output: &mut MutationCoverage,
     ) -> Result<usize> {
         let schema = file.schema();
-        let (pages, marks) = delta::decode(schema, payload)?;
         let rows = data::decode(schema, pages)?;
         let mut group = MutationGroup {
             commit: output.through,
@@ -144,7 +160,8 @@ impl Interval {
 
 impl Partition {
     /// Decode the pinned prefix and summarize changes inside `range`.
-    /// Counts include superseded operations and overlapping range markers.
+    /// Counts include retained superseded operations and overlapping range
+    /// markers. Compaction discards superseded data rows.
     ///
     /// # Errors
     /// Requires a mutation profile, a guard from this file, non-reversed
@@ -172,11 +189,13 @@ impl Partition {
             std::cmp::Ordering::Less => {}
         }
         let mut frames = self.frames(guard)?;
+        let mut stream = checkpoint::Stream::new(&frames);
         let mut usage = Usage::default();
         while frames.advance()? {
-            output.through += 1;
             let payload = frames.payload();
-            let rows = interval.collect(self, payload, &mut output)?;
+            let (pages, marks, _) = stream.next(&self.header, payload, None)?;
+            output.through = stream.commit;
+            let rows = interval.collect(self, pages, &marks, &mut output)?;
             usage = usage
                 .extend(schema.fields.len(), rows, payload.len())
                 .map_err(|_| Error::Corrupt)?;

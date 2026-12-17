@@ -2,15 +2,18 @@
 
 use std::{path::Path, sync::Arc};
 
-use zerocopy::{FromBytes, IntoBytes, little_endian::U64};
-
 use crate::{Error, Result, maintenance::Diagnostic, storage::File};
 
 mod frames;
 mod local;
+mod rewrite;
+mod roots;
 pub(super) use frames::Frames;
-use local::LocalFile;
+pub(super) use local::LocalFile;
 pub use local::{LocalFs, TableRoot};
+use rewrite::Leases;
+pub(super) use rewrite::{Pin, Prepared, REWRITE_OVERHEAD};
+use roots::Layout;
 #[cfg(test)]
 #[path = "disk.tests.rs"]
 mod tests;
@@ -22,7 +25,7 @@ const VERSION: u64 = super::metadata::FORMAT_MAJOR as u64; // Little-endian majo
 pub(super) const HEADER_LIMIT: u64 = 1024 * 1024;
 const FRAME_LIMIT: u64 = super::data::MAX_BYTES as u64;
 const DIGEST: u64 = 32;
-const FRAME_OVERHEAD: u64 = 8 + DIGEST;
+pub(super) const FRAME_OVERHEAD: u64 = 8 + DIGEST;
 const SLOT_BYTES: usize = 136;
 type Hash = [u8; 32];
 const SLOT_BODY: usize = SLOT_BYTES - size_of::<Hash>();
@@ -30,6 +33,7 @@ const SLOT_BODY: usize = SLOT_BYTES - size_of::<Hash>();
 pub(super) trait Backend: File {
     fn len(&self) -> Result<u64>;
     fn sync_parent(&self) -> Result<()>;
+    fn trim_tail(&self, length: u64) -> Result<()>;
 }
 
 fn read(file: &impl File, mut offset: u64, mut bytes: &mut [u8]) -> Result<()> {
@@ -84,7 +88,7 @@ fn body(
 enum Slot {
     Empty,
     Invalid,
-    Valid(Root),
+    Valid(Root, Layout),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,19 +124,6 @@ impl Prefix {
     }
 }
 
-#[derive(FromBytes, IntoBytes)]
-#[repr(C)]
-struct Envelope {
-    generation: U64,
-    end: U64,
-    required: U64,
-    header: Hash,
-    hash: Hash,
-    rows: U64,
-    payload_bytes: U64,
-    checksum: Hash,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Root {
     prefix: Prefix,
@@ -158,80 +149,9 @@ impl Root {
         })
     }
 
+    #[cfg(test)]
     fn slot(self, header: Hash) -> [u8; SLOT_BYTES] {
-        let record = Envelope {
-            generation: self.prefix.generation.into(),
-            end: self.prefix.end.into(),
-            required: U64::ZERO,
-            header,
-            hash: self.prefix.hash,
-            rows: self.rows.into(),
-            payload_bytes: self.payload_bytes.into(),
-            checksum: [0; 32],
-        };
-        let mut bytes: [u8; SLOT_BYTES] = zerocopy::transmute!(record);
-        let checksum = blake3::hash(&bytes[..SLOT_BODY]);
-        bytes[SLOT_BODY..].copy_from_slice(checksum.as_bytes());
-        bytes
-    }
-
-    fn newest(file: &impl File, initial: Prefix, size: u64) -> Result<(Self, [Slot; 2])> {
-        let mut newest = None;
-        let mut slots = [Slot::Empty; 2];
-        for (index, status) in slots.iter_mut().enumerate() {
-            let index = index as u64;
-            let mut slot = [0; SLOT_BYTES];
-            read(file, index * STRIDE, &mut slot)?;
-            if slot[SLOT_BODY..] != *blake3::hash(&slot[..SLOT_BODY]).as_bytes() {
-                if slot != [0; SLOT_BYTES] {
-                    *status = Slot::Invalid;
-                }
-                continue; // An interrupted slot write can leave a torn envelope.
-            }
-            let record: Envelope = zerocopy::transmute!(slot);
-            let generation = record.generation.get();
-            if generation % 2 != index || record.header != initial.hash {
-                return Err(Error::Corrupt);
-            }
-            let root = Self {
-                prefix: Prefix {
-                    generation,
-                    end: record.end.get(),
-                    hash: record.hash,
-                },
-                rows: record.rows.get(),
-                payload_bytes: record.payload_bytes.get(),
-            };
-            *status = Slot::Valid(root);
-            if newest
-                .as_ref()
-                .is_none_or(|&(last, _, _)| generation > last)
-            {
-                newest = Some((generation, root, record.required.get()));
-            }
-        }
-        // Interpret requirements only after selecting the freshest intact envelope.
-        let (generation, root, required) = newest.ok_or(Error::Corrupt)?;
-        if required != 0 {
-            return Err(Error::Unsupported);
-        }
-        let end = root.prefix.end;
-        let rows = root.rows;
-        let payload_bytes = root.payload_bytes;
-        let expected = generation
-            .checked_mul(FRAME_OVERHEAD)
-            .and_then(|n| initial.end.checked_add(n))
-            .and_then(|n| n.checked_add(payload_bytes));
-        if end > size
-            || expected != Some(end)
-            || !(generation..=generation.saturating_mul(FRAME_LIMIT)).contains(&payload_bytes)
-            || !(generation..=generation.saturating_mul(super::data::MAX_CELLS as u64))
-                .contains(&rows)
-            || (generation == 0 && root.prefix.hash != initial.hash)
-        {
-            return Err(Error::Corrupt);
-        }
-        Ok((root, slots))
+        Layout::legacy(self.prefix.generation).slot(self, header)
     }
 }
 
@@ -240,6 +160,8 @@ pub(super) struct Disk<F = LocalFile> {
     header: Vec<u8>,
     initial: Prefix,
     root: Root,
+    layout: Layout,
+    leases: Leases,
     slots: [Slot; 2],
 }
 
@@ -288,15 +210,18 @@ impl<F: Backend> Disk<F> {
             rows: 0,
             payload_bytes: 0,
         };
+        let layout = Layout::initial(header);
         file.write_at(HEADER, &bytes)?;
-        file.write_at(0, &root.slot(hash))?;
+        file.write_at(0, &layout.slot(root, hash))?;
         Self::persist(&file)?;
         Ok(Self {
             file: Arc::new(file),
             header: header.to_vec(),
             initial,
             root,
-            slots: [Slot::Valid(root), Slot::Empty],
+            layout,
+            leases: Leases::default(),
+            slots: [Slot::Valid(root, layout), Slot::Empty],
         })
     }
 
@@ -332,12 +257,14 @@ impl<F: Backend> Disk<F> {
             end: HEADER + 24 + len + DIGEST,
             hash,
         };
-        let (root, slots) = Root::newest(&file, initial, size)?;
+        let (root, layout, slots) = Root::newest(&file, initial, size, &header)?;
         Ok(Self {
             file: Arc::new(file),
             header,
             initial,
             root,
+            layout,
+            leases: Leases::default(),
             slots,
         })
     }
@@ -350,7 +277,7 @@ impl<F: Backend> Disk<F> {
         let mut report = Vec::new();
         for (index, slot) in self.slots.iter().enumerate() {
             let state = match slot {
-                Slot::Valid(root) => format!("generation={}", root.prefix.generation),
+                Slot::Valid(root, layout) => layout.diagnostic(*root),
                 Slot::Empty => "empty".into(),
                 Slot::Invalid => "invalid".into(),
             };
@@ -378,6 +305,18 @@ impl<F: Backend> Disk<F> {
         self.root.prefix.generation
     }
 
+    pub(super) fn epoch(&self) -> u64 {
+        self.layout.epoch
+    }
+
+    pub(super) fn frame_count(&self) -> u64 {
+        self.generation() - self.layout.base_generation
+    }
+
+    pub(super) fn checkpoint_rows(&self) -> u64 {
+        self.layout.checkpoint_rows
+    }
+
     pub(super) fn prefix(&self) -> Prefix {
         self.root.prefix
     }
@@ -399,19 +338,44 @@ impl<F: Backend> Disk<F> {
 
     pub(super) fn append(&mut self, payload: &[u8], rows: usize) -> Result<()> {
         let next = self.root.next(payload, rows)?;
-        let start = self.prefix().end;
+        let layout = self.layout.append(self.initial, next)?;
+        Self::write_frame(
+            &self.file,
+            self.prefix().end,
+            payload,
+            next.prefix,
+            payload.len(),
+        )?;
+        self.commit(next, layout)
+    }
+
+    fn write_frame(
+        file: &F,
+        start: u64,
+        payload: &[u8],
+        next: Prefix,
+        chunk_size: usize,
+    ) -> Result<()> {
+        file.write_at(start, &(payload.len() as u64).to_le_bytes())?;
+        let mut offset = start + 8;
+        for chunk in payload.chunks(chunk_size) {
+            file.write_at(offset, chunk)?;
+            offset += chunk.len() as u64;
+        }
+        file.write_at(next.end - DIGEST, &next.hash)?;
+        file.sync_all()
+    }
+
+    fn commit(&mut self, next: Root, layout: Layout) -> Result<()> {
         self.file
-            .write_at(start, &(payload.len() as u64).to_le_bytes())?;
-        self.file.write_at(start + 8, payload)?;
-        self.file
-            .write_at(next.prefix.end - DIGEST, &next.prefix.hash)?;
-        self.sync_all()?;
-        let generation = next.prefix.generation;
-        self.file
-            .write_at(generation % 2 * STRIDE, &next.slot(self.initial.hash))
+            .write_at(
+                layout.epoch % 2 * STRIDE,
+                &layout.slot(next, self.initial.hash),
+            )
             .and_then(|()| self.sync_all())
             .map_err(|_| Error::UnknownOutcome)?;
-        self.slots[usize::from(!generation.is_multiple_of(2))] = Slot::Valid(next);
+        self.slots[layout.index()] = Slot::Valid(next, layout);
+        self.layout = layout;
         self.root = next;
         Ok(())
     }
@@ -435,8 +399,8 @@ impl<F: Backend> Disk<F> {
     // slot. Empty and torn slots are reported separately by root_diagnostics.
     pub(super) fn check_spare(&self, prefix: Prefix, usage: super::Usage) -> Result<()> {
         if prefix.generation + 1 == self.generation()
-            && let Slot::Valid(spare) =
-                self.slots[usize::from(!prefix.generation.is_multiple_of(2))]
+            && let Slot::Valid(spare, _) = self.slots[1 - self.layout.index()]
+            && spare.prefix.generation != self.generation()
         {
             let expected = Root {
                 prefix,
@@ -451,13 +415,7 @@ impl<F: Backend> Disk<F> {
     }
 
     pub(super) fn frames(&self, prefix: Prefix) -> Result<Frames<F>> {
-        if prefix.generation > self.generation() {
-            return Err(Error::InvalidSnapshot);
-        }
-        if prefix.end > self.prefix().end || prefix.end > self.file.len()? {
-            return Err(Error::Corrupt);
-        }
-        Ok(Frames::new(Arc::clone(&self.file), self.initial, prefix))
+        self.pinned_frames(prefix, &self.pin())
     }
 
     pub(super) fn visit_prefix(

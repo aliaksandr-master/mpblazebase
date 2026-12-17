@@ -43,7 +43,7 @@ impl Partition {
     /// read and integrity errors. A failed pass does not grant a proof.
     pub fn prepare_ordered(&self, guard: &Guard<'_>) -> Result<()> {
         self.check_guard(guard)?;
-        if self.schema().revision_field.is_some() {
+        if self.header.compactable() || self.schema().revision_field.is_some() {
             return Err(Error::Unsupported);
         }
         // The flag conveys no other mutable state. A stale false only costs another pass.

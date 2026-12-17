@@ -122,6 +122,15 @@ impl File for Fake {
 }
 
 impl Backend for Fake {
+    fn trim_tail(&self, length: u64) -> Result<()> {
+        self.step("trim")?;
+        self.0
+            .bytes
+            .borrow_mut()
+            .truncate(usize::try_from(length).unwrap());
+        self.sync_all()
+    }
+
     fn len(&self) -> Result<u64> {
         if self.0.unavailable_length.get() {
             return Err(io::Error::other("metadata unavailable").into());
@@ -141,6 +150,9 @@ fn seeded() -> Disk<Fake> {
 
 #[path = "disk/tests/frames.rs"]
 mod frames;
+
+#[path = "disk/rewrite.tests.rs"]
+mod rewrite_tests;
 
 #[test]
 fn io_budget_for_append_and_lending_scan() -> Result<()> {
@@ -466,7 +478,7 @@ fn generation_zero_must_match_the_initial_prefix() -> Result<()> {
     ] {
         disk.file.write_at(0, &root.slot(initial.hash))?;
         assert!(matches!(
-            Root::newest(disk.file.as_ref(), initial, u64::MAX),
+            Root::newest(disk.file.as_ref(), initial, u64::MAX, disk.header()),
             Err(Error::Corrupt)
         ));
     }
@@ -503,7 +515,7 @@ fn checksummed_root_requires_an_exact_extent_and_nonempty_frames() -> Result<()>
             ..root
         };
         disk.file.write_at(STRIDE, &candidate.slot(initial.hash))?;
-        let result = Root::newest(disk.file.as_ref(), initial, end);
+        let result = Root::newest(disk.file.as_ref(), initial, end, disk.header());
         if matches!(payload_bytes, 1 | FRAME_LIMIT) {
             assert_eq!(result?.0.payload_bytes, payload_bytes);
         } else {
@@ -534,7 +546,7 @@ fn checksummed_root_requires_an_exact_extent_and_nonempty_frames() -> Result<()>
     ] {
         disk.file.write_at(STRIDE, &bad.slot(initial.hash))?;
         assert!(matches!(
-            Root::newest(disk.file.as_ref(), initial, u64::MAX),
+            Root::newest(disk.file.as_ref(), initial, u64::MAX, disk.header()),
             Err(Error::Corrupt)
         ));
     }
