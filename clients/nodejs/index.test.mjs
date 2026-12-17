@@ -219,4 +219,3 @@ test('a successful frame cannot acknowledge zero or a prefix behind the ticket',
     await assert.rejects(db.barrier(ticket), { code: 'UnknownOutcome' })
   }
 })
-
