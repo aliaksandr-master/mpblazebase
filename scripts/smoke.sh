@@ -7,7 +7,7 @@ flags=(--locked --offline --frozen)
 target=$(cargo metadata "${flags[@]}" --no-deps --format-version 1 | jq -er .target_directory)
 mkdir -p "$target"
 scratch=$(mktemp -d "$target/guide.XXXXXXXX")
-trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart,sealed.mpart}; rmdir "$scratch"' EXIT
+trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart,sealed.mpart,paths.mpart}; rmdir "$scratch"' EXIT
 
 cargo build "${flags[@]}" --lib --bin mpblaze --example durable --message-format json >"$scratch/build.json"
 cargo build "${flags[@]}" --profile dist --bin mpblaze --example durable --message-format json >"$scratch/dist.json"
