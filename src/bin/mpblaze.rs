@@ -1,7 +1,7 @@
 //! Local file diagnostics, maintenance and synchronization through a live owner.
 use mpblaze_base::{
     codegen::EntryPoint,
-    engine::{ControlSocket, DailyTable, EvolvingDay, Inspector, Partition},
+    engine::{ControlSocket, DailyTable, EvolvingDay, Inspector, Partition, RemoteWriter},
     maintenance::{Command, CommandControl, Mode},
 };
 use std::{
@@ -126,6 +126,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             (Some("inspect"), Some(path), None) => (Command::Inspect, path),
             (Some("verify"), Some(path), None) => (Command::Verify, path),
             (Some("check"), Some(path), None) => (Command::Check, path),
+            (Some("owner-status"),Some(socket),None) => {
+                let s=RemoteWriter::inspect(Path::new(&socket))?;
+                writeln!(io::stdout().lock(),"owner: session={:032x} epoch={} accepted={} durable={} pending={} pins={} fenced={} retries={}",u128::from_be_bytes(s.epoch.session),s.epoch.number,s.accepted,s.durable,s.pending,s.pins,s.fenced,s.retries)?;
+                return Ok(());
+            }
             (Some("force-sync"), Some(socket), None) => {
                 let through = ControlSocket::force_sync(Path::new(&socket))?;
                 writeln!(io::stdout().lock(), "force-sync: durable_through={through}")?;
@@ -138,7 +143,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check|analyze|verify> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | schema-diff ROOT NEXT | <migrate|rebuild> ROOT NEXT [--dry-run] | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
+                "usage: mpblaze <inspect|check|analyze|verify> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | schema-diff ROOT NEXT | <migrate|rebuild> ROOT NEXT [--dry-run] | route ROOT TIMESTAMP_NS | owner-status SOCKET | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
                     .into(),
             ),
         };

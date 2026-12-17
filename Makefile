@@ -41,9 +41,9 @@ endif
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
-	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations \
+	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync owner-status example-replacement bench-replacement example-mutations bench-mutations \
 	example-compaction bench-compaction analyze compact optimize defragment \
-	example-sealing bench-sealing seal verify-file example-paths bench-paths example-parallel bench-parallel example-views bench-views example-aggregates bench-aggregates example-codegen bench-codegen example-materialized bench-materialized example-evolution bench-evolution schema-diff migrate rebuild codegen explain-view
+	example-sealing bench-sealing seal verify-file example-paths bench-paths example-parallel bench-parallel example-views bench-views example-aggregates bench-aggregates example-codegen bench-codegen example-materialized bench-materialized example-evolution bench-evolution example-coordinated bench-coordinated schema-diff migrate rebuild codegen explain-view
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -98,7 +98,7 @@ test-unit: ## Unit tests, optionally FILTER=substring
 	cargo test $(WORKSPACE) --lib -- "$$FILTER"
 
 test-integration: ## API, storage, CLI and I/O integration tests
-	cargo test $(WORKSPACE) --test api --test durable --test cli --test process --test io_path -- "$$FILTER"
+	cargo test $(WORKSPACE) --test api --test durable --test cli --test process --test coordinated --test io_path -- "$$FILTER"
 
 test-doc: ## Rust documentation tests
 	cargo test $(WORKSPACE) --doc
@@ -184,6 +184,9 @@ bench-compression: ## Compare raw and grouped files using identical rows
 example-ingestion: ## Write and retry identified submissions in a new FILE
 	cargo run $(LOCKED) --example ingestion -- create "$$FILE"
 
+owner-status: ## Inspect the live coordinated owner on SOCKET
+	cargo run $(LOCKED) --bin mpblaze -- owner-status "$$SOCKET"
+
 force-sync: ## Ask a running owner to persist through its cutoff on SOCKET
 	cargo run $(LOCKED) --bin mpblaze -- force-sync "$$SOCKET"
 
@@ -216,6 +219,12 @@ rebuild: ## Preview an explicit rebuild, APPLY=1 to switch datasets
 migrate rebuild:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$ROOT" "$$NEXT" "$$@"
+
+example-coordinated: ## Run two producers and revoke old tickets in a new private ROOT
+	cargo run $(LOCKED) --example coordinated -- create "$$ROOT"
+
+bench-coordinated: ## Compare local admission, socket contention and durable handoff
+	cargo run $(LOCKED) --profile dist --example coordinated -- bench
 
 example-evolution: ## Add a fee and pin the original snapshot in a new ROOT
 	cargo run $(LOCKED) --example evolution -- create "$$ROOT"
@@ -286,7 +295,7 @@ compact optimize defragment seal:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-views bench-aggregates bench-codegen bench-materialized bench-evolution bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-views bench-aggregates bench-codegen bench-materialized bench-evolution bench-coordinated bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex MUTANT_FILE=glob
 	@bash scripts/release.sh clean && \
