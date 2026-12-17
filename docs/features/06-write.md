@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.5.0](../stages/1.5.0.md) | Planned | Allow full replacements only under an explicit replacing contract. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Validate conditional operations as one partition batch. |
 
 ## Design and usage
@@ -47,6 +46,11 @@ Persist the retry identity with the outcome. Within its documented window, repla
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Accept ordered synchronous append batches and wait for durable completion. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Add bounded buffering, unordered admission, async waits and identified retries. |
+| [1.5.0](../stages/1.5.0.md) | Experimental | Allow full replacements only under an explicit replacing contract. |
+
+`FileOptions::versioned` selects complete replacements. Row and column submissions supply the revision field. An earlier revision can be durable without being visible. The ticket tracks publication independently of the visible winner.
+
+Rust `mpblaze-base` 1.5.0 on the experimental local profile. See the [example](../../clients/rust/examples/replacement.rs), [reference tests](../../tests/replacement/mod.rs) and [usage guide](../user-guide.md#replace-rows-by-revision).
 
 `Buffered` accepts owned row batches or copies general-order column fragments. A buffered ticket signals admission. Committed and durable requests wait for both persistence barriers. A failed reservation returns `Backpressure`.
 

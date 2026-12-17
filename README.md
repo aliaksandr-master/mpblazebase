@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered append-only storage. Version 1.4.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.5.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 ## Try it locally
 
@@ -16,7 +16,7 @@ make check-file FILE=trades.mpart
 
 The example refuses to replace an existing file. Opening the file and running `inspect` validate the roots and positional descriptor without reading data pages. Use `check` to verify the complete committed prefix. Both diagnostic commands take a shared lock and leave the file unchanged. Run `make help` for the command list and `make ci` for full offline verification.
 
-For ordered input, [stream batches](docs/features/32-batch-reader.md) from a pinned snapshot. Use `prepare_ordered` once per guard to establish physical order. The stream can report errors after earlier batches. The default scans still verify the complete prefix before returning data.
+For ordered input, [stream batches](docs/features/32-batch-reader.md) from a pinned snapshot. Use `prepare_ordered` once per guard to establish physical order. The stream can report errors after earlier batches. For a full decode on every read, set `query.index = Some("full".into())`.
 
 The [experimental 1.1.0 workflow](docs/stages/1.1.0.md) is available in Rust. Run `make example-table ROOT=trades` with a new directory name. The [daily table example](clients/rust/examples/daily.rs) writes two UTC days in one request. Run `make route ROOT=trades NS=0` to resolve the second path from `mpblaze.toml`. Check each partition's outcome before retrying.
 
@@ -25,6 +25,8 @@ Run `make example-selective` for the [1.2.0 Rust example](clients/rust/examples/
 Use `make example-compression FILE=grouped.mpart` with a fresh path to try [adaptive groups and page codecs](docs/stages/1.3.0.md). Run `make check-file FILE=grouped.mpart` for codec counts and the decoded size. The original raw profile stays the default.
 
 Use `make example-ingestion FILE=queued.mpart` on a new path to share a [buffered owner](docs/stages/1.4.0.md), capture a barrier and retry a batch after reopening.
+
+Use `make example-replacement FILE=prices.mpart` on a new path to [resolve one row per key](docs/stages/1.5.0.md), pin an older version and verify the winning token after reopening.
 
 ## Release stages
 
@@ -37,7 +39,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Selective access](docs/stages/1.2.0.md) | Validate ordered writes, look up keys and project filtered ranges on one snapshot. | 1.2.0 | 🟡 Experimental |
 | [Compression](docs/stages/1.3.0.md) | Compress independent pages and adapt their size to the data. | 1.3.0 | 🟡 Experimental |
 | [Concurrent ingestion](docs/stages/1.4.0.md) | Accept buffered and asynchronous batches with bounded memory and durable retries. | 1.4.0 | 🟡 Experimental |
-| [Key replacement](docs/stages/1.5.0.md) | Read one winning record per key on tables that opt into replacement. | 1.5.0 | ⚪ Planned |
+| [Key replacement](docs/stages/1.5.0.md) | Read one winning record per key on tables that opt into replacement. | 1.5.0 | 🟡 Experimental |
 | [Conditional mutations](docs/stages/1.6.0.md) | Patch records and delete individual keys or key intervals safely. | 1.6.0 | ⚪ Planned |
 | [Online compaction](docs/stages/1.7.0.md) | Reclaim space inside the partition while readers and appenders continue. | 1.7.0 | ⚪ Planned |
 | [Sealed partitions](docs/stages/1.8.0.md) | Finalize historical data as verified read-only partitions. | 1.8.0 | ⚪ Planned |
@@ -80,7 +82,7 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Concurrent Rust access](docs/features/07-concurrency.md) | Share immutable snapshots and bound writer queues across sync and async APIs. | 1.4.0 | 🟡 Experimental |
 | [Out-of-order buffering](docs/features/26-reorder.md) | Reorder bounded input and route late rows to separate runs without dropping them. | 1.4.0 | 🟡 Experimental |
 | [Batch deduplication](docs/features/27-retry.md) | Recognize retries of the same durable batch within an explicit retention window. | 1.4.0 | 🟡 Experimental |
-| [Versioned updates and deletes](docs/features/08-mutations.md) | Resolve replacements, conditional patches and deletes by key and version. | 1.5.0 | ⚪ Planned |
+| [Versioned updates and deletes](docs/features/08-mutations.md) | Resolve full replacements by version. Conditional changes and deletes follow in 1.6.0. | 1.5.0 | 🟡 Experimental |
 | [Range deletes](docs/features/30-range-delete.md) | Hide older versions in a half-open key interval with one versioned marker. | 1.6.0 | ⚪ Planned |
 | [Online compaction](docs/features/10-compaction.md) | Merge covered ranges while preserving concurrent writes and pinned snapshots. | 1.7.0 | ⚪ Planned |
 | [Write amplification control](docs/features/29-amplification.md) | Budget maintenance traffic and report physical work per logical byte. | 1.7.0 | ⚪ Planned |

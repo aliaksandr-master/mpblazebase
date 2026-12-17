@@ -26,4 +26,6 @@ Set `QueueOptions::retention` to a positive duration. ID and canonical content h
 
 Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
 
+For [1.5.0 versioned files](../stages/1.5.0.md), replaying the same identified batch within retention preserves the original winner token. After expiry the same ID can produce a new commit sequence and break a revision tie. See the [replacement tests](../../tests/replacement/mod.rs).
+
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

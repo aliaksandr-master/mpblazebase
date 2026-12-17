@@ -29,4 +29,6 @@ The batch admits at most 1,000,000 requested cells, counted as keys times schema
 
 Rust `mpblaze-base` 1.2.0, experimental local profile. See the [example](../../clients/rust/examples/selective.rs) and [snapshot and conflict tests](../../tests/selective/mod.rs). Use `make bench-selective` to compare against individual lookups.
 
+For [1.5.0 versioned files](../stages/1.5.0.md), each result slot returns the winning row and token for that key at the pinned snapshot. See the [replacement tests](../../tests/replacement/mod.rs).
+
 Verified: Rust lookup and result assembly paths | Assumptions: append-only identity semantics | Check before sharing: release qualification.

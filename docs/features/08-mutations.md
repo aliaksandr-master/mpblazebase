@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.5.0](../stages/1.5.0.md) | Planned | Choose replacing semantics and resolve full rows by logical version. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Check expected versions, apply masked patches and delete points or key ranges. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Preserve logical tokens and deletion barriers through physical rewrites. |
 
@@ -44,6 +43,12 @@ A per-group mutation summary distinguishes possible replacements, patches and de
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.5.0](../stages/1.5.0.md) | Experimental | Choose replacing semantics and resolve full rows by logical version. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+For full replacements the greatest revision wins, with ties broken by commit sequence then original operation position. Reopening retains the same token. Conditional patches and deletes remain planned.
+
+Rust `mpblaze-base` 1.5.0 on the experimental local profile. See the [example](../../clients/rust/examples/replacement.rs), [reference tests](../../tests/replacement/mod.rs) and [usage guide](../user-guide.md#replace-rows-by-revision).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

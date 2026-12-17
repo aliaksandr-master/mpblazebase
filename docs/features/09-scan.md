@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.5.0](../stages/1.5.0.md) | Planned | Resolve replacing winners before testing mutable values. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Include patches and deletion barriers in visibility decisions. |
 | [1.9.0](../stages/1.9.0.md) | Planned | Use alternate projections, Top-N and cached results when valid. |
 | [1.10.0](../stages/1.10.0.md) | Planned | Parallelize independent work while preserving requested order. |
@@ -42,6 +41,11 @@ Cache keys must distinguish the query, bound values, contract and snapshot depen
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.2.0](../stages/1.2.0.md) | Experimental | Seek append-only keys, scan half-open identity ranges and apply typed predicates. |
+| [1.5.0](../stages/1.5.0.md) | Experimental | Resolve replacing winners before testing mutable values. |
+
+Versioned scans resolve one winner per key before evaluating mutable values. A filter cannot revive a previous row. The indexed and full paths preserve the same logical order. Physical ordered streaming returns `Unsupported` in versioned mode.
+
+Rust `mpblaze-base` 1.5.0 on the experimental local profile. See the [example](../../clients/rust/examples/replacement.rs), [reference tests](../../tests/replacement/mod.rs) and [usage guide](../user-guide.md#replace-rows-by-revision).
 
 Pin a snapshot and pass it to `Reader::read` with a `Query`. Use ascending integer keys, range `[42, 45)`, price predicate `> 100` and the ID and price fields. Given `(41, 150), (42, 120), (42, 90), (43, 110), (45, 180)`, an append-only scan returns `(42, 120), (43, 110)`. Without the predicate both copies of 42 survive.
 
@@ -53,7 +57,7 @@ The [planner](../../src/engine/scan/select.rs) returns rows in schema sort order
 
 The [predicate binder](../../src/engine/expression.rs) accepts Boolean calls to `eq`, `ne`, `lt`, `le`, `gt` and `ge` with a field followed by a literal of the same declared type. Combine two or more conditions with `and`. NULL fails every comparison, including `ne`. Encode fixed-width literals in little-endian form and Boolean values as one byte. UTF-8 and binary literals contain raw bytes. Float comparisons and `Order::By` return `Unsupported`.
 
-Set `Query.index` to `"pages"` for the [snapshot directory](34-page-index.md) or `"full"` for a full decode and sort. A selective query defaults to the directory. An unmodified `Query::all` keeps the full scan. A cursor reports ignored index names and hints.
+Set `Query.index` to `"pages"` for the [snapshot directory](34-page-index.md) or `"full"` for a full decode and sort. A selective query defaults to the directory. An unmodified `Query::all` scans the full append-only prefix. Versioned reads default to the directory, even for `Query::all`. A cursor reports ignored index names and hints.
 
 Rust `mpblaze-base` 1.2.0, experimental local profile. See the [example](../../clients/rust/examples/selective.rs), [reference comparisons](../../tests/selective/mod.rs) and [expression tests](../../src/engine/expression.tests.rs).
 

@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.5.0](../stages/1.5.0.md) | Planned | Declare replacement semantics explicitly for new contracts. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Choose automatic or manual compaction. |
 | [1.11.0](../stages/1.11.0.md) | Planned | Load versioned view definitions. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Coordinate contract changes with schema migration. |
@@ -20,6 +19,11 @@ Versioned [views](15-views.md), [schema migration](13-migration.md) and compacti
 | --- | --- | --- |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Generate a daily table contract, preserve optional hints and reload the request limit. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Configure queue limits and sync scheduling. |
+| [1.5.0](../stages/1.5.0.md) | Experimental | Declare replacement semantics explicitly for new contracts. |
+
+`Settings::daily_versioned` selects `[storage]` mode `versioned` and a numeric `[schema]` revision field ID (`revision_field`). The routing timestamp remains part of the key. Switching modes on reload fails. See the [daily tests](../../tests/routing/versioned.rs).
+
+Rust `mpblaze-base` 1.5.0 on the experimental local profile. See the [example](../../clients/rust/examples/replacement.rs), [reference tests](../../tests/replacement/mod.rs) and [usage guide](../user-guide.md#replace-rows-by-revision).
 
 Pass `QueueOptions` separately to each `Buffered` owner. Set positive byte, row, waiter and delay limits. A configured retry window requires IDs. These settings are local to the handle and do not change the daily TOML schema.
 
@@ -29,7 +33,7 @@ Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](.
 
 Run `make example-table ROOT=trades` with a new directory name to inspect a complete `trades/mpblaze.toml`. The [Rust example](../../clients/rust/examples/daily.rs) calls `Settings::daily(root, table_id, schema, field_id)`. This validates the [file descriptor](01-schema.md#implemented-behavior), computes its fingerprints and generates TOML in memory. `Local.create(&settings)` requires an existing root and publishes the configuration exclusively. The root path stays outside the TOML.
 
-The [settings implementation](../../src/engine/table/settings.rs) accepts one fixed profile. The persisted file is UTF-8 and limited to 4 MiB. Keep a backup of this file along with the partitions.
+For append-only tables the [settings implementation](../../src/engine/table/settings.rs) accepts one fixed profile. The persisted file is UTF-8 and limited to 4 MiB. Keep a backup of this file along with the partitions.
 
 | Location | Required settings |
 | --- | --- |
