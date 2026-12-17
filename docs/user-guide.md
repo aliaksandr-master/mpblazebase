@@ -463,17 +463,22 @@ filter = "price > :minimum"
 Load the definitions once, then bind a name and a snapshot. A price of 100 at scale 8 has an unscaled value of 10,000,000,000. The example returns ID 43 with price 101.50000000. ID 42 is exactly at the threshold. ID 44 has no price.
 
 ```rust
-use mpblaze_base::{
-    concurrency::Snapshots,
-    engine::{ViewCatalog, ViewValue},
-    views::Executor,
-};
+pub fn above_price(
+    file: &mpblaze_base::engine::Partition,
+    definitions: &std::path::Path,
+) -> mpblaze_base::Result<Vec<mpblaze_base::engine::Row>> {
+    use mpblaze_base::{
+        concurrency::Snapshots,
+        engine::{ViewCatalog, ViewValue},
+        views::Executor,
+    };
 
-let catalog = ViewCatalog::load(&file, std::path::Path::new("views.toml"))?;
-let guard = file.snapshot()?;
-let view = catalog.bind("above_price", &file, &guard)?;
-let args = [ViewValue::decimal(10_000_000_000, 8)];
-let rows = view.execute(&guard, view.plan(), &args)?;
+    let catalog = ViewCatalog::load(file, definitions)?;
+    let guard = file.snapshot()?;
+    let view = catalog.bind("above_price", file, &guard)?;
+    let args = [ViewValue::decimal(10_000_000_000, 8)];
+    view.execute(&guard, view.plan(), &args)
+}
 ```
 
 Pass values in the order of the TOML parameter declarations. Use `ViewValue::signed` for `i64` and `ViewValue::unsigned` for `u64`. Missing, null, extra, wrong-scale and out-of-precision arguments fail before the scan. Use `view.read(&args)` for repeated calls on the same guard or `view.query(&args)` to build an ordinary query. An explicit `Executor::execute` call checks the guard address, partition, generation and visible prefix, then runs the matching plan on the original pinned guard. The `required` list in `explain-view` includes the projection, filter, explicit order, physical sort keys, identity fields and revision field.
