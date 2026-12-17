@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.9.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.10.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.9.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.10.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -199,10 +199,10 @@ pub fn grouped_trades() -> mpblaze_base::Result<mpblaze_base::accelerators::File
 }
 ```
 
-- List a subset of `lz4`, `delta-lz4`, `sparse` in that order. LZ4 and sparse support fixed-width fields. Delta with LZ4 accepts only `i64`, `u64` and nanosecond timestamps. Variable fields remain raw. At least one field needs a non-raw candidate.
+- List a subset of `lz4`, `delta-lz4`, `sparse`, `dictionary` in that order. Dictionary encoding requires `u64` and MPD1 support. LZ4 and sparse support fixed-width fields. Delta with LZ4 accepts only `i64`, `u64` and nanosecond timestamps. Variable fields remain raw. At least one field needs a non-raw candidate.
 - `enable_page_codecs` selects `Compression::SchemaCodecs` and pins the reader and writer requirements. A grouped writer advertises `AdaptiveCodec`, `AdaptiveGranularity` and, with a sparse candidate, `SparseSerialization`. Older readers reject this profile at open. Keep daily tables and files shared with older clients raw.
 - A row batch uses one group. For columns, add `LayoutHint::AdaptiveGranularity { max_rows, target_bytes }` to `InsertOptions.layout` with two positive `NonZeroUsize` values. Count masks, offsets and values in the target. A legal oversized row stands alone. All groups share one ticket. The 64 MiB limit includes the directory and applies before and after compression.
-- To narrow one field's list, add `LayoutHint::AdaptiveCodec { field, candidates }` or `LayoutHint::SparseSerialization { field }`. Duplicate or conflicting choices fail before publication. The writer compares at most three candidate lengths. Ties favor raw, then the first smallest candidate. Sparse uses all-zero bits as the implicit value and keeps a separate validity mask.
+- To narrow one field's list, add `LayoutHint::AdaptiveCodec { field, candidates }` or `LayoutHint::SparseSerialization { field }`. Duplicate or conflicting choices fail before publication. The writer compares at most four candidate lengths. Ties favor raw, then the first smallest candidate. Sparse uses all-zero bits as the implicit value and keeps a separate validity mask.
 - Read through the same APIs. Use `make check-file FILE=grouped.mpart` for the group count, minimum and maximum group sizes, selected codec counts, stored and decoded page bytes and their ratio. File length also includes metadata. `inspect` does no page reads.
 
 See the [complete Rust example](../clients/rust/examples/compression.rs), [format and measurements](stages/1.3.0.md) and [boundary tests](../tests/compression/mod.rs).
@@ -428,6 +428,16 @@ Run `make example-paths FILE=quotes.mpart` with a new path. The [example](../cli
 - `ScanHint::ConditionCache { max_bytes }` accepts a nonzero budget. The first call evaluates the entire filtered range even with Top-N. Reuse the guard for repeated predicates. Changing output fields or the limit permits reuse. A different predicate or candidate sequence needs another evaluation. The cache holds one entry, including a compact negative result. This budget excludes temporary scan buffers and the page directory.
 
 Diagnostics show projection selection, cache hits, predicate evaluations and whether enough ordered rows established a complete bound. Page and group counters refer to the final filter and output reader. Directory construction, projection verification and alternate sort-key reads are separate work. See the [measurements and limits](stages/1.9.0.md).
+
+## Parallel scans
+
+Run `make example-parallel FILE=parallel.mpart` with a new file, then `make check-file FILE=parallel.mpart`. The [example](../clients/rust/examples/parallel.rs) scans 65,536 ordered trades, checks IDs and nullable prices against a full scan and cancels a separate query. The two predicates are independent. Venue 1 selects 16,384 trades including null prices. Price above 100 selects 27,778 trades.
+
+On an existing fixed-width partition pass `ScanHint::Parallel { max_workers }` and optionally `ScanHint::Prefetch { max_bytes }` to `file.cursor(&guard, &query, &hints)`. Use nonzero sizes. The cap is eight workers, with 8 MiB speculative space by default and a 64 MiB ceiling. Prefetch alone needs at least 1 KiB to start a worker scan. With repeated limits the smallest wins. Start with one worker, then compare four on your files.
+
+Read `next_batch()?` until `None`. Process each borrowed batch before advancing. Check `cursor.diagnostics()` for ignored hints and kernel counts. `cursor.metrics()` returns `None` for serial fallback. If any physical group spans more than eight jobs, the serial projector takes over and reports `serial=page_reuse`. Inspect the final byte counters after EOF or `cursor.cancel()`. Cancellation waits for current reads, drops queued results and releases the cursor's pin. Drop independent snapshot guards when done. A read error ends the scan and must be handled.
+
+For a new MPG2 file, set `field.codecs = vec!["dictionary".into()]` on a `u64` field before `options.enable_page_codecs()?`. All consumers need [MPD1](stages/1.10.0.md#dictionary-format). Request `ScanHint::CompressedExecution` for equality against a literal. For signed `i64` prices, a single `gt` comparison can use the vector loop automatically in worker scans. Nulls never match either predicate. See [measurements and memory limits](stages/1.10.0.md#measurements).
 
 ## Inspect and check
 

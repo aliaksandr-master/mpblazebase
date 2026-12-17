@@ -100,6 +100,10 @@ path = "clients/rust/examples/sealing.rs"
 name = "paths"
 path = "clients/rust/examples/paths.rs"
 
+[[example]]
+name = "parallel"
+path = "clients/rust/examples/parallel.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"

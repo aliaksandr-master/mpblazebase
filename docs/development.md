@@ -74,6 +74,8 @@ For [sealed partitions](stages/1.8.0.md), use `make test-integration FILTER=seal
 
 For [alternative access paths](stages/1.9.0.md), run `make test-integration FILTER=paths` and `make test-unit FILTER=projection`. Run `make example-paths FILE=quotes.mpart` on a fresh path, then `make check-file FILE=quotes.mpart` to verify the optional row references. Run `make bench-paths` to measure the initial verification and repeated queries separately.
 
+For [parallel scans](stages/1.10.0.md), run `make test-integration FILTER=parallel` and `make test-unit FILTER=pipeline`. Use `make example-parallel FILE=parallel.mpart` on a new path, then `make check-file FILE=parallel.mpart`. Expect 64 dictionary pages. Run `make bench-parallel` for complete scans, cancellation and price comparisons. To verify NEON on Apple Silicon, inspect `compare_blocks` in `otool -tvV target/dist/examples/parallel` after linking. Check for `cmgt.2d`. Compiler output can vary.
+
 After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
 
 Run `make example-compression FILE=grouped.mpart` on a new path and `make check-file FILE=grouped.mpart` to inspect the actual codecs. Run `make bench-compression` after changing page layout, compression or decoding. Compare sizes and timings only after both logical hashes match. See the [benchmark protocol](stages/1.3.0.md#measurements).

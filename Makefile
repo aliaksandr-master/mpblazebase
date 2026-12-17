@@ -39,7 +39,7 @@ endif
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
 	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations \
 	example-compaction bench-compaction analyze compact optimize defragment \
-	example-sealing bench-sealing seal verify-file example-paths bench-paths
+	example-sealing bench-sealing seal verify-file example-paths bench-paths example-parallel bench-parallel
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -204,6 +204,12 @@ example-compaction: ## Rewrite duplicate rows and verify a pinned snapshot on a 
 bench-compaction: ## Measure foreground p99 during maintenance and rewrite amplification
 	cargo run $(LOCKED) --profile dist --example compaction -- bench
 
+example-parallel: ## Filter dictionary venues and nullable prices in a new FILE
+	cargo run $(LOCKED) --example parallel -- create "$$FILE"
+
+bench-parallel: ## Measure ordered parallel scans, cancellation and price kernels
+	cargo run $(LOCKED) --profile dist --example parallel -- bench
+
 example-paths: ## Rank trades by price and patch the winner in a new FILE
 	cargo run $(LOCKED) --example paths -- create "$$FILE"
 
@@ -230,7 +236,7 @@ compact optimize defragment seal:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex MUTANT_FILE=glob
 	@bash scripts/release.sh clean && \
