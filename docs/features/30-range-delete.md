@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.6.0](../stages/1.6.0.md) | Planned | Apply a versioned deletion to a half-open identity interval in replacing mode. |
+## Design and usage
 
 `RangeWriter::delete_ranges` records each tombstone as `[start, end)` in identity key order within one partition. The owner validates the bounds and publishes the marker with its revision, commit sequence and operation index. Each covered key compares the marker with point operations and other covering tombstones using the [winner rule](08-mutations.md).
 
@@ -21,6 +17,12 @@ Reject reversed bounds, cross-partition intervals and append-only requests. Comp
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.6.0](../stages/1.6.0.md) | Experimental | Apply a versioned deletion to a half-open identity interval in replacing mode. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+The writer persists one marker for each local interval. Equal bounds contribute a physical no-op marker. Reversed bounds reject the entire batch. Deletion evidence includes keys absent at publication. Compaction remains planned.
+
+Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

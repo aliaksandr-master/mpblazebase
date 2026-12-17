@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/write.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.6.0](../stages/1.6.0.md) | Planned | Validate conditional operations as one partition batch. |
-
 ## Design and usage
 
 ### Submit and confirm a batch
@@ -47,6 +41,7 @@ Persist the retry identity with the outcome. Within its documented window, repla
 | [1.0.0](../stages/1.0.0.md) | Experimental | Accept ordered synchronous append batches and wait for durable completion. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Add bounded buffering, unordered admission, async waits and identified retries. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Allow full replacements only under an explicit replacing contract. |
+| [1.6.0](../stages/1.6.0.md) | Experimental | Validate conditional operations as one partition batch. |
 
 `FileOptions::versioned` selects complete replacements. Row and column submissions supply the revision field. An earlier revision can be durable without being visible. The ticket tracks publication independently of the visible winner.
 
@@ -59,5 +54,9 @@ Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](.
 [Partition](../../src/engine.rs) accepts `Batch::durable` synchronously. An acknowledgement covers one generation. Check `Writer::force_sync` for the durable prefix. That strict handle rejects buffered modes, retries and unordered admission.
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+Use `Partition::mutate` for atomic point operations and `RangeWriter::delete_ranges` for a batch of intervals. Both use the same strict publication and ticket status as full replacements. The writer validates each conditional token and rechecks the generation at publication.
+
+Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

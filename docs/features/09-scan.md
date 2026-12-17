@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.6.0](../stages/1.6.0.md) | Planned | Include patches and deletion barriers in visibility decisions. |
 | [1.9.0](../stages/1.9.0.md) | Planned | Use alternate projections, Top-N and cached results when valid. |
 | [1.10.0](../stages/1.10.0.md) | Planned | Parallelize independent work while preserving requested order. |
 
@@ -42,6 +41,7 @@ Cache keys must distinguish the query, bound values, contract and snapshot depen
 | --- | --- | --- |
 | [1.2.0](../stages/1.2.0.md) | Experimental | Seek append-only keys, scan half-open identity ranges and apply typed predicates. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Resolve replacing winners before testing mutable values. |
+| [1.6.0](../stages/1.6.0.md) | Experimental | Include patches and deletion barriers in visibility decisions. |
 
 Versioned scans resolve one winner per key before evaluating mutable values. A filter cannot revive a previous row. The indexed and full paths preserve the same logical order. Physical ordered streaming returns `Unsupported` in versioned mode.
 
@@ -60,5 +60,9 @@ The [predicate binder](../../src/engine/expression.rs) accepts Boolean calls to 
 Set `Query.index` to `"pages"` for the [snapshot directory](34-page-index.md) or `"full"` for a full decode and sort. A selective query defaults to the directory. An unmodified `Query::all` scans the full append-only prefix. Versioned reads default to the directory, even for `Query::all`. A cursor reports ignored index names and hints.
 
 Rust `mpblaze-base` 1.2.0, experimental local profile. See the [example](../../clients/rust/examples/selective.rs), [reference comparisons](../../tests/selective/mod.rs) and [expression tests](../../src/engine/expression.tests.rs).
+
+The indexed path stores the maximum deletion token at and between endpoints. The full path independently sweeps keys and overlapping intervals. Both resolve visibility before filters, ordering and limits.
+
+Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
 
 Verified: Rust query paths | Assumptions: immutable pinned prefix | Check before sharing: release qualification.

@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.5.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.6.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -47,5 +47,9 @@ Run `make example-ingestion FILE=queued.mpart` to try the [1.4.0 workflow](../..
 ### Key replacement
 
 Run `make example-replacement FILE=prices.mpart` on a new file to try the [1.5.0 workflow](../../docs/stages/1.5.0.md). Compare the [standalone example](examples/replacement.rs) with the [versioned daily table](../../tests/routing/versioned.rs). Use `make bench-replacement` to compare full and indexed reads.
+
+### Conditional mutations
+
+Run `make example-mutations FILE=corrections.mpart` on a fresh path for the [1.6.0 workflow](../../docs/stages/1.6.0.md). The [example](examples/mutations.rs) uses a strict local writer. The [tests](../../tests/mutations/mod.rs) compare independent snapshots with a reference map.
 
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.

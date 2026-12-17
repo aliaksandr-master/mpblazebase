@@ -6,8 +6,9 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.6.0](../stages/1.6.0.md) | Planned | Check expected versions, apply masked patches and delete points or key ranges. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Preserve logical tokens and deletion barriers through physical rewrites. |
+
+## Design and usage
 
 ### Correct a trade
 
@@ -46,9 +47,14 @@ A per-group mutation summary distinguishes possible replacements, patches and de
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Choose replacing semantics and resolve full rows by logical version. |
+| [1.6.0](../stages/1.6.0.md) | Experimental | Check expected versions, apply masked patches and delete points or key ranges. |
 
-For full replacements the greatest revision wins, with ties broken by commit sequence then original operation position. Reopening retains the same token. Conditional patches and deletes remain planned.
+For full replacements the greatest revision wins, with ties broken by commit sequence then original operation position. Reopening retains the same token. Enable the separate mutation profile to add conditional operations.
 
 Rust `mpblaze-base` 1.5.0 on the experimental local profile. See the [example](../../clients/rust/examples/replacement.rs), [reference tests](../../tests/replacement/mod.rs) and [usage guide](../user-guide.md#replace-rows-by-revision).
+
+A patch is materialized during publication. Stale, absent and decreasing conditional versions return `Conflict`. Earlier operations in a successful batch are visible to later ones. Unconditional late arrivals participate in normal winner selection.
+
+Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

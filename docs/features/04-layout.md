@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/layout.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.6.0](../stages/1.6.0.md) | Planned | Record mutation coverage and invalidate affected summaries. |
-
 ## Design and usage
 
 ### Follow a batch into a page
@@ -43,6 +37,7 @@ For example, a new price of 140 following a recorded maximum of 120 prevents pru
 | [1.0.0](../stages/1.0.0.md) | Experimental | Store raw column pages with checksums and bounded offsets. |
 | [1.2.0](../stages/1.2.0.md) | Experimental | Locate and verify individual raw pages through a snapshot directory. |
 | [1.3.0](../stages/1.3.0.md) | Experimental | Store independent raw, LZ4, delta with LZ4 and sparse pages in one file. |
+| [1.6.0](../stages/1.6.0.md) | Experimental | Record mutation coverage and invalidate affected summaries. |
 
 The [raw encoder](../../src/engine/data/pages.rs) writes one checksummed page per field in a bounded frame. Each page starts with its validity bitmap. See the [malformed page tests](../../src/engine/data.tests.rs).
 
@@ -51,5 +46,9 @@ Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md
 On the same Rust profile, `mpblaze-base` 1.2.0 builds a [page offset index](34-page-index.md) from verified MPG1 directory entries. The [decoder](../../src/engine/data/pages/index.rs) checks the selected page and reads just the requested cells. Compression, persisted indexes and per-group statistics remain outside this profile. See the [selective example](../../clients/rust/examples/selective.rs) and [page tests](../../src/engine/data/pages/index.tests.rs).
 
 Rust `mpblaze-base` 1.3.0 adds the opt-in [grouped directory](../../src/engine/data/pages/grouped.rs). Its [example](../../clients/rust/examples/compression.rs) selects candidates for fixed-width fields. See the [integrity tests](../../src/engine/data/pages/grouped.tests.rs) and [file tests](../../tests/compression/mod.rs).
+
+Read `Partition::mutation_coverage` on a pinned interval to obtain exact physical contributors by commit, affected field IDs and the latest intersecting sequence. The mandatory marker stream reconstructs the summary on demand. No stale summary is used for pruning.
+
+Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
 
 Verified: Rust encoder and page decoder paths | Assumptions: cooperative local access | Check before sharing: device and release qualification.
