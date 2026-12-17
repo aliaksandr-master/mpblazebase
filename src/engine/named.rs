@@ -13,13 +13,19 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+mod artifact;
 mod binding;
+mod compiler;
+mod emit;
 mod fingerprint;
 mod parser;
 mod rollup;
 mod syntax;
+mod typed;
 
+pub use artifact::ViewArtifact;
 pub use binding::{ViewFunctions, ViewValue};
+pub use compiler::ViewCompiler;
 pub use rollup::{AggregateReport, AggregateStats};
 
 struct Generation {

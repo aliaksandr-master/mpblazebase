@@ -39,7 +39,8 @@ pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use maintenance::{CompactionOptions, CompactionReport};
 pub use named::{
-    AggregateReport, AggregateStats, ViewBinding, ViewCatalog, ViewFunctions, ViewValue,
+    AggregateReport, AggregateStats, ViewArtifact, ViewBinding, ViewCatalog, ViewCompiler,
+    ViewFunctions, ViewValue,
 };
 pub use pipeline::ScanMetrics;
 pub use reduction::{Measure, Metric, Sample};

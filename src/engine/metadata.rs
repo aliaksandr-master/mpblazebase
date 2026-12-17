@@ -16,6 +16,10 @@ use crate::{
 mod tests;
 mod wire;
 
+pub(super) fn schema_fingerprints(schema: &Record) -> Result<(Vec<u8>, Vec<u8>)> {
+    wire::fingerprints(schema)
+}
+
 pub(super) const FORMAT_MAJOR: u16 = 2;
 const GROUPED_PAGES: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_4732,
@@ -356,7 +360,7 @@ impl Header {
         if schema.version == 0 {
             return Err(Error::InvalidSchema);
         }
-        let (physical, contract) = wire::fingerprints(schema)?;
+        let (physical, contract) = schema_fingerprints(schema)?;
         if ((persisted || !schema.schema_hash.is_empty()) && schema.schema_hash != physical)
             || ((persisted || !schema.contract_hash.is_empty()) && schema.contract_hash != contract)
         {

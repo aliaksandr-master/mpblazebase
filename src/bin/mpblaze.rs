@@ -1,5 +1,6 @@
 //! Local file diagnostics, maintenance and synchronization through a live owner.
 use mpblaze_base::{
+    codegen::EntryPoint,
     engine::{ControlSocket, DailyTable, Inspector, Partition},
     maintenance::{Command, CommandControl, Mode},
 };
@@ -26,6 +27,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.next(),
             args.next(),
         ) {
+            (Some("codegen"), Some(path), Some(views)) if args.len() > 0 => {
+                let names = args.collect::<Vec<_>>();
+                let names = names.iter().map(|name| name.to_str().ok_or("invalid view name")).collect::<Result<Vec<_>, _>>()?;
+                let source = Inspector::open(Path::new(&path))?.generate_views(Path::new(&views), &names, EntryPoint::CommandLine)?;
+                let mut out = io::stdout().lock();
+                out.write_all(&source)?;
+                out.flush()?;
+                return Ok(());
+            }
             (Some("explain-view"), Some(path), Some(views)) if args.len() == 1 => {
                 let name = args.next().ok_or("missing view name")?;
                 let name = name.to_str().ok_or("invalid view name")?;
@@ -61,7 +71,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check|analyze|verify> FILE | explain-view FILE VIEWS NAME | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
+                "usage: mpblaze <inspect|check|analyze|verify> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
                     .into(),
             ),
         };

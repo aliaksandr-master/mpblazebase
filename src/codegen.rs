@@ -3,6 +3,7 @@
 use super::{Result, views::Plan};
 
 /// Execution strategy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
     Dynamic,
     Compiled,
@@ -10,6 +11,7 @@ pub enum Mode {
 }
 
 /// Host integration used to invoke generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntryPoint {
     BuildScript,
     CommandLine,

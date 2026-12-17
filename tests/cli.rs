@@ -387,3 +387,41 @@ fn explain_view_validates_all_definitions_without_changing_the_file() -> Result<
     assert_eq!(std::fs::read(path)?, golden);
     Ok(())
 }
+
+#[test]
+fn codegen_emits_only_valid_selections_and_preserves_input() -> Result<()> {
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("day");
+    let config = temp.path().join("views.toml");
+    let golden = include_bytes!("../clients/conformance/raw-v2.golden");
+    std::fs::write(&path, golden)?;
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mpblaze"))
+            .arg("codegen")
+            .arg(&path)
+            .arg(&config)
+            .args(args)
+            .output()
+    };
+    let source = "generation=1\n[views.prices]\nselect=['price_ticks']\n[views.total]\nselect=['sum(price_ticks)']\n";
+    std::fs::write(&config, source)?;
+    let result = call(&["prices"])?;
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let text = std::str::from_utf8(&result.stdout).unwrap();
+    assert!(text.contains("view_prices"));
+    assert!(!text.contains("view_total"));
+    let both = call(&["prices", "total"])?;
+    assert!(both.status.success());
+    assert_eq!(both.stdout, call(&["total", "prices"])?.stdout);
+    for args in [&[][..], &["prices", "unknown"], &["total", "total"]] {
+        let failed = call(args)?;
+        assert!(!failed.status.success());
+        assert_eq!(failed.stdout, b"");
+    }
+    assert_eq!(std::fs::read_to_string(config)?, source);
+    assert_eq!(std::fs::read(path)?, golden);
+    Ok(())
+}
