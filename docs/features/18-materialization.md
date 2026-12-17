@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/materialization.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.14.0](../stages/1.14.0.md) | Planned | Refresh aggregate states on seal or compaction and verify coverage at query time. |
+## Design and usage
 
 ### Decide when to materialize
 
@@ -32,6 +28,14 @@ The `Incremental` policy is reserved. Until supported, an explicit request retur
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.14.0](../stages/1.14.0.md) | Experimental | Refresh aggregate states on seal or compaction and verify coverage at query time. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+The [saved view](../../src/engine/named/saved.rs) publishes a checked [record](../../src/engine/disk/saved.rs) for a single grouped plan. A [contribution ledger](../../src/engine/named/ledger.rs) binds original tokens to [group states](../../src/engine/named/rollup/groups/saved.rs). Missing members invalidate their entire group. Reading a newer snapshot adds only new members and the surviving inputs of invalidated groups. After reopening, an older saved boundary cannot prove all prior memberships, so execution uses a source scan.
+
+See [slot tests](../../src/engine/disk/saved.tests.rs), [membership tests](../../src/engine/named/ledger.tests.rs) and [state tests](../../src/engine/named/rollup/groups/saved.tests.rs).
+
+Use the [materialization guide](../user-guide.md#reuse-saved-aggregates), [venue example](../../clients/rust/examples/materialized.rs) and [snapshot tests](../../tests/materialized/mod.rs) for the explicit refresh workflow.
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: storage qualification.

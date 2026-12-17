@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/aggregate.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.14.0](../stages/1.14.0.md) | Planned | Reuse valid stored states for the requested snapshot. |
-
 ## Design and usage
 
 ### Group and finalize
@@ -40,9 +34,12 @@ Support extensions through versioned signatures, state encoding and capability f
 | --- | --- | --- |
 | [1.12.0](../stages/1.12.0.md) | Experimental | Aggregate visible rows by typed group and finalize compatible partial states. |
 | [1.13.0](../stages/1.13.0.md) | Experimental | Generate aggregate plans with equivalent numeric behavior. |
+| [1.14.0](../stages/1.14.0.md) | Experimental | Reuse valid stored states for the requested snapshot. |
 
-Rust supports checked integer and fixed-scale decimal measures. Floating-point inputs and persisted results remain unsupported. The [guide](../user-guide.md#aggregate-visible-trades) and [example](../../clients/rust/examples/aggregates.rs) compare old and new snapshots. See [measure tests](../../src/engine/reduction.tests.rs), [group tests](../../src/engine/named/rollup/groups.tests.rs) and [partition tests](../../tests/aggregates/mod.rs).
+Rust supports checked integer and fixed-scale decimal measures. Floating-point inputs remain unsupported. The [guide](../user-guide.md#aggregate-visible-trades) and [example](../../clients/rust/examples/aggregates.rs) compare old and new snapshots. See [measure tests](../../src/engine/reduction.tests.rs), [group tests](../../src/engine/named/rollup/groups.tests.rs) and [partition tests](../../tests/aggregates/mod.rs).
 
 See the [generated consumer](../../clients/rust/examples/compiled/execute.rs), [operating guide](../user-guide.md#compile-selected-views) and [CLI tests](../../tests/cli.rs). Use `mpblaze codegen FILE VIEWS NAME...` to emit selected Rust modules and `explain-view` for dependencies.
+
+Use the [materialization guide](../user-guide.md#reuse-saved-aggregates), [venue example](../../clients/rust/examples/materialized.rs) and [snapshot tests](../../tests/materialized/mod.rs) for the explicit refresh workflow.
 
 Verified: Rust on local APFS | Assumptions: disjoint partial inputs | Check before sharing: target hardware.

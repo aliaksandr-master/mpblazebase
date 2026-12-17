@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.13.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.14.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 ## Try it locally
 
@@ -44,6 +44,8 @@ Run `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` to [group trad
 
 Run `make example-codegen FILE=quotes.mpart VIEWS=views.toml` to [compile and run typed views](docs/user-guide.md#compile-selected-views) with a new fixture.
 
+Run `make example-materialized FILE=saved.mpart VIEWS=saved.toml` to [reuse venue totals](docs/user-guide.md#reuse-saved-aggregates) after an append and a deletion.
+
 ## Release stages
 
 Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
@@ -64,7 +66,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Parameterized views](docs/stages/1.11.0.md) | Bind reusable named filters and projections from TOML. | 1.11.0 | 🟡 Experimental |
 | [Streaming aggregates](docs/stages/1.12.0.md) | Compute counts, totals and ordered aggregates while scanning visible rows. | 1.12.0 | 🟡 Experimental |
 | [Compiled views](docs/stages/1.13.0.md) | Generate typed Rust functions for selected row and aggregate views. | 1.13.0 | 🟡 Experimental |
-| [Materialized results](docs/stages/1.14.0.md) | Reuse valid aggregate states and recompute only affected groups. | 1.14.0 | ⚪ Planned |
+| [Materialized results](docs/stages/1.14.0.md) | Reuse valid aggregate states and recompute only affected groups. | 1.14.0 | 🟡 Experimental |
 | [Schema evolution](docs/stages/1.15.0.md) | Add compatible fields online and rebuild incompatible tables explicitly. | 1.15.0 | ⚪ Planned |
 | [Coordinated writers](docs/stages/1.16.0.md) | Submit writes from multiple processes through one fenced partition owner. | 1.16.0 | ⚪ Planned |
 | [Python client](docs/stages/1.17.0.md) | Use the shared storage and query contracts from Python in this repository. | 1.17.0 | ⚪ Planned |
@@ -114,7 +116,7 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Parameterized views](docs/features/15-views.md) | Bind typed parameters and share optimized query plans across readers. | 1.11.0 | 🟡 Experimental |
 | [Aggregate views](docs/features/16-aggregates.md) | Fuse filters and mergeable aggregates with exact visibility and defined numeric semantics. | 1.12.0 | 🟡 Experimental |
 | [Ahead-of-time compilation](docs/features/17-codegen.md) | Generate typed Rust functions for regular and aggregate views from TOML. | 1.13.0 | 🟡 Experimental |
-| [Materialized results](docs/features/18-materialization.md) | Reuse validated aggregate states and recompute only affected groups when safe. | 1.14.0 | ⚪ Planned |
+| [Materialized results](docs/features/18-materialization.md) | Reuse validated aggregate states and recompute only affected groups when safe. | 1.14.0 | 🟡 Experimental |
 | [Schema evolution](docs/features/13-migration.md) | Keep compatible readers running across additive changes and plan explicit rebuilds. | 1.15.0 | ⚪ Planned |
 | [Multi-process coordination](docs/features/20-processes.md) | Enable coordinated writers only on explicitly qualified storage profiles. | 1.16.0 | ⚪ Planned |
 | [Language bindings](docs/features/21-bindings.md) | Expose the same Rust plans to Python and Node.js without losing numeric precision. | 1.17.0 | ⚪ Planned |

@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/partition.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.14.0](../stages/1.14.0.md) | Planned | Build selected aggregate states during finalization. |
+## Design and usage
 
 ### Finish one trading day
 
@@ -33,7 +29,10 @@ The final pass can choose larger pages, stronger compression, dense static index
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.8.0](../stages/1.8.0.md) | Experimental | Close admission, drain writes and durably publish a verified immutable partition. |
+| [1.14.0](../stages/1.14.0.md) | Experimental | Build selected aggregate states during finalization. |
 
 Use `FileOptions::enable_sealing` before creation. `Control::seal` closes admission permanently once SEALING is durable. `Partition::seal_file` resumes after interruption. The [interruption tests](../../src/engine/disk/seal.tests.rs) cover both transitions. See the [example](../../clients/rust/examples/sealing.rs) and [tests](../../tests/sealing/mod.rs).
+
+Use the [materialization guide](../user-guide.md#reuse-saved-aggregates), [venue example](../../clients/rust/examples/materialized.rs) and [snapshot tests](../../tests/materialized/mod.rs) for the explicit refresh workflow.
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/compaction.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.14.0](../stages/1.14.0.md) | Planned | Publish eligible aggregate states with their coverage on compaction. |
+## Design and usage
 
 ### Choose when to merge
 
@@ -40,9 +36,12 @@ Reclaim retired extents after all snapshots, both recovery slots, active mapping
 | --- | --- | --- |
 | [1.7.0](../stages/1.7.0.md) | Experimental | Schedule automatic or manual compaction and rewrite bounded ranges inside one file. |
 | [1.8.0](../stages/1.8.0.md) | Experimental | Reuse validated rewrite machinery when finalizing a partition. |
+| [1.14.0](../stages/1.14.0.md) | Experimental | Publish eligible aggregate states with their coverage on compaction. |
 
 The MPS1 finalizer reserves the spare bank, checks the complete archive against the old snapshot, then switches both roots. Closed partitions reject compaction, including rewrite previews. See the [example](../../clients/rust/examples/sealing.rs) and [tests](../../tests/sealing/mod.rs).
 
 The Rust MPC1 profile rewrites one bounded prefix. Automatic scheduling requires an explicit request and a sufficient score. On a concurrent commit the worker abandons its candidate. Release retired guards before the next switch. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
+
+Use the [materialization guide](../user-guide.md#reuse-saved-aggregates), [venue example](../../clients/rust/examples/materialized.rs) and [snapshot tests](../../tests/materialized/mod.rs) for the explicit refresh workflow.
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

@@ -41,6 +41,8 @@ The [1.9.0 price projection](stages/1.9.0.md#projection-format) is an optional c
 
 [1.13.0 generated views](stages/1.13.0.md) store Rust source outside the partition. The strict mode requires an exact match of schema, contract, function registry and plan. Hybrid and dynamic calls check the typed interface of the active view. Keep the matching generator and runtime in the same build.
 
+[1.14.0 aggregate states](stages/1.14.0.md#optional-records) use the optional tail of an MPC1 file. A file can hold either MPA1 states or an MPP1 sort projection. Each builder refuses the other format. A prior reader can ignore the cache, report an invalid projection or trim the tail during defragmentation. No authoritative bytes depend on these records.
+
 Use a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.

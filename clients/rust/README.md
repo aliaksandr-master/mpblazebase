@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.13.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.14.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -81,3 +81,7 @@ Verified: Rust native client | Assumptions: cooperative local access | Check bef
 ### Compiled views
 
 Run `make example-codegen FILE=quotes.mpart VIEWS=views.toml` with new paths. The [example](examples/codegen.rs) selects two of three definitions. The [consumer](examples/compiled/execute.rs) checks strict execution and fallback on reload. See the [build script](examples/compiled/build.rs), [guide](../../docs/user-guide.md#compile-selected-views) and [generator tests](../../src/engine/named/compiler.tests.rs).
+
+### Materialized results
+
+Run `make example-materialized FILE=saved.mpart VIEWS=saved.toml` with two new paths. See the [example](examples/materialized.rs), [operating guide](../../docs/user-guide.md#reuse-saved-aggregates) and [file tests](../../tests/materialized/mod.rs).
