@@ -346,7 +346,43 @@ package-python: python-runtime client-core ## Create and verify an importable so
 	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) clients/python/example.py
 	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) clients/python/conformance.py
 
-client-check: test-python example-python bench-python package-python ## Check all optional client packages
+.PHONY: node-runtime lint-node test-node coverage-node example-node bench-node package-node conformance
+
+export NODE ?= node
+
+node-runtime:
+	@test "$$("$$NODE" --version)" = v24.21.0 || { echo "Set NODE to an existing Node.js 24.21.0 executable" >&2; exit 1; }
+
+lint-node: node-runtime ## Parse the ESM client, examples and test suites without installing packages
+	@set -e; for file in clients/nodejs/src/*.mjs clients/nodejs/src/*.d.mts clients/nodejs/*.mjs; do "$$NODE" --check "$$file"; done
+
+coverage-node: lint-node client-core ## Check client line, function and branch coverage with the Node test runner
+	"$$NODE" --expose-gc --experimental-test-coverage --test-coverage-lines=95 \
+	  --test-coverage-functions=95 --test-coverage-branches=95 \
+	  --test-reporter=spec --test-reporter-destination=stdout \
+	  --test-reporter=lcov --test-reporter-destination=target/node.lcov \
+	  --test-coverage-include='clients/nodejs/src/*.mjs' --test \
+	  clients/nodejs/codec.test.mjs clients/nodejs/transport.test.mjs clients/nodejs/index.test.mjs
+	@awk -F: 'NR!=FNR { next } /^SF:/ { file=$$2; hit=total=0 } /^LH:/ { hit=$$2 } /^LF:/ { total=$$2 } \
+	  /^end_of_record/ { if (!total || 100*hit < 95*total) { print file, "below 95% lines"; exit 1 } seen[file]=1 } \
+	  END { for (i=2; i<ARGC; i++) if (!seen[ARGV[i]]) { print "Missing coverage for", ARGV[i]; exit 1 } }' \
+	  target/node.lcov clients/nodejs/src/*.mjs
+
+test-node: coverage-node ## Exercise the asynchronous adapter and real worker
+
+example-node: node-runtime client-core ## Insert, conditionally patch and reopen a sample file
+	"$$NODE" clients/nodejs/example.mjs
+
+bench-node: node-runtime client-core ## Measure conversions, retained buffers and event-loop delay
+	"$$NODE" --expose-gc clients/nodejs/bench.mjs
+
+package-node: node-runtime client-core ## Build and exercise the standalone Node source archive
+	bash scripts/package-node.sh
+
+conformance: python-runtime node-runtime client-core ## Cross-read and patch real files using all three clients
+	PYTHONPATH="$(CURDIR)/clients/python" "$$NODE" clients/nodejs/conformance.mjs
+
+client-check: test-python example-python bench-python package-python test-node example-node bench-node package-node conformance ## Check all optional client packages
 
 release-check: ci bench-all package client-check ## Complete offline release rehearsal
 

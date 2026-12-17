@@ -93,7 +93,19 @@ package() {
         clients/python/mpblaze/__init__.py clients/python/mpblaze/_wire.py \
         clients/python/README.md clients/python/pyproject.toml clients/python/example.py \
         clients/python/conformance.py clients/python/bench.py clients/python/checks.py \
-        clients/python/test_client.py; do
+        clients/python/test_client.py \
+        clients/nodejs/README.md \
+        clients/nodejs/src/codec.mjs \
+        clients/nodejs/src/transport.mjs \
+        clients/nodejs/src/index.mjs \
+        clients/nodejs/src/index.d.mts \
+        clients/nodejs/package.json \
+        clients/nodejs/example.mjs \
+        clients/nodejs/bench.mjs \
+        clients/nodejs/conformance.mjs \
+        clients/nodejs/index.test.mjs \
+        clients/nodejs/transport.test.mjs \
+        clients/nodejs/codec.test.mjs; do
         cmp "${file%.orig}" "$dir/$file"
     done
     archive_cargo test --manifest-path "$dir/Cargo.toml" --locked --offline --frozen --all-targets

@@ -14,6 +14,17 @@ include = [
     "/clients/python/pyproject.toml", "/clients/python/test_client.py",
     "/clients/python/example.py", "/clients/python/bench.py", "/clients/python/conformance.py",
     "/clients/python/checks.py",
+    "/clients/nodejs/src/codec.mjs",
+    "/clients/nodejs/src/transport.mjs",
+    "/clients/nodejs/src/index.mjs",
+    "/clients/nodejs/src/index.d.mts",
+    "/clients/nodejs/package.json",
+    "/clients/nodejs/example.mjs",
+    "/clients/nodejs/bench.mjs",
+    "/clients/nodejs/conformance.mjs",
+    "/clients/nodejs/index.test.mjs",
+    "/clients/nodejs/transport.test.mjs",
+    "/clients/nodejs/codec.test.mjs",
     "/clients/conformance/*.golden", "/clients/**/README.md", "/docs/**/*.md",
 ]
 description = "Embedded columnar storage with durable append-only partitions"
