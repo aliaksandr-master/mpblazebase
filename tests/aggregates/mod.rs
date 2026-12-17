@@ -39,6 +39,11 @@ fn compare(file: &Partition, guard: &Guard<'_>, expected: Row) -> Result<()> {
     );
     let reference = total.aggregate_reference(&[])?;
     assert_eq!(reference.rows, vec![expected]);
+    assert_eq!(reference.rows[0][0], Cell::U64(reference.stats.input_rows));
+    assert_eq!(
+        reference.stats.batches,
+        usize::from(reference.stats.input_rows > 0)
+    );
     assert_eq!(total.execute(guard, total.plan(), &[])?, reference.rows);
     let count = catalog.bind("visible", file, guard)?;
     let report = count.aggregate(&[], NonZeroUsize::MIN)?;
