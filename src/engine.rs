@@ -16,6 +16,7 @@ mod delta;
 mod disk;
 mod execution;
 mod expression;
+mod host;
 mod index;
 mod journal;
 mod maintenance;
@@ -42,6 +43,7 @@ pub use coordinated::{
 pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
+pub use host::TradeBridge;
 pub use maintenance::{CompactionOptions, CompactionReport};
 pub use named::{
     AggregateReport, AggregateStats, ProjectedCatalog, RefreshReport, SavedReport, SavedView,

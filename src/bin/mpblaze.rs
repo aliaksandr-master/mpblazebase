@@ -1,4 +1,7 @@
 //! Local file diagnostics, maintenance and synchronization through a live owner.
+#[path = "mpblaze/host_io.rs"]
+mod host_io;
+
 use mpblaze_base::{
     codegen::EntryPoint,
     engine::{ControlSocket, DailyTable, EvolvingDay, Inspector, Partition, RemoteWriter},
@@ -86,6 +89,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.next(),
             args.next(),
         ) {
+            (Some("bridge"), Some(mode), Some(profile)) if args.len() == 1 => {
+                let file = args.next().ok_or("missing file")?;
+                host_io::run(mode.to_str().ok_or("invalid mode")?, profile.to_str().ok_or("invalid profile")?, Path::new(&file))?;
+                return Ok(());
+            }
             (Some(action @ ("schema-diff"|"migrate"|"rebuild")),Some(root),Some(candidate)) => {
                 let dry_run = match args.next() {
                     None => false,
@@ -143,7 +151,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check|analyze|verify> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | schema-diff ROOT NEXT | <migrate|rebuild> ROOT NEXT [--dry-run] | route ROOT TIMESTAMP_NS | owner-status SOCKET | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
+                "usage: mpblaze <inspect|check|analyze|verify> FILE | bridge <create|open|read> <append|mutable> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | schema-diff ROOT NEXT | <migrate|rebuild> ROOT NEXT [--dry-run] | route ROOT TIMESTAMP_NS | owner-status SOCKET | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
                     .into(),
             ),
         };
