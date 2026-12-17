@@ -29,4 +29,6 @@ Rust `mpblaze-base` 1.2.0, experimental local profile. Compare the [compacted pr
 
 Rust [1.10.0](../stages/1.10.0.md) is experimental. Selection vectors and the condition cache keep the serial path. The parallel cursor returns dense output batches. See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
 
+The [1.12.0 aggregate path](../stages/1.12.0.md) consumes dense batches after filtering. It rejects an unexpected selection mask. See the [example](../../clients/rust/examples/aggregates.rs) and [tests](../../tests/aggregates/mod.rs).
+
 Verified: Rust selection and cursor paths | Assumptions: consume each borrowed batch before advancing | Check before sharing: release qualification.

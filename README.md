@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.11.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.12.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 ## Try it locally
 
@@ -40,6 +40,8 @@ Run `make example-parallel FILE=parallel.mpart` to [compare ordered scans](docs/
 
 Run `make example-views FILE=quotes.mpart VIEWS=views.toml` with two new paths to [bind a decimal price filter](docs/user-guide.md#named-views) and reload it without changing a running query.
 
+Run `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` to [group trades by venue](docs/user-guide.md#aggregate-visible-trades) and compare results across a correction and deletion.
+
 ## Release stages
 
 Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
@@ -58,7 +60,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Alternative access paths](docs/stages/1.9.0.md) | Search a second sort order and skip work for repeated filters and Top-N queries. | 1.9.0 | 🟡 Experimental |
 | [Vectorized scans](docs/stages/1.10.0.md) | Run parallel scans and vector kernels with bounded prefetch and scalar fallback. | 1.10.0 | 🟡 Experimental |
 | [Parameterized views](docs/stages/1.11.0.md) | Bind reusable named filters and projections from TOML. | 1.11.0 | 🟡 Experimental |
-| [Streaming aggregates](docs/stages/1.12.0.md) | Compute counts, totals and ordered aggregates while scanning visible rows. | 1.12.0 | ⚪ Planned |
+| [Streaming aggregates](docs/stages/1.12.0.md) | Compute counts, totals and ordered aggregates while scanning visible rows. | 1.12.0 | 🟡 Experimental |
 | [Compiled views](docs/stages/1.13.0.md) | Generate typed Rust functions for selected row and aggregate views. | 1.13.0 | ⚪ Planned |
 | [Materialized results](docs/stages/1.14.0.md) | Reuse valid aggregate states and recompute only affected groups. | 1.14.0 | ⚪ Planned |
 | [Schema evolution](docs/stages/1.15.0.md) | Add compatible fields online and rebuild incompatible tables explicitly. | 1.15.0 | ⚪ Planned |
@@ -108,7 +110,7 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Compressed execution](docs/features/40-encoded.md) | Run compatible operations on encoded columns with a decoded fallback. | 1.10.0 | 🟡 Experimental |
 | [Adaptive prefetch](docs/features/41-prefetch.md) | Schedule bounded reads using observed access patterns and cancellation. | 1.10.0 | 🟡 Experimental |
 | [Parameterized views](docs/features/15-views.md) | Bind typed parameters and share optimized query plans across readers. | 1.11.0 | 🟡 Experimental |
-| [Aggregate views](docs/features/16-aggregates.md) | Fuse filters and mergeable aggregates with exact visibility and defined numeric semantics. | 1.12.0 | ⚪ Planned |
+| [Aggregate views](docs/features/16-aggregates.md) | Fuse filters and mergeable aggregates with exact visibility and defined numeric semantics. | 1.12.0 | 🟡 Experimental |
 | [Ahead-of-time compilation](docs/features/17-codegen.md) | Generate typed Rust functions for regular and aggregate views from TOML. | 1.13.0 | ⚪ Planned |
 | [Materialized results](docs/features/18-materialization.md) | Reuse validated aggregate states and recompute only affected groups when safe. | 1.14.0 | ⚪ Planned |
 | [Schema evolution](docs/features/13-migration.md) | Keep compatible readers running across additive changes and plan explicit rebuilds. | 1.15.0 | ⚪ Planned |

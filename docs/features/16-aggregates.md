@@ -6,9 +6,10 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.12.0](../stages/1.12.0.md) | Planned | Aggregate visible rows by typed group and finalize compatible partial states. |
 | [1.13.0](../stages/1.13.0.md) | Planned | Generate aggregate plans with equivalent numeric behavior. |
 | [1.14.0](../stages/1.14.0.md) | Planned | Reuse valid stored states for the requested snapshot. |
+
+## Design and usage
 
 ### Group and finalize
 
@@ -36,6 +37,10 @@ Support extensions through versioned signatures, state encoding and capability f
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.12.0](../stages/1.12.0.md) | Experimental | Aggregate visible rows by typed group and finalize compatible partial states. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+Rust supports checked integer and fixed-scale decimal measures. Floating-point inputs and persisted results remain unsupported. The [guide](../user-guide.md#aggregate-visible-trades) and [example](../../clients/rust/examples/aggregates.rs) compare old and new snapshots. See [measure tests](../../src/engine/reduction.tests.rs), [group tests](../../src/engine/named/rollup/groups.tests.rs) and [partition tests](../../tests/aggregates/mod.rs).
+
+Verified: Rust on local APFS | Assumptions: disjoint partial inputs | Check before sharing: target hardware.

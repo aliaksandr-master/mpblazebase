@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.11.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.12.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -71,5 +71,9 @@ Run `make example-parallel FILE=parallel.mpart` with a new path. Compare [dictio
 ### Parameterized views
 
 Run `make example-views FILE=prices.mpart VIEWS=views.toml` with fresh paths. Explain the saved plan with `make explain-view FILE=prices.mpart VIEWS=views.toml NAME=above_price`. See the [example](examples/views.rs), [binding tests](../../tests/named/mod.rs) and [operating guide](../../docs/user-guide.md#named-views).
+
+### Streaming aggregates
+
+Use `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` with two new paths. See the [example](examples/aggregates.rs), [reference tests](../../tests/aggregates/mod.rs) and [operating guide](../../docs/user-guide.md#aggregate-visible-trades).
 
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.

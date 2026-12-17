@@ -37,6 +37,8 @@ The [1.9.0 price projection](stages/1.9.0.md#projection-format) is an optional c
 
 [1.11.0 views](stages/1.11.0.md) are separate TOML documents. No partition bytes or daily settings change. A plan depends on its schema, contract, function versions and typed expressions. Unknown names fail before execution.
 
+[1.12.0 aggregates](stages/1.12.0.md) use a separate function registry fingerprint. Existing row views keep their 1.11 fingerprints. Older parsers reject aggregate definitions. Keep documents separate when sharing the same partitions with readers that only understand row views.
+
 Use a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.

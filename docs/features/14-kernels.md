@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/kernels.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.12.0](../stages/1.12.0.md) | Planned | Apply the same checks to aggregate reductions. |
+## Design and usage
 
 ### Compare scan strategies
 
@@ -33,6 +29,9 @@ Partition independent [scan](09-scan.md) tasks within the scratch-memory budget.
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.10.0](../stages/1.10.0.md) | Experimental | Select vector kernels and parallel scan tasks while retaining scalar semantics. |
+| [1.12.0](../stages/1.12.0.md) | Experimental | Compare ordered partial reductions against the full scalar scan. |
+
+Readers can vectorize a supported predicate before feeding dense batches to checked scalar accumulators. See the [example](../../clients/rust/examples/aggregates.rs) and [boundary tests](../../tests/aggregates/mod.rs).
 
 Rust [1.10.0](../stages/1.10.0.md) is experimental. `engine::PriceFilter` compares packed little-endian i64 values against an exclusive bound. It appends bytes 0 and 1. The SIMD mode requires little-endian AArch64 with NEON. The safe loop relies on LLVM vectorization. A partial input word fails before output changes. Automatic dispatch uses scalar comparisons for groups below 16 rows or an unavailable ISA. See [boundary tests](../../src/engine/vector.tests.rs). See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
 
