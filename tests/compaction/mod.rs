@@ -90,6 +90,18 @@ fn delete_interval(file: &Partition) -> Result<Range> {
     Ok(range)
 }
 
+fn check_pinned_reserve(file: &Partition, opts: &CompactionOptions, epoch: u64) -> Result<()> {
+    let blocked = file.rewrite(opts, true)?;
+    assert_eq!(blocked.source_epoch, epoch);
+    assert_eq!(blocked.input_groups, 1);
+    assert_eq!(blocked.reserve_bytes, 0);
+    assert!(matches!(
+        file.compact(7, Policy::Manual),
+        Err(Error::Backpressure)
+    ));
+    Ok(())
+}
+
 fn trim_tail(file: &Partition, path: &std::path::Path, retained: u64) -> Result<()> {
     let diagnostics = file.execute(Command::Analyze, Mode::ReadOnly, false)?;
     assert!(!diagnostics[1].message.contains("trimmable_bytes=0 "));
@@ -157,14 +169,7 @@ fn pinned_history_survives_two_bank_moves_and_late_keys() -> Result<()> {
         row(7, 75, 2)
     );
     assert!(analysis(&file)?.contains("reserve_bytes=0 "));
-    let blocked = file.rewrite(&opts, true)?;
-    assert_eq!(blocked.source_epoch, current.generation());
-    assert_eq!(blocked.input_groups, 1);
-    assert_eq!(blocked.reserve_bytes, 0);
-    assert!(matches!(
-        file.compact(7, Policy::Manual),
-        Err(Error::Backpressure)
-    ));
+    check_pinned_reserve(&file, &opts, current.generation())?;
     drop(old);
     drop(before);
     let free = analysis(&file)?;
