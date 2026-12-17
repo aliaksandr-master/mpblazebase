@@ -27,6 +27,8 @@ The [versioned profile](stages/1.5.0.md#compatibility-and-limits) adds an explic
 
 The [1.6.0 mutation profile](stages/1.6.0.md#compatibility-and-limits) adds layout bit 2 and a required MPM1 feature. Opening a full-replacement file with mutation options fails even if the schema matches. Readers that do not support deletion markers must reject the file before returning rows.
 
+The [1.7.0 profile](stages/1.7.0.md#compatibility-and-limits) sets layout bit 3 and requires MPC1 on both sides before the first rewrite. A snapshot generation identifies a physical publication. Use `visible_through()` for the logical commit sequence. Older readers must reject this profile, including empty files.
+
 Use a length-delimited versioned header, page directory and checksum coverage. Store the format major and minor, table and partition IDs, schema and contract fingerprints, mode, lifecycle, required reader features and required writer features in the validated metadata. Optional records have bounded lengths so old readers can skip them without parsing the payload. Unknown mandatory flags and unsupported major versions fail before data access. Check the newest valid generation for compatibility. Never select an older root merely because the latest one needs a newer decoder.
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.

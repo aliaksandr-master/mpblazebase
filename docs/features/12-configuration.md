@@ -6,12 +6,11 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.7.0](../stages/1.7.0.md) | Planned | Choose automatic or manual compaction. |
 | [1.11.0](../stages/1.11.0.md) | Planned | Load versioned view definitions. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Coordinate contract changes with schema migration. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Enable qualified multi-process ownership explicitly. |
 
-Versioned [views](15-views.md), [schema migration](13-migration.md) and compaction policies are future extensions. The current reader rejects their sections as unknown requirements.
+Versioned [views](15-views.md) and [schema migration](13-migration.md) are future extensions. The current reader rejects their sections as unknown requirements.
 
 ## Implemented behavior
 
@@ -20,6 +19,9 @@ Versioned [views](15-views.md), [schema migration](13-migration.md) and compacti
 | [1.1.0](../stages/1.1.0.md) | Experimental | Generate a daily table contract, preserve optional hints and reload the request limit. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Configure queue limits and sync scheduling. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Declare replacement semantics explicitly for new contracts. |
+| [1.7.0](../stages/1.7.0.md) | Experimental | Choose automatic or manual compaction. |
+
+The Rust owner parses a standalone [compaction policy](../user-guide.md#compact-a-partition) using `CompactionOptions::from_toml`. Daily routing settings remain separate. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
 
 `Settings::daily_versioned` selects `[storage]` mode `versioned` and a numeric `[schema]` revision field ID (`revision_field`). The routing timestamp remains part of the key. Switching modes on reload fails. See the [daily tests](../../tests/routing/versioned.rs).
 

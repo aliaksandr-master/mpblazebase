@@ -6,7 +6,7 @@ This repository owns the core, client packages and shared conformance cases. The
 
 | Client | Implementation home | Current or first planned workflow | Status |
 | --- | --- | --- | --- |
-| [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Conditional mutations](../docs/stages/1.6.0.md) | Experimental |
+| [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Online compaction](../docs/stages/1.7.0.md) | Experimental |
 | [Python](python/README.md) | `clients/python/` | [Python release](../docs/stages/1.17.0.md) | Planned |
 | [Node.js](nodejs/README.md) | `clients/nodejs/` | [Node.js release](../docs/stages/1.18.0.md) | Planned |
 | Additional languages | `clients/<language>/` | First adapter release with conformance evidence | Planned |

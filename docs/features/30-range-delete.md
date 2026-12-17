@@ -21,7 +21,7 @@ Reject reversed bounds, cross-partition intervals and append-only requests. Comp
 | --- | --- | --- |
 | [1.6.0](../stages/1.6.0.md) | Experimental | Apply a versioned deletion to a half-open identity interval in replacing mode. |
 
-The writer persists one marker for each local interval. Equal bounds contribute a physical no-op marker. Reversed bounds reject the entire batch. Deletion evidence includes keys absent at publication. Compaction remains planned.
+The writer persists one marker for each local interval. Equal bounds contribute a physical no-op marker. Reversed bounds reject the entire batch. Deletion evidence includes keys absent at publication. [MPC1 rewrites](../stages/1.7.0.md) preserve these markers.
 
 Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
 

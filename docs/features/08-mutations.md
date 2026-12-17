@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/mutation.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.7.0](../stages/1.7.0.md) | Planned | Preserve logical tokens and deletion barriers through physical rewrites. |
-
 ## Design and usage
 
 ### Correct a trade
@@ -48,6 +42,9 @@ A per-group mutation summary distinguishes possible replacements, patches and de
 | --- | --- | --- |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Choose replacing semantics and resolve full rows by logical version. |
 | [1.6.0](../stages/1.6.0.md) | Experimental | Check expected versions, apply masked patches and delete points or key ranges. |
+| [1.7.0](../stages/1.7.0.md) | Experimental | Preserve logical tokens and deletion barriers through physical rewrites. |
+
+MPC1 preserves each winning (commit, operation) pair and all point and range deletion markers. Physical coverage after a rewrite cannot reconstruct discarded versions. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
 
 For full replacements the greatest revision wins, with ties broken by commit sequence then original operation position. Reopening retains the same token. Enable the separate mutation profile to add conditional operations.
 

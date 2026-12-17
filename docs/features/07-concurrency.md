@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.7.0](../stages/1.7.0.md) | Planned | Protect readers while background rewrites publish new generations. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Extend ownership and pin protection to coordinated processes. |
 
 ## Design and usage
@@ -40,6 +39,9 @@ Compare per-producer rings with sharded multi-producer queues. Use compare-and-s
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Share pinned snapshots and bounded submission queues across sync and async producers. |
+| [1.7.0](../stages/1.7.0.md) | Experimental | Protect readers while background rewrites publish new generations. |
+
+An MPC1 guard pins one bank. Publication switches to the other bank. Foreground commits during preparation invalidate the replacement, and an existing pin prevents reuse. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
 
 An `Arc<Buffered>` shares a single publisher and immutable snapshot prefixes. Polling a scan consumes a worker result. A second active async filesystem read can return `Backpressure`. One pending read can finish after cancellation.
 

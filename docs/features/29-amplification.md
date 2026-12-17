@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.7.0](../stages/1.7.0.md) | Planned | Limit physical output and amplification per compaction job. |
+## Design and usage
 
 `CompactionControl::compact_with` accepts a `RewriteBudget` with two hard limits. Count physical output bytes, including new metadata, against the absolute cap. Compare that output with the live logical input bytes in the selected range. The second cap expresses this ratio in thousandths. Foreground writes belong to a separate reservation.
 
@@ -21,6 +17,10 @@ For 100 KiB of live input and `max_amplification_milli = 1500`, the ratio allows
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.7.0](../stages/1.7.0.md) | Experimental | Limit physical output and amplification per compaction job. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+MPC1 counts surviving encoded page bodies and operation markers as live bytes. The cap includes the checkpoint, frame and both root writes. A cross-product check handles fractional ratios exactly. See [boundary cases](../../src/engine/pack.tests.rs). See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

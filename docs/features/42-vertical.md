@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.7.0](../stages/1.7.0.md) | Planned | Merge keys once and rewrite wide payloads in bounded groups of columns. |
+## Design and usage
 
 `CompactionStrategy::Vertical` bounds fields per pass. The compactor pins input runs and builds an ordered row mapping. In append-only mode it retains every occurrence. In replacing mode it resolves winners and records any base rows needed by patches. Each pass reads a bounded set of fields and applies the same mapping to values and validity bits.
 
@@ -21,6 +17,10 @@ Reserve output inside the same partition file. The [publisher](10-compaction.md)
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.7.0](../stages/1.7.0.md) | Experimental | Merge keys once and rewrite wide payloads in bounded groups of columns. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+MPC1 gathers materialized field values using the retained physical order. A vertical merge limits fields per pass but still holds one output frame. The [wide schema tests](../../src/engine/pack.tests.rs) compare checkpoint bytes and corrupt the last pass. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

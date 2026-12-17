@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.7.0](../stages/1.7.0.md) | Planned | Schedule automatic or manual compaction and rewrite bounded ranges inside one file. |
 | [1.8.0](../stages/1.8.0.md) | Planned | Reuse validated rewrite machinery when finalizing a partition. |
 | [1.14.0](../stages/1.14.0.md) | Planned | Publish eligible aggregate states with their coverage on compaction. |
 
@@ -38,6 +37,10 @@ Reclaim retired extents after all snapshots, both recovery slots, active mapping
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.7.0](../stages/1.7.0.md) | Experimental | Schedule automatic or manual compaction and rewrite bounded ranges inside one file. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+The Rust MPC1 profile rewrites one bounded prefix. Automatic scheduling requires an explicit request and a sufficient score. On a concurrent commit the worker abandons its candidate. Release retired guards before the next switch. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.
