@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.4.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each append-only partition. A commit adds one or more nonempty batches. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
+MPBlazeBase 1.5.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -54,9 +54,9 @@ For applications managing their **own raw files**, `LocalFs` implements `Filesys
 
 For an open **partition**, check the engine features separately.
 
-Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Strict partitions supply `AppendOnly`, `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
+Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.4.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.5.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -73,11 +73,28 @@ Use a nonempty `schema::Record` with a nonblank name and a nonzero version. Decl
 | `binary` | none | `Cell::Binary(vec![0, 255])` | `Values::Binary { offsets, data }` |
 | `utf8` | none | `Cell::Utf8("ABC".into())` | `Values::Utf8 { offsets, data }` |
 
-Set `nullable: true` for fields that accept `Cell::Null`. For raw pages use `codecs: vec![]` or an explicit `"raw"` entry. Keep `historical_default` and `revision_field` at `None`. The application supplies decimal coefficients and timestamp units. The writer does not round or rescale input.
+Set `nullable: true` for fields that accept `Cell::Null`. For raw pages use `codecs: vec![]` or an explicit `"raw"` entry. Keep `historical_default` at `None`. Leave `revision_field` unset for append-only storage. The application supplies decimal coefficients and timestamp units. The writer does not round or rescale input.
 
 - `key_fields` declares identity. It neither deduplicates nor orders rows. Identity fields cannot be nullable.
 - `sort_key` defines ascending lexicographic order. NULL sorts first. Equal keys retain input order, including across commits. An empty list preserves append order.
 - Use each ID at most once in each list. Floating-point fields cannot participate in either list.
+
+## Replace rows by revision
+
+Use a new file for a dataset such as the latest price by trade ID. Add a non-nullable `u64` field to the existing trade schema, give it a unique ID and set `schema.revision_field = Some(id)`. Declare a nonempty identity in `key_fields` and keep the revision outside it. Then call `FileOptions::versioned(table_id, partition, schema)`. Use those options at both creation and reopen. A plain `FileOptions::append_only` descriptor cannot open the same file. See the [complete Rust example](../clients/rust/examples/replacement.rs).
+
+Supply each full row, including its revision, through the existing row or column API. The winner has the greatest revision, then the latest commit sequence, then the highest original operation index within that commit. Equal revisions are valid. A lower revision can occupy disk space without changing the visible row. For example, key 42 receives these updates.
+
+| Commit | Prices and revisions in input order | Visible price | Token (revision, commit, position) |
+| --- | --- | ---: | --- |
+| 1 | 120 at 8, 150 at 7 | 120 | (8, 1, 0) |
+| 2 | 110 at 8, 90 at 8 | 90 | (8, 2, 1) |
+
+An earlier snapshot keeps price 120. A filter for prices over 100 on the new snapshot excludes key 42 entirely. Point lookup, MultiGet, row and column scans resolve winners before applying filters, projections or limits. Use `query.index = Some("full".into())` to cross-check the index against a full scan. Physical ordered streaming returns `Unsupported` for this mode. Read the token from `Versioned::version`. A queue ticket identifies a submission and can differ from its commit sequence.
+
+For a UTC table call `Settings::daily_versioned(root, table_id, schema, timestamp_id)`. The timestamp must still be part of the identity. The generated TOML binds `storage.mode = "versioned"` and the numeric `schema.revision_field`. Do not change these during reload. See the [daily tests](../tests/routing/versioned.rs).
+
+Run `make inspect FILE=prices.mpart` to see the revision field and winner rule without scanning. Run `make check-file FILE=prices.mpart` to verify pages and count physical rows and visible keys separately. Older versions continue to consume their original append-only files. Read the [format limits](stages/1.5.0.md#compatibility-and-limits) before enabling replacement.
 
 ## Compress column pages
 
@@ -283,9 +300,9 @@ A streaming error is terminal and can occur after earlier data has been consumed
 
 ### Select rows and fields
 
-Reuse a single snapshot for several lookups. The first indexed query verifies the entire prefix and caches the page locations, key columns and row order in memory until the guard is dropped. Later queries verify only the pages that they fetch. A new snapshot starts without this cache. Use an ordinary full scan or `mpblaze check` to detect damage elsewhere.
+Reuse a single snapshot for several lookups. The first indexed query verifies the entire prefix and caches the page locations, key columns and row order in memory until the guard is dropped. Later queries verify only the pages that they fetch. A new snapshot starts without this cache. Use `query.index = Some("full".into())` or `mpblaze check` to detect damage elsewhere. On versioned files even `Query::all` can reuse the directory and skip pages without winners.
 
-The following function reads trades 8 and 9 from the example above. Use `Reader::get` for a single identity and `MultiGet::multi_get` for repeated requests. Each slot contains a versioned row, absence or an error. Two visible rows with the same identity give `Conflict` on lookup. Both remain visible in a range.
+The following function reads trades 8 and 9 from the example above. Use `Reader::get` for a single identity and `MultiGet::multi_get` for repeated requests. Each slot contains a versioned row, absence or an error. In append-only mode, two visible rows with the same identity give `Conflict` on lookup. Both remain visible in a range.
 
 ```rust
 fn selected_prices(file: &mpblaze_base::engine::Partition)

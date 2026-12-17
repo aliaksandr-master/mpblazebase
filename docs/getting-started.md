@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.4.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.5.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -73,12 +73,23 @@ make check-file FILE=queued.mpart
 
 Look for three rows and one retry hit in the example output. The [example](../clients/rust/examples/ingestion.rs) submits three batches and repeats one after reopening. The checker verifies the rows and receipts together. See [sharing a buffered owner](user-guide.md#share-a-buffered-owner) before choosing queue limits or a retry window.
 
+## Keep one price per key
+
+Use a fresh filename for the versioned profile.
+
+```sh
+make example-replacement FILE=prices.mpart
+make check-file FILE=prices.mpart
+```
+
+The [example](../clients/rust/examples/replacement.rs) shows price 120 on the earlier snapshot and 90 after a new commit. The checker reports `physical_rows=4 visible_keys=1`. See [replacement rules](user-guide.md#replace-rows-by-revision) before choosing a revision field.
+
 ## Use the library in your own application
 
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.4.0"
+mpblaze-base = "=1.5.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
