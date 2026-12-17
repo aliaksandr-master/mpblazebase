@@ -2,12 +2,6 @@
 
 [Rust contract](../../src/concurrency.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.16.0](../stages/1.16.0.md) | Planned | Extend ownership and pin protection to coordinated processes. |
-
 ## Design and usage
 
 ### Read while producers are active
@@ -36,8 +30,11 @@ Compare per-producer rings with sharded multi-producer queues. Use compare-and-s
 
 ## Implemented behavior
 
+The [1.16.0 Rust example](../../clients/rust/examples/coordinated.rs) selects `local-mpq1` in the application. One local authority owns an existing MPQ1 profile. [Process tests](../../tests/coordinated.rs) exercise alias rejection, handoff and recovery. See the [operating guide](../user-guide.md#coordinate-local-processes).
+
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.16.0](../stages/1.16.0.md) | Experimental | Keep a broker pin through delivery of a copied snapshot. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Share pinned snapshots and bounded submission queues across sync and async producers. |
 | [1.7.0](../stages/1.7.0.md) | Experimental | Protect readers while background rewrites publish new generations. |
 

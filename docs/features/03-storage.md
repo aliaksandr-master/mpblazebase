@@ -7,7 +7,6 @@
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.8.0](../stages/1.8.0.md) | Planned | Permit read-only mappings of sealed files on qualified profiles. |
-| [1.16.0](../stages/1.16.0.md) | Planned | Gate coordinated ownership on qualified storage capabilities. |
 
 ## Design and usage
 
@@ -44,8 +43,11 @@ Qualify APFS, NTFS and ext4 separately for locking, ordering, metadata persisten
 
 ## Implemented behavior
 
+The [1.16.0 Rust example](../../clients/rust/examples/coordinated.rs) selects `local-mpq1` in the application. One local authority owns an existing MPQ1 profile. [Process tests](../../tests/coordinated.rs) exercise alias rejection, handoff and recovery. See the [operating guide](../user-guide.md#coordinate-local-processes).
+
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.16.0](../stages/1.16.0.md) | Experimental | Qualify a local MPQ1 owner for coordinated writes. |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Read and write by offset and report available persistence guarantees. |
 | [1.10.0](../stages/1.10.0.md) | Experimental | Bound prefetch on positioned reads. Direct reads remain planned. |
 

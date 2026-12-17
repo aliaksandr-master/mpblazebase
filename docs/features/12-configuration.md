@@ -2,18 +2,15 @@
 
 [Rust contract](../../src/config.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.16.0](../stages/1.16.0.md) | Planned | Enable qualified multi-process ownership explicitly. |
-
 ## Implemented behavior
+
+The [1.16.0 Rust example](../../clients/rust/examples/coordinated.rs) selects `local-mpq1` in the application. One local authority owns an existing MPQ1 profile. [Process tests](../../tests/coordinated.rs) exercise alias rejection, handoff and recovery. See the [operating guide](../user-guide.md#coordinate-local-processes).
 
 Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-schema) on a dedicated local root. See the [example](../../clients/rust/examples/evolution.rs), [generation tests](../../tests/evolution/mod.rs) and [projection tests](../../src/engine/named/projected.tests.rs).
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.16.0](../stages/1.16.0.md) | Experimental | Require explicit process profile, storage support and a retry window. |
 | [1.15.0](../stages/1.15.0.md) | Experimental | Switch the settings and file of one UTC day as a unit. |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Generate a daily table contract, preserve optional hints and reload the request limit. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Configure queue limits and sync scheduling. |

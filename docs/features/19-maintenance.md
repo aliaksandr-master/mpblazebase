@@ -38,6 +38,7 @@ Rust 1.15.0 supports the [single-day workflow](../user-guide.md#change-a-day-sch
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
+| [1.16.0](../stages/1.16.0.md) | Experimental | Inspect the live broker with `mpblaze owner-status SOCKET`. See the [CLI and process test](../../tests/coordinated.rs). |
 | [1.15.0](../stages/1.15.0.md) | Experimental | Compare, preview and install day contracts. |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Inspect one file by path and check structural integrity without modifying it. |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Resolve a UTC day from the saved table configuration without opening a partition. |

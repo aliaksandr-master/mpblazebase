@@ -102,3 +102,5 @@ Use `make example-selective` for lookups, time filters and projected prices. Run
 6. Retain the printed digest and `target/registry/target/package/mpblaze-base-X.Y.Z.crate`. If upload status is uncertain, use `make verify-publish VERSION=X.Y.Z` from that checkout before rebuilding. This checks the name, version, MIT license, non-yanked status and SHA-256 against the local archive. Registry visibility can lag. Check the registry before retrying. An uploaded version cannot be overwritten.
 
 Verified: see the [workflow checks](#verification) | Assumptions: native toolchain and local storage | Check before sharing: release version, source commit and archive digest
+
+For [coordinated writers](stages/1.16.0.md), use `make test-unit FILTER=coordinated` and `make test-integration FILTER=coordinated_processes`. Run `make example-coordinated ROOT=writers` once on a short new path. Run `make bench-coordinated` with the machine idle and compare batch admission, one and two producers, barriers and drained handoff separately.

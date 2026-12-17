@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/process.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.16.0](../stages/1.16.0.md) | Planned | Submit writes through a single fenced owner and share reader protection across qualified processes. |
+## Design and usage
 
 ### Choose the ownership policy
 
@@ -33,6 +29,11 @@ Qualify locking, durability, shared pins and fencing for the actual filesystem a
 
 ## Implemented behavior
 
-None yet.
+The [1.16.0 Rust example](../../clients/rust/examples/coordinated.rs) selects `local-mpq1` in the application. One local authority owns an existing MPQ1 profile. [Process tests](../../tests/coordinated.rs) exercise alias rejection, handoff and recovery. See the [operating guide](../user-guide.md#coordinate-local-processes).
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.16.0](../stages/1.16.0.md) | Experimental | Fence producers and drain a journal on handoff. |
+
+
+Verified: local generation tests | Assumptions: cooperative local access | Check before sharing: storage qualification.

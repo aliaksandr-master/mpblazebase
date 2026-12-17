@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.15.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.16.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -100,7 +100,7 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.15.0"
+mpblaze-base = "=1.16.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
@@ -178,6 +178,7 @@ For later runs, replace `Local.create_file(path, &options)?` with `Local.open_fi
 - [Group visible trades](user-guide.md#aggregate-visible-trades) with `make example-aggregates FILE=totals.mpart VIEWS=totals.toml`. Expect a sum of 42 on the old snapshot and 25 after a replacement and a deletion.
 - [Compile two views](user-guide.md#compile-selected-views) with `make example-codegen FILE=quotes.mpart VIEWS=views.toml`. Use new paths. Expect the generated and dynamic results to agree.
 - [Save venue totals](user-guide.md#reuse-saved-aggregates) with `make example-materialized FILE=saved.mpart VIEWS=saved.toml` on two new paths. Expect `reused=2 invalidated=1 decoded=2`.
+- [Share a journal](user-guide.md#coordinate-local-processes) with `make example-coordinated ROOT=writers` in a new private directory. Expect `epoch=2 durable=2 fenced=1 retries=1 rows=2`.
 - [Add a fee](user-guide.md#change-a-day-schema) with `make example-evolution ROOT=fees` using a new path. Expect `old_fee=NULL new_fee=7`. Run `make schema-diff migrate ROOT=fees` to preview adding a tax.
 - [Diagnose an error](user-guide.md#troubleshooting) before retrying a failed write.
 

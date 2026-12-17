@@ -51,6 +51,8 @@ At open, intersect the application's declared profile, the file requirements, th
 
 The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original reserved word. Earlier binaries reject the descriptor before parsing per-field codec flags. The default raw profile still has both bytes zero. A grouped file requires its declared decoder even when every stored page chose raw.
 
+[1.16.0 coordination](stages/1.16.0.md) uses the existing MPQ1 profile. Its socket frames, session and fencing tokens are transient. Earlier journal inspectors can check the same file after the owner exits. Use the same retry window across restarts. A new endpoint cannot extend expired retry protection.
+
 ## Which properties may be ignored?
 
 | Input | Older application or core | Required outcome |

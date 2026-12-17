@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.15.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.16.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.15.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.16.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -656,3 +656,15 @@ For a new contract, generate fresh settings from the complete new schema with em
 Refresh the configuration and file together after cutover. Bind an earlier view catalog once with `views.projected(&file)`. Bind individual views to fresh guards on that file. This also works for strict generated plans over the original fields. A changed key, sort or column type fails validation. Writers must supply the entire current row. A retired writer returns `StaleOwner`.
 
 On `Conflict`, release competing owners or let an active rewrite finish. A concurrent append during the copy also causes a conflict. Reload the current configuration before retrying. On `UnknownOutcome` drop all handles, reopen and inspect the selected generation first. A damaged root pair blocks migration even when an older reader can recover one valid prefix. Keep the files for recovery and reconcile with a verified backup before resuming. Earlier files and incomplete candidates remain on disk. Keep them until all readers finish and the new generation has been independently verified. See the [limits and recovery checks](stages/1.15.0.md#day-catalog).
+
+## Coordinate local processes
+
+Run `make example-coordinated ROOT=writers` once on a short, unused path. The [example](../clients/rust/examples/coordinated.rs) creates a mode 0700 directory and `journal.mpart`. It opens two producers, pins a copy, revokes the first epoch and resubmits the second batch. The socket disappears at shutdown. Check the result with `make check-file FILE=writers/journal.mpart`.
+
+In the owner process, select `process::Profile::MultiProcess` with `coordinator: LocalAuthority::NAME.into()`. Pass the capabilities from `LocalAuthority::capabilities(path)` and a `QueueOptions` with a positive retention window to `LocalAuthority::create` or `open`. The profile is an explicit application setting for a standalone journal. Daily table TOML still rejects coordinated ownership. Use raw append-only or versioned file options. Keep the socket in an existing canonical private directory owned by the effective user. Use short paths and trusted ancestors. Treat access to the directory as permission to read and write the entire journal.
+
+In each producer call `RemoteWriter::connect(socket, &options)` with identical options. Use `accept(id, &rows)` for a nonempty batch with a distinct 16-byte ID. An accepted ticket can still be pending. Use `barrier(ticket)` to wait for the captured prefix or `force_sync()` for all preceding admissions. Group rows into batches to amortize one connection per call. Call `snapshot()` for a bounded, ordered copy. It can lag pending admissions. The copy survives owner shutdown. Inspect the live owner from another terminal with `make owner-status SOCKET=/absolute/private/dir/s`. The command does not open the partition.
+
+Call `handoff(expected_epoch)` on the authority to close admission, drain and revoke connected producers. The optional `Coordinator` lease is exclusive. Releasing it performs the same handoff. Reconnect after `StaleOwner`. Never reconstruct a ticket from a number. After a lost reply, retry only the same ID with identical rows within the configured retention window. A mismatched payload returns `Conflict`. Reconcile from durable records after expiry, clock changes or a lost publication barrier.
+
+For a new process, call `shutdown()` then drop the authority before reopening. A suspended owner still holds the file lock. After a crash choose a fresh socket path and recover the same journal before resubmission. Never unlink an active endpoint. A non-contiguous durable prefix prevents coordinated startup. See [bounds and recovery](stages/1.16.0.md#local-authority).
