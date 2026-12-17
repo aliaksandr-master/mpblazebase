@@ -2,12 +2,12 @@
 
 [Roadmap](../README.md) · [Compatibility contract](../docs/compatibility.md) · [Language bindings](../docs/features/21-bindings.md)
 
-This repository owns the core, client packages and shared conformance cases. The native Rust client is experimental. Other language adapters remain planned.
+This repository owns the core, client packages and shared conformance cases. The native Rust client and Python adapter are experimental.
 
 | Client | Implementation home | Current or first planned workflow | Status |
 | --- | --- | --- | --- |
 | [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Coordinated writers](../docs/stages/1.16.0.md) | Experimental |
-| [Python](python/README.md) | `clients/python/` | [Python release](../docs/stages/1.17.0.md) | Planned |
+| [Python](python/README.md) | `clients/python/` | [Python release](../docs/stages/1.17.0.md) | Experimental |
 | [Node.js](nodejs/README.md) | `clients/nodejs/` | [Node.js release](../docs/stages/1.18.0.md) | Planned |
 | Additional languages | `clients/<language>/` | First adapter release with conformance evidence | Planned |
 
@@ -21,4 +21,4 @@ Write a raw fixture in Rust containing duplicate IDs, timestamps in nanoseconds,
 
 Keep reusable fixtures and expected results under [conformance](conformance/README.md). A language-specific wrapper may add idiomatic syntax. It must preserve the engine's visibility, precision, lifetime and durability semantics.
 
-Verified: directory layout | Assumptions: planned packages | Check before sharing: published versions.
+Verified: native and Python Trade round trips | Assumptions: local worker | Check before sharing: target runtime versions.

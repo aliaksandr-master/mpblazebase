@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.16.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.17.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -100,7 +100,7 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.16.0"
+mpblaze-base = "=1.17.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
@@ -183,3 +183,7 @@ For later runs, replace `Local.create_file(path, &options)?` with `Local.open_fi
 - [Diagnose an error](user-guide.md#troubleshooting) before retrying a failed write.
 
 Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.
+
+## Try the Python client
+
+With a [prepared interpreter](development.md#python-workflow), run `make example-python`. The [program](../clients/python/example.py) writes an exact decimal, waits for durability, then reopens read-only. See the [Python guide](../clients/python/README.md) for conditional updates.

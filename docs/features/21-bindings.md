@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.17.0](../stages/1.17.0.md) | Planned | Call the Rust engine from Python with checked conversions and snapshot-bound results. |
 | [1.18.0](../stages/1.18.0.md) | Planned | Expose the same operations in Node.js with lossless wide integers. |
 
 ### Pass a record between hosts
@@ -37,6 +36,11 @@ TSDB is an independent consumer of these primitives. It may add partition calend
 
 ## Implemented behavior
 
-None yet.
+The [Python example](../../clients/python/example.py) and [cross-reader tests](../../clients/python/conformance.py) exercise the local [Rust bridge](../../src/engine/host.rs).
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.17.0](../stages/1.17.0.md) | Experimental | Exchange fixed Trade files between Python and Rust with owned batches. |
+
+
+Verified: local generation tests | Assumptions: cooperative local access | Check before sharing: storage qualification.

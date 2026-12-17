@@ -2,7 +2,9 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.16.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.17.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+
+The [Python adapter](clients/python/README.md) uses the local Rust executable for two fixed Trade profiles. Run `make example-python` with a prepared runtime.
 
 ## Try it locally
 
@@ -73,7 +75,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Materialized results](docs/stages/1.14.0.md) | Reuse valid aggregate states and recompute only affected groups. | 1.14.0 | 🟡 Experimental |
 | [Schema evolution](docs/stages/1.15.0.md) | Add compatible fields online and rebuild incompatible tables explicitly. | 1.15.0 | 🟡 Experimental |
 | [Coordinated writers](docs/stages/1.16.0.md) | Submit writes from multiple processes through one fenced partition owner. | 1.16.0 | 🟡 Experimental |
-| [Python client](docs/stages/1.17.0.md) | Use the shared storage and query contracts from Python in this repository. | 1.17.0 | ⚪ Planned |
+| [Python client](docs/stages/1.17.0.md) | Use the shared storage and query contracts from Python in this repository. | 1.17.0 | 🟡 Experimental |
 | [Node.js client](docs/stages/1.18.0.md) | Read and write the same partition from Node.js without numeric precision loss. | 1.18.0 | ⚪ Planned |
 
 ## Features
@@ -123,6 +125,6 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Materialized results](docs/features/18-materialization.md) | Reuse validated aggregate states and recompute only affected groups when safe. | 1.14.0 | 🟡 Experimental |
 | [Schema evolution](docs/features/13-migration.md) | Keep compatible readers running across additive changes and plan explicit rebuilds. | 1.15.0 | 🟡 Experimental |
 | [Multi-process coordination](docs/features/20-processes.md) | Enable coordinated writers only on explicitly qualified storage profiles. | 1.16.0 | 🟡 Experimental |
-| [Language bindings](docs/features/21-bindings.md) | Expose the same Rust plans to Python and Node.js without losing numeric precision. | 1.17.0 | ⚪ Planned |
+| [Language bindings](docs/features/21-bindings.md) | Expose the same Rust plans to Python and Node.js without losing numeric precision. | 1.17.0 | 🟡 Experimental |
 
 **Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable

@@ -92,3 +92,5 @@ Every stage must provide all of the following before it can be marked Ready.
 - Build the Rust core on its own. Run client conformance separately. Only the stage introducing a given adapter requires its first release.
 
 Verified: design scope only | Assumptions: target compatibility policy | Check before sharing: release evidence.
+
+[Core 1.17.0](stages/1.17.0.md) adds an experimental local bridge for the exact append-only and mutable Trade profiles. Registry 1 and the operation list are negotiated before opening a file. The adapter version is independent. No disk feature is added. A host without a matching worker cannot use this API.

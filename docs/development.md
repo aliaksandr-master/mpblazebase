@@ -12,7 +12,7 @@ Run Make from the root of a Git checkout. The registry archive contains the libr
 | Before committing | `make fmt`, then `make check` | Apply formatting, run local checks and review the diff |
 | Before merging or in CI | `make ci` | Run the full offline suite including coverage |
 | Changing the read or write path | `make bench-all` | Compare workloads on the same host |
-| Preparing a release | `make release-check` | Run CI, benchmarks and tests from the packaged source |
+| Preparing a release | `make release-check` | Run CI, benchmarks, archive tests and `make client-check` |
 | Rehearsing with crates.io | `make publish-dry-run` | Repeat release checks and run Cargo's online dry run |
 | Shipping an approved version | `make publish VERSION=X.Y.Z` | Verify the pushed commit, run all release checks, upload and verify |
 
@@ -104,3 +104,17 @@ Use `make example-selective` for lookups, time filters and projected prices. Run
 Verified: see the [workflow checks](#verification) | Assumptions: native toolchain and local storage | Check before sharing: release version, source commit and archive digest
 
 For [coordinated writers](stages/1.16.0.md), use `make test-unit FILTER=coordinated` and `make test-integration FILTER=coordinated_processes`. Run `make example-coordinated ROOT=writers` once on a short new path. Run `make bench-coordinated` with the machine idle and compare batch admission, one and two producers, barriers and drained handoff separately.
+
+## Python workflow
+
+The optional [Python package](../clients/python/README.md) requires a project `.venv` with uv-managed CPython 3.12.14 and an existing uv executable. No third-party Python packages are needed. Commands run offline with `uv run --no-sync python -B -P -W error`. The runtime check verifies the interpreter before tests. Run from the repository root with assertions enabled.
+
+| When | Command | Result |
+| --- | --- | --- |
+| Edit Python | `make lint-python` | Compile all sources, treating warnings as errors |
+| Edit worker or client | `make test-python` | Native worker, unit tests, 95% executable lines per module and both file directions |
+| Check cost | `make bench-python` | Native read, small round trip, transport, encode, decode and full path |
+| Try an application | `make example-python` | Temporary file, durable insert and fresh reader |
+| Distribute locally | `make package-python` | Import and test the source zip against the dist worker |
+
+`make coverage-python` traces executable lines in the package, including worker threads, using CPython line events and code objects. `make client-core` builds only the optimized Rust executable and fixture under `target/dist`. `make check` and `make ci` keep the Rust workflow independent. `make release-check` and `make publish` require `make client-check` and include adapter sources in the Cargo archive. Publication goes to crates.io only.

@@ -1,19 +1,38 @@
 # Python client
 
-**Planned** · [First workflow](../../docs/stages/1.17.0.md) · [Client matrix](../README.md)
+**Experimental 1.0.0** · [Core 1.17.0](../../docs/stages/1.17.0.md) · [Client matrix](../README.md)
 
-The package, native extension and examples will live here. Link the shared Rust core and expose supported plans through typed Python calls.
+## Getting started
 
-## Planned behavior
+The package uses CPython 3.12 and the standard library. Run `make example-python` in a checkout with the [development prerequisites](../../docs/development.md#python-workflow). For an application, run `make package-python` and put `target/mpblaze-1.0.0.zip` on `PYTHONPATH`. Supply the trusted executable built by `make client-core`. This release distributes source with the Rust crate. No public Python registry is required.
 
-Open a partition using a context manager, bind exact decimal parameters and consume projected batches. Preserve arbitrary-width integer values, decimal scale, timestamp units and validity masks. Keep a strong reference to pinned data for as long as a consumer can access it, or copy into owned memory.
+```python
+from decimal import Decimal
+from mpblaze import Client, Trade
 
-## Acceptance checks
-
-Cross-check Python writes in Rust. Reject lossy conversions before admission. Confirm closing the client while a batch is borrowed does not invalidate accessible memory. Run the [shared cases](../conformance/README.md) on every supported version.
+with Client("new.mpart", binary="target/dist/mpblaze", mutable=True, create=True) as db:
+    key = 9007199254740993
+    ticket = db.insert([Trade(key, Decimal("12.3400"), 1700000000000000001, 4)])
+    assert db.barrier(ticket) >= ticket
+    row, base = db.get(key)
+    changed = db.patch(key, base, 5, Decimal("12.3500"))
+    assert db.sync() >= changed
+    assert db.ids_above(Decimal("12.34")) == [key]
+    assert db.total() == (1, Decimal("12.3500"))
+```
 
 ## Implemented behavior
 
-None yet.
+[Client](mpblaze/__init__.py) starts one blocking Rust process per handle and serializes exchanges. Set `create=True` only for a new file. Reopen with the original `mutable` flag. Set `read_only=True` for read access. Default append-only preserves duplicates. A non-unique point lookup returns `Conflict`. The [Trade](mpblaze/_wire.py) schema uses a u64 key, nullable signed i128 coefficient at scale four, signed i64 nanoseconds and, on mutable files only, a u64 revision. Use `None` for null. A float, bool, fraction of a tick or out-of-range value raises `Error` with `code="InvalidSchema"` before admission.
 
-Verified: design scope only | Assumptions: planned client | Check before sharing: implementation evidence.
+Check `db.core_version`, `db.registry_version`, `db.operations` and `db.functions`. The handshake requires a compatible 1.x worker with registry 1 and the requested profile. `insert` takes a nonempty list of up to 200,000 trades subject to engine limits. `sync` and `barrier(ticket)` return the durable prefix. `get` returns `None` for a missing ID or a row and its token (`None` on append-only). Use the entire token once for a conditional price patch. A stale base returns `Conflict`. Unsupported operations return `Unsupported`.
+
+`scan()` returns a list. `batches(size=1024)` yields owned lists from a single snapshot. The Rust worker copies the bounded result before replying in pages of up to 8192 rows. Close a partially consumed iterator with `contextlib.closing` before starting another scan. Existing lists survive client shutdown. `above(minimum)` selects rows, `ids_above(minimum)` projects IDs in Rust and `total()` returns count and nullable sum. The two thresholds require decimal(38,4). These are fixed named plans.
+
+When integrating with asyncio, run blocking calls via `asyncio.to_thread`. Cancelling an await leaves admitted writes in effect. Recheck a known ticket with `barrier`. On `UnknownOutcome`, reconcile by reopening and inspecting data before considering a retry. The bridge has no automatic replay or timeout on a stalled filesystem.
+
+## Release notes
+
+1.0.0 introduces [the example](example.py), [real-file and transport tests](test_client.py), [cross-reader cases](conformance.py) and [cost measurement](bench.py). See [shared cases](../conformance/README.md).
+
+Verified: CPython 3.12.14 with local Rust worker | Assumptions: trusted executable and local storage | Check before sharing: filesystem qualification and version agreement.

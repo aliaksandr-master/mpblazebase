@@ -6,6 +6,8 @@
 
 ## Implemented behavior
 
+Use [TradeBridge::options](../../src/engine/host.rs) with [the native fixture](examples/conformance.rs) to exchange append-only and mutable Trade files with the [Python client](../python/README.md). Run `make test-python` for both directions.
+
 Select [local coordination](../../docs/user-guide.md#coordinate-local-processes) for a shared journal. Run the [producer example](examples/coordinated.rs) with `make example-coordinated ROOT=writers` or exercise the [multi-process test](../../tests/coordinated.rs).
 
 Use [EvolvingDay](../../docs/user-guide.md#change-a-day-schema) for a dedicated UTC day. The [example](examples/evolution.rs) keeps the first snapshot alive while installing a new fee column.

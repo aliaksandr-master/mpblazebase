@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.16.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.17.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.16.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.17.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -668,3 +668,7 @@ In each producer call `RemoteWriter::connect(socket, &options)` with identical o
 Call `handoff(expected_epoch)` on the authority to close admission, drain and revoke connected producers. The optional `Coordinator` lease is exclusive. Releasing it performs the same handoff. Reconnect after `StaleOwner`. Never reconstruct a ticket from a number. After a lost reply, retry only the same ID with identical rows within the configured retention window. A mismatched payload returns `Conflict`. Reconcile from durable records after expiry, clock changes or a lost publication barrier.
 
 For a new process, call `shutdown()` then drop the authority before reopening. A suspended owner still holds the file lock. After a crash choose a fresh socket path and recover the same journal before resubmission. Never unlink an active endpoint. A non-contiguous durable prefix prevents coordinated startup. See [bounds and recovery](stages/1.16.0.md#local-authority).
+
+## Use Python
+
+The [Python 1.0.0 guide](../clients/python/README.md) covers creation, reopening, typed errors, conditional updates and cancellation. This adapter uses [two exact Trade profiles](../clients/conformance/README.md#trade-exchange) and a private local worker. Close a writer before transferring ownership. Use `ids_above` for projected reads and `total` for the built-in aggregate to avoid constructing every row in Python. Use [the native API](../clients/rust/README.md) for custom schemas or other plans. See [measurements and limits](stages/1.17.0.md).

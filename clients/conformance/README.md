@@ -21,4 +21,8 @@ Use a separate replacing partition containing one trade with ID 9007199254740993
 
 For each case, record which producer, consumer and core versions ran it and which compatibility profile they negotiated. An unsupported test is distinct from a passing one.
 
-Verified: Rust raw 2.0 fixture | Assumptions: future versioned cases | Check before sharing: other adapters.
+## Trade exchange
+
+Run `make test-python`. The [Rust reference](../rust/examples/conformance.rs) and [Python 1.0.0 suite](../python/conformance.py) alternate production, verification and mutation on fresh files with the local core. Both use `TradeBridge::options`, table ID [23; 16], partition 7 and registry 1. The first row has the values above. Rows two and three hold a null and zero with times -1 and 0. Both use ID 9007199254740994 for append-only. Mutable uses consecutive IDs, all initially at revision 4. Check the first token, stale retry, ordering, sum and reopened file. These fixtures have a different schema from the historical golden files.
+
+Verified: Rust and Python Trade profiles | Assumptions: trusted local executable | Check before sharing: compatible registry.
