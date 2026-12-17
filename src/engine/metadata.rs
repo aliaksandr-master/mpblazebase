@@ -29,6 +29,10 @@ const VERSIONED: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_5631,
     version: 1,
 };
+const MUTATIONS: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_4d31,
+    version: 1,
+};
 
 fn require_versioned(profile: &mut FileProfile) {
     profile.required_readers.push(VERSIONED);
@@ -75,6 +79,17 @@ impl FileOptions {
         let mut options = Self::append_only(table_id, partition, schema);
         options.mode = FileMode::Versioned;
         require_versioned(&mut options.profile);
+        options
+    }
+
+    /// Select strict, raw versioned storage with conditional mutations and
+    /// deletion barriers. Both readers and writers must opt in on reopen.
+    /// Existing replacement-only files cannot be upgraded in place.
+    #[must_use]
+    pub fn mutable(table_id: [u8; 16], partition: u64, schema: Record) -> Self {
+        let mut options = Self::versioned(table_id, partition, schema);
+        options.profile.required_readers.push(MUTATIONS);
+        options.profile.required_writers.push(MUTATIONS);
         options
     }
 
@@ -143,13 +158,19 @@ impl Header {
         self.profile.required_readers.first() == Some(&JOURNAL)
     }
 
+    pub(super) fn mutations(&self) -> bool {
+        self.profile.required_readers.contains(&MUTATIONS)
+    }
+
     fn layout(&self) -> u16 {
-        u16::from(grouped(&self.schema)) | (u16::from(self.journal()) << 1)
+        u16::from(grouped(&self.schema))
+            | (u16::from(self.journal()) << 1)
+            | (u16::from(self.mutations()) << 2)
     }
 
     pub(super) fn buffered(options: &FileOptions) -> Result<Self> {
         let mut header = Self::requested(options)?;
-        if options.storage.read_only || grouped(&header.schema) {
+        if options.storage.read_only || grouped(&header.schema) || header.mutations() {
             return Err(Error::Unsupported);
         }
         header.profile.required_readers.insert(0, JOURNAL);
@@ -163,6 +184,7 @@ impl Header {
         self.table_id == expected.table_id
             && self.partition == expected.partition
             && self.schema == expected.schema
+            && self.mutations() == expected.mutations()
     }
 
     pub(super) fn requested(options: &FileOptions) -> Result<Self> {
@@ -190,7 +212,7 @@ impl Header {
                 .required_readers
                 .iter()
                 .chain(&profile.required_writers)
-                .any(|f| f.id == VERSIONED.id)
+                .any(|f| f.id == VERSIONED.id || f.id == MUTATIONS.id)
         {
             require_versioned(&mut profile);
         }
@@ -214,15 +236,17 @@ impl Header {
         };
         let readers = &self.profile.required_readers;
         let writers = &self.profile.required_writers;
-        let mode: &[FeatureRequirement] = if self.schema.revision_field.is_some() {
-            &[VERSIONED]
-        } else {
-            &[]
+        let mode: &[FeatureRequirement] = match (self.schema.revision_field, self.mutations()) {
+            (Some(_), true) if layout.is_empty() => &[VERSIONED, MUTATIONS],
+            (Some(_), false) => &[VERSIONED],
+            (None, false) => &[],
+            _ => return Err(Error::Unsupported),
         };
         if self.profile.format_major != FORMAT_MAJOR
             || self.profile.format_minor != 0
             || readers.strip_prefix(layout) != Some(mode)
             || (!read_only && writers != readers)
+            || (writers.contains(&MUTATIONS) && !self.mutations())
             || (persisted && readers.iter().any(|f| !writers.contains(f)))
         {
             return Err(Error::Unsupported);
@@ -276,6 +300,8 @@ impl Header {
                 component: "storage".into(),
                 message: if self.journal() {
                     "Positioned (local MPQ1 journal, raw pages), read-only".into()
+                } else if self.mutations() {
+                    "Positioned (local MPM1 mutations, raw pages), read-only".into()
                 } else if grouped(&self.schema) {
                     "Positioned (local MPG2 grouped pages, SchemaCodecs v1), read-only".into()
                 } else {

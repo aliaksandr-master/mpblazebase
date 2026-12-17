@@ -16,7 +16,7 @@ use mpblaze_base::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
-fn spec() -> FileOptions {
+pub(super) fn spec() -> FileOptions {
     let descriptor = options();
     let mut schema = descriptor.schema;
     let mut field = schema.fields[0].clone();
@@ -27,13 +27,13 @@ fn spec() -> FileOptions {
     FileOptions::versioned(descriptor.table_id, descriptor.partition, schema)
 }
 
-fn row(id: u64, price: i64, revision: u64) -> Row {
+pub(super) fn row(id: u64, price: i64, revision: u64) -> Row {
     let mut row = trade(id, price);
     row.push(Cell::U64(revision));
     row
 }
 
-fn expensive() -> Expr {
+pub(super) fn expensive() -> Expr {
     let ty = |name: &str| DataType {
         name: name.into(),
         parameters: vec![],

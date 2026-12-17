@@ -19,6 +19,9 @@ use crate::{
 };
 use std::num::NonZeroUsize;
 
+#[path = "index.mutations.tests.rs"]
+mod mutations;
+
 fn options() -> FileOptions {
     let mut schema = trades::options().schema;
     schema.fields.push(Field {

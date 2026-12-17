@@ -189,7 +189,7 @@ numbers!(codecs);
 
 // The cell limit bounds the directory, bitmaps and fixed-size arrays.
 // Subtract them before copying any application-provided variable payloads.
-pub(super) fn budget(schema: &Record, count: usize) -> Result<usize> {
+pub(in crate::engine) fn budget(schema: &Record, count: usize) -> Result<usize> {
     check_shape(schema.fields.len(), count)?;
     let mut fixed = HEADER;
     for field in &schema.fields {

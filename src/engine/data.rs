@@ -72,6 +72,16 @@ macro_rules! physical {
         }
 
         impl Kind {
+            // Fill non-key columns in physical deletion markers.
+            pub(super) fn empty(self) -> Cell {
+                match self {
+                    Kind::Bool => Cell::Bool(false),
+                    $(Kind::$variant => Cell::$variant(<$ty>::default()),)+
+                    Kind::Binary => Cell::Binary(Vec::new()),
+                    Kind::Utf8 => Cell::Utf8(String::new()),
+                }
+            }
+
             pub(super) fn accepts(self, value: &Cell, nullable: bool) -> bool {
                 match value {
                     Cell::Null => nullable,

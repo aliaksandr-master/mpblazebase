@@ -20,6 +20,8 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+mod barriers;
+
 pub(super) struct Catalog {
     pages: Vec<PageOffset>,
     starts: Vec<usize>,
@@ -27,6 +29,7 @@ pub(super) struct Catalog {
     columns: Vec<Vec<Cell>>,
     identity: Vec<usize>,
     revision: Option<usize>,
+    barriers: Vec<barriers::Boundary>,
     by_key: Vec<usize>,
     pub(super) by_sort: Vec<usize>,
     rank: Vec<usize>,
@@ -59,10 +62,17 @@ impl Catalog {
         let mut usage = Usage::default();
         let mut starts = Vec::new();
         let mut operations = Vec::new();
+        let mut deletions = Vec::new();
         while let Some((offset, payload)) = frames.next_payload()? {
             starts.push(usage.rows);
             let stored = payload.len();
-            let payload = super::journal::indexed_pages(header, payload, Some(&mut operations))?;
+            let payload = if header.mutations() {
+                let (pages, marks) = super::delta::decode(schema, payload)?;
+                barriers::collect(&mut deletions, usage.rows, marks);
+                pages
+            } else {
+                super::journal::indexed_pages(header, payload, Some(&mut operations))?
+            };
             let offset = offset
                 .checked_add((stored - payload.len()) as u64)
                 .ok_or(Error::Corrupt)?;
@@ -94,7 +104,8 @@ impl Catalog {
         if usage != expected {
             return Err(Error::Corrupt);
         }
-        let by_key = permutation(&columns, &identity, (0..usage.rows).collect());
+        let points = barriers::points(usage.rows, &deletions);
+        let by_key = permutation(&columns, &identity, points);
         let mut catalog = Self {
             pages,
             starts,
@@ -102,12 +113,16 @@ impl Catalog {
             columns,
             identity,
             revision,
+            barriers: Vec::new(),
             by_key,
             by_sort: Vec::new(),
             rank: vec![0; usage.rows],
         };
         if revision.is_some() {
             catalog.resolve()?;
+            if !deletions.is_empty() {
+                catalog.apply_deletions(deletions)?;
+            }
         }
         catalog.by_sort = if catalog.identity == sort {
             catalog.by_key.clone()
@@ -132,7 +147,6 @@ impl Catalog {
 
     // Compact the identity permutation in place. Keep physical offsets unchanged.
     fn resolve(&mut self) -> Result<()> {
-        let priority = |v: Version| (v.revision, v.commit_seq, v.op_index);
         let mut visible = 0;
         for i in 0..self.by_key.len() {
             let row = self.by_key[i];
@@ -142,7 +156,7 @@ impl Catalog {
                     .iter()
                     .all(|&f| self.columns[f][last] == self.columns[f][row])
             {
-                if priority(self.version(row)?) > priority(self.version(last)?) {
+                if self.version(row)? > self.version(last)? {
                     self.by_key[visible - 1] = row;
                 }
                 continue;
@@ -176,7 +190,7 @@ impl Catalog {
         selected
     }
 
-    fn lookup(&self, key: &[Cell]) -> Result<Option<usize>> {
+    pub(super) fn lookup(&self, key: &[Cell]) -> Result<Option<usize>> {
         let found = self.lower(key);
         let mut matches = self.by_key[found..]
             .iter()
@@ -204,7 +218,7 @@ impl Catalog {
         (lo - 1) * width
     }
 
-    fn version(&self, row: usize) -> Result<Version> {
+    pub(super) fn version(&self, row: usize) -> Result<Version> {
         let page = &self.pages[self.group(row)];
         Ok(Version {
             revision: match self.revision {

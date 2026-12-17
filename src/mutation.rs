@@ -10,6 +10,7 @@ pub struct Range {
 }
 
 /// Winner ordering: revision, commit sequence, then operation index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
     pub revision: u64,
     pub commit_seq: CommitSeq,

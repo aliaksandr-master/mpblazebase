@@ -97,19 +97,7 @@ impl Partition {
     /// Returns [`Error::Unsupported`] for a keyless partition, [`Error::ContractMismatch`]
     /// for the wrong number or type of cells, and [`Error::Backpressure`] above 64 MiB.
     pub fn encode_key(&self, values: &[Cell]) -> Result<Key> {
-        let decoder = KeyDecoder::new(self.schema())?;
-        if values.len() != decoder.kinds().len() {
-            return Err(Error::ContractMismatch);
-        }
-        let mut bytes = Key::new();
-        for (kind, cell) in decoder.kinds().iter().zip(values) {
-            if !kind.accepts(cell, false) {
-                return Err(Error::ContractMismatch);
-            }
-            write_cell(&mut bytes, cell)?;
-        }
-        check_size(bytes.len())?;
-        Ok(bytes)
+        KeyDecoder::new(self.schema())?.encode(values)
     }
 }
 
@@ -147,6 +135,21 @@ impl KeyDecoder {
             Self::Single(kind) => std::slice::from_ref(kind),
             Self::Composite(kinds) => kinds,
         }
+    }
+
+    pub(super) fn encode(&self, values: &[Cell]) -> Result<Key> {
+        if values.len() != self.kinds().len() {
+            return Err(Error::ContractMismatch);
+        }
+        let mut bytes = Key::new();
+        for (kind, cell) in self.kinds().iter().zip(values) {
+            if !kind.accepts(cell, false) {
+                return Err(Error::ContractMismatch);
+            }
+            write_cell(&mut bytes, cell)?;
+        }
+        check_size(bytes.len())?;
+        Ok(bytes)
     }
 
     pub(super) fn decode(&self, mut bytes: &[u8]) -> Result<Row> {

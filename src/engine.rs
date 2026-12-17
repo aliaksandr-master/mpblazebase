@@ -5,7 +5,10 @@
 //! A separate streaming API reads ordered snapshots one frame at a time.
 
 mod buffered;
+mod changes;
+mod coverage;
 mod data;
+mod delta;
 mod disk;
 mod expression;
 mod index;
@@ -18,6 +21,7 @@ mod table;
 use data::pages::grouped;
 
 pub use buffered::{Buffered, ControlSocket, QueueMetrics, QueueOptions};
+pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use scan::{Cursor, Guard, Rows};
@@ -164,17 +168,23 @@ fn inspect_usage(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usa
         .map_err(|_| Error::Corrupt)
 }
 
-fn verify(
-    disk: &Disk<impl disk::Backend>,
-    header: &Header,
-) -> Result<(Usage, Option<grouped::Stats>)> {
+fn verify(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<(Usage, Option<Diagnostic>)> {
     if header.journal() {
         return journal::check(disk, header).map(|usage| (usage, None));
+    }
+    if header.mutations() {
+        return coverage::verify_mutations(disk, header);
     }
     if metadata::grouped(&header.schema) {
         let mut stats = grouped::Stats::default();
         let usage = checked_prefix(disk, header, |payload| stats.check(&header.schema, payload))?;
-        return Ok((usage, Some(stats)));
+        return Ok((
+            usage,
+            Some(Diagnostic {
+                component: "pages".into(),
+                message: stats.report(),
+            }),
+        ));
     }
     checked_prefix(disk, header, |payload| {
         data::validate_payload(&header.schema, payload)
@@ -430,7 +440,8 @@ impl ColumnarWriter for Partition {
         options: &InsertOptions,
     ) -> Result<Ticket> {
         admitted(&batch)?;
-        if !matches!(options.retry, RetryPolicy::Disabled)
+        if self.header.mutations() && options.order != IngestOrder::General
+            || !matches!(options.retry, RetryPolicy::Disabled)
             || options.reorder.is_some()
             || !metadata::grouped(self.schema())
                 && options
@@ -494,7 +505,9 @@ impl Capabilities for Partition {
                     supported.push(Capability::SparseSerialization);
                 }
             }
-            if !self.schema().sort_key.is_empty() {
+            if self.header.mutations() {
+                supported.extend([Capability::ConditionalMutations, Capability::RangeDelete]);
+            } else if !self.schema().sort_key.is_empty() {
                 supported.extend([Capability::Presorted, Capability::OrderedAppend]);
             }
         }
@@ -549,12 +562,7 @@ impl CommandControl for Inspector {
                 ),
             });
         }
-        if let Some(stats) = stats {
-            report.push(Diagnostic {
-                component: "pages".into(),
-                message: stats.report(),
-            });
-        }
+        report.extend(stats);
         Ok(report)
     }
 }

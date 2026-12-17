@@ -300,7 +300,7 @@ fn features(input: &[Feature]) -> Vec<FeatureRequirement> {
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     let (d, mut rest) = Descriptor::ref_from_prefix(bytes).map_err(|_| Error::Corrupt)?;
-    if d.state != OPEN || d.page_layout.get() > 2 {
+    if d.state != OPEN || !matches!(d.page_layout.get(), 0..=2 | 4) {
         return Err(Error::Unsupported);
     }
     let revision_field = match d.mode {

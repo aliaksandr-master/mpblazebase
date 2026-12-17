@@ -207,3 +207,129 @@ fn revision_extension_counts_toward_the_file_limit_before_creation() -> Result<(
     drop(Local.open_file(&path, &opts)?);
     Ok(())
 }
+
+fn mutable() -> FileOptions {
+    let opts = options();
+    FileOptions::mutable(opts.table_id, opts.partition, opts.schema)
+}
+
+#[test]
+fn mutations_pin_both_directions_and_never_upgrade_or_downgrade() -> Result<()> {
+    let opts = mutable();
+    let mut header = Header::requested(&opts)?;
+    let required = [
+        VERSIONED,
+        FeatureRequirement {
+            id: 0x4d50_4d31,
+            version: 1,
+        },
+    ];
+    assert_eq!(header.profile.required_readers, required);
+    assert_eq!(header.profile.required_writers, required);
+    assert!(header.mutations());
+    assert!(header.diagnostics(0, 0)[1].message.contains("MPM1"));
+    let mut bytes = header.encode()?;
+    assert_eq!(&bytes[98..100], &[4, 0]);
+    assert_eq!(Header::decode(&bytes, false)?, header);
+    for layout in [0, 1, 2, 3, 5, 6, 8] {
+        bytes[98] = layout;
+        assert!(matches!(
+            Header::decode(&bytes, true),
+            Err(Error::Unsupported)
+        ));
+    }
+    header
+        .profile
+        .required_writers
+        .insert(0, FeatureRequirement { id: 99, version: 1 });
+    assert_eq!(Header::decode(&header.encode()?, true)?, header);
+    assert!(matches!(
+        Header::decode(&header.encode()?, false),
+        Err(Error::Unsupported)
+    ));
+    header.profile.required_writers.pop();
+    assert!(matches!(
+        Header::decode(&header.encode()?, true),
+        Err(Error::Unsupported)
+    ));
+
+    let dir = tempfile::tempdir()?;
+    for (name, mut contract, mut other) in [
+        ("raw", versioned(), mutable()),
+        ("mutations", mutable(), versioned()),
+    ] {
+        let path = dir.path().join(name);
+        drop(Local.create_file(&path, &contract)?);
+        for read_only in [false, true] {
+            other.storage.read_only = read_only;
+            assert!(matches!(
+                Local.open_file(&path, &other),
+                Err(Error::ContractMismatch)
+            ));
+            contract.storage.read_only = read_only;
+            if read_only {
+                contract.profile.required_writers.clear();
+            }
+            drop(Local.open_file(&path, &contract)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mutation_profile_rejects_mixed_layouts_and_partial_features() -> Result<()> {
+    let mut opts = mutable();
+    assert!(matches!(Header::buffered(&opts), Err(Error::Unsupported)));
+    opts.schema.fields[1].codecs.push("delta-lz4".into());
+    let original = opts.profile.clone();
+    assert!(matches!(opts.enable_page_codecs(), Err(Error::Unsupported)));
+    assert_eq!(opts.profile, original);
+
+    let mut journal = Header::buffered(&versioned())?;
+    journal.profile.required_readers.push(MUTATIONS);
+    journal.profile.required_writers.push(MUTATIONS);
+    assert!(matches!(
+        Header::decode(&journal.encode()?, true),
+        Err(Error::Unsupported)
+    ));
+    for change in [
+        |p: &mut FileProfile| {
+            p.required_readers.pop();
+        },
+        |p: &mut FileProfile| {
+            p.required_writers.pop();
+        },
+        |p: &mut FileProfile| {
+            p.required_readers.remove(0);
+            p.required_writers.remove(0);
+        },
+        |p: &mut FileProfile| p.required_readers[1].version = 2,
+        |p: &mut FileProfile| p.required_writers[1].version = 2,
+        |p: &mut FileProfile| p.required_readers.push(MUTATIONS),
+        |p: &mut FileProfile| p.required_readers.reverse(),
+    ] {
+        let mut opts = mutable();
+        change(&mut opts.profile);
+        rejected(&opts, &Error::Unsupported);
+    }
+    let mut append = trades::options();
+    append.profile.required_readers.push(MUTATIONS);
+    append.profile.required_writers.push(MUTATIONS);
+    rejected(&append, &Error::Unsupported);
+    Ok(())
+}
+
+#[test]
+fn mutation_markers_cannot_be_a_writer_only_extension() -> Result<()> {
+    let mut opts = mutable();
+    let mut header = Header::requested(&opts)?;
+    header.profile.required_readers.pop();
+    assert!(matches!(
+        Header::decode(&header.encode()?, true),
+        Err(Error::Unsupported)
+    ));
+    opts.storage.read_only = true;
+    opts.profile = header.profile;
+    rejected(&opts, &Error::Unsupported);
+    Ok(())
+}
