@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.9.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.10.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -63,5 +63,9 @@ Run `make example-sealing FILE=archive.mpart` on a fresh path. The [example](exa
 ### Alternative access paths
 
 Run `make example-paths FILE=quotes.mpart` on a new file to compare [alternate ordering and Top-N](../../docs/stages/1.9.0.md) with full scans. See the [example](examples/paths.rs), [reference tests](../../tests/paths/mod.rs) and [operating guide](../../docs/user-guide.md#rank-rows-and-reuse-a-filter).
+
+### Vectorized scans
+
+Run `make example-parallel FILE=parallel.mpart` with a new path. Compare [dictionary and price filters](examples/parallel.rs) using [one and four workers](../../docs/stages/1.10.0.md). See the [guide](../../docs/user-guide.md#parallel-scans) and [file tests](../../tests/parallel/mod.rs).
 
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.

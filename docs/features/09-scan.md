@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/query.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.10.0](../stages/1.10.0.md) | Planned | Parallelize independent work while preserving requested order. |
+## Design and usage
 
 ### Select visible rows
 
@@ -42,6 +38,7 @@ Cache keys must distinguish the query, bound values, contract and snapshot depen
 | [1.5.0](../stages/1.5.0.md) | Experimental | Resolve replacing winners before testing mutable values. |
 | [1.6.0](../stages/1.6.0.md) | Experimental | Include patches and deletion barriers in visibility decisions. |
 | [1.9.0](../stages/1.9.0.md) | Experimental | Use alternate projections, Top-N and cached results when valid. |
+| [1.10.0](../stages/1.10.0.md) | Experimental | Parallelize independent work while preserving requested order. |
 
 The [explicit order](../../src/engine/ranking.rs) uses NULL first in ascending order and last in descending order. Final ties use ascending identity and original commit position, including after sealing. Compare [accelerated scans](../../src/engine/scan/select.rs) with the [independent full decode](../../src/engine/scan/full.rs). The two paths share the field comparator. See the [example](../../clients/rust/examples/paths.rs) and [tests](../../tests/paths/mod.rs).
 
@@ -66,5 +63,7 @@ Rust `mpblaze-base` 1.2.0, experimental local profile. See the [example](../../c
 The indexed path stores the maximum deletion token at and between endpoints. The full path independently sweeps keys and overlapping intervals. Both resolve visibility before filters, ordering and limits.
 
 Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
+
+Rust [1.10.0](../stages/1.10.0.md) is experimental. Fixed-width cursors can distribute ordered positions with bounded speculative reads. The full reference stays serial. See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
 
 Verified: Rust query paths | Assumptions: immutable pinned prefix | Check before sharing: release qualification.

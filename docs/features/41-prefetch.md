@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.10.0](../stages/1.10.0.md) | Planned | Read likely next extents ahead of demand within a byte limit. |
+## Design and usage
 
 The scan tracks its direction, selected fields, useful prefetched bytes and unused reads. It increases the lookahead window for sequential access and shrinks it after scattered seeks or repeated misses. The budget counts outstanding requests and retained prefetched buffers. Required reads can proceed when speculative work is disabled.
 
@@ -21,6 +17,10 @@ Validate extents against the pinned [storage directory](03-storage.md). Retain o
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.10.0](../stages/1.10.0.md) | Experimental | Read likely next extents ahead of demand within a byte limit. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+Rust [1.10.0](../stages/1.10.0.md) is experimental. Sequential physical runs grow a window within the worker and byte caps. Scattered positions suppress speculation. Repeated misses shrink the window. Reservations include page scratch and pending rows. `ScanMetrics` counts completed, useful and discarded reads separately. See [stalled consumer and error tests](../../src/engine/pipeline.tests.rs). See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: target hardware.

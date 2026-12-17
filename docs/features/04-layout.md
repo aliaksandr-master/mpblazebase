@@ -53,4 +53,6 @@ Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See
 
 The [1.8.0 finalizer](../stages/1.8.0.md) uses sorted raw pages and a separate manifest. See the [archive example](../../clients/rust/examples/sealing.rs) and [format tests](../../src/engine/archive.tests.rs).
 
+Rust [1.10.0](../stages/1.10.0.md) is experimental. The optional [MPD1 dictionary profile](../stages/1.10.0.md#dictionary-format) adds checksummed local u64 tables to MPG2. A raw fallback page retains the file requirements. See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
+
 Verified: Rust encoder and page decoder paths | Assumptions: cooperative local access | Check before sharing: device and release qualification.

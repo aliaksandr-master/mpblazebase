@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.9.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.10.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 ## Try it locally
 
@@ -36,6 +36,8 @@ Try `make example-sealing FILE=archive.mpart` to [close a new partition permanen
 
 Run `make example-paths FILE=quotes.mpart` to [rank trades by price](docs/stages/1.9.0.md), correct a trade and check the same Top-N against a full sort. See the [query guide](docs/user-guide.md#rank-rows-and-reuse-a-filter).
 
+Run `make example-parallel FILE=parallel.mpart` to [compare ordered scans](docs/user-guide.md#parallel-scans) with one and four workers, filter dictionary codes and cancel a cursor.
+
 ## Release stages
 
 Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
@@ -52,7 +54,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Online compaction](docs/stages/1.7.0.md) | Reclaim space inside the partition while readers and appenders continue. | 1.7.0 | 🟡 Experimental |
 | [Sealed partitions](docs/stages/1.8.0.md) | Finalize historical data as verified read-only partitions. | 1.8.0 | 🟡 Experimental |
 | [Alternative access paths](docs/stages/1.9.0.md) | Search a second sort order and skip work for repeated filters and Top-N queries. | 1.9.0 | 🟡 Experimental |
-| [Vectorized scans](docs/stages/1.10.0.md) | Run parallel scans and vector kernels with bounded prefetch and scalar fallback. | 1.10.0 | ⚪ Planned |
+| [Vectorized scans](docs/stages/1.10.0.md) | Run parallel scans and vector kernels with bounded prefetch and scalar fallback. | 1.10.0 | 🟡 Experimental |
 | [Parameterized views](docs/stages/1.11.0.md) | Bind reusable named filters and projections from TOML. | 1.11.0 | ⚪ Planned |
 | [Streaming aggregates](docs/stages/1.12.0.md) | Compute counts, totals and ordered aggregates while scanning visible rows. | 1.12.0 | ⚪ Planned |
 | [Compiled views](docs/stages/1.13.0.md) | Generate typed Rust functions for selected row and aggregate views. | 1.13.0 | ⚪ Planned |
@@ -99,10 +101,10 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Lightweight projections](docs/features/35-projections.md) | Search alternative sort orders through generation-bound row references. | 1.9.0 | 🟡 Experimental |
 | [Query condition cache](docs/features/37-condition-cache.md) | Reuse proven negative filter results for unchanged ranges. | 1.9.0 | 🟡 Experimental |
 | [Dynamic Top-N pruning](docs/features/38-top-n.md) | Skip ranges that cannot beat the current result threshold. | 1.9.0 | 🟡 Experimental |
-| [SIMD kernels](docs/features/14-kernels.md) | Select vectorized kernels per CPU while preserving scalar results and file portability. | 1.10.0 | ⚪ Planned |
-| [Parallel scans](docs/features/39-parallel.md) | Split a snapshot into independent ranges and merge results in requested order. | 1.10.0 | ⚪ Planned |
-| [Compressed execution](docs/features/40-encoded.md) | Run compatible operations on encoded columns with a decoded fallback. | 1.10.0 | ⚪ Planned |
-| [Adaptive prefetch](docs/features/41-prefetch.md) | Schedule bounded reads using observed access patterns and cancellation. | 1.10.0 | ⚪ Planned |
+| [SIMD kernels](docs/features/14-kernels.md) | Select vectorized kernels per CPU while preserving scalar results and file portability. | 1.10.0 | 🟡 Experimental |
+| [Parallel scans](docs/features/39-parallel.md) | Split a snapshot into independent ranges and merge results in requested order. | 1.10.0 | 🟡 Experimental |
+| [Compressed execution](docs/features/40-encoded.md) | Run compatible operations on encoded columns with a decoded fallback. | 1.10.0 | 🟡 Experimental |
+| [Adaptive prefetch](docs/features/41-prefetch.md) | Schedule bounded reads using observed access patterns and cancellation. | 1.10.0 | 🟡 Experimental |
 | [Parameterized views](docs/features/15-views.md) | Bind typed parameters and share optimized query plans across readers. | 1.11.0 | ⚪ Planned |
 | [Aggregate views](docs/features/16-aggregates.md) | Fuse filters and mergeable aggregates with exact visibility and defined numeric semantics. | 1.12.0 | ⚪ Planned |
 | [Ahead-of-time compilation](docs/features/17-codegen.md) | Generate typed Rust functions for regular and aggregate views from TOML. | 1.13.0 | ⚪ Planned |

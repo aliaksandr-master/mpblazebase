@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.10.0](../stages/1.10.0.md) | Planned | Divide a pinned scan among bounded workers and merge results in query order. |
+## Design and usage
 
 A coordinator pins one snapshot and assigns disjoint output ranges to workers. Every worker reads all contributors needed for its range, including overlapping runs. Append-only scans return each original row exactly once even when several rows share a key. In replacing mode, if a key has versions in multiple tasks, a common resolution step must establish its winner before filtering mutable fields. A serial plan remains available when safe boundaries are unavailable.
 
@@ -22,6 +18,10 @@ The worker cap bounds concurrency. Bounded result queues prevent a slow consumer
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.10.0](../stages/1.10.0.md) | Experimental | Divide a pinned scan among bounded workers and merge results in query order. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+Rust [1.10.0](../stages/1.10.0.md) is experimental. The coordinator resolves visibility and order before dividing the pinned candidate list. Up to eight threads process fixed-width data. Each has one outstanding job. Results arrive in query order under one limit. Cancel or drop joins the readers and releases their pins. See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: target hardware.
