@@ -25,6 +25,8 @@ Use a length-delimited versioned header, page directory and checksum coverage. S
 
 At open, intersect the application's declared profile, the file requirements, the capabilities provided by this core and the storage backend. Recheck after a generation or ownership change. If a reader can interpret a file but a writer cannot preserve an unknown extension, deny writing. Preserve unknown optional metadata across rewrites or refuse the rewrite. Verify the file's identity independently of its path.
 
+The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original reserved word. Earlier binaries reject the descriptor before parsing per-field codec flags. The default raw profile still has both bytes zero. A grouped file requires its declared decoder even when every stored page chose raw.
+
 ## Which properties may be ignored?
 
 | Input | Older application or core | Required outcome |

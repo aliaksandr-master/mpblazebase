@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.2.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.3.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -35,6 +35,10 @@ Generate `config::Settings::daily` from a descriptor with a timestamp key. Use `
 ### Selective access
 
 Run `make example-selective` to validate ordered column writes and read projected prices from the same snapshot used for point lookups. The [example](examples/selective.rs) and [tests](../../tests/selective/mod.rs) exercise [1.2.0](../../docs/stages/1.2.0.md). Compare warm and cold index costs with `make bench-selective`.
+
+### Page compression
+
+Run `make example-compression FILE=grouped.mpart` with a new filename. The [example](examples/compression.rs) opts into the [1.3.0 profile](../../docs/stages/1.3.0.md), writes a sparse fee, a constant venue and timestamp deltas, then verifies all values after reopening. See the [compatibility tests](../../tests/compression/mod.rs).
 
 ## Planned behavior
 
