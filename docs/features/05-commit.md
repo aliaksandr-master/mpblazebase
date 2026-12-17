@@ -45,7 +45,7 @@ After `UnknownOutcome`, reconcile the recovered data before retrying an ordinary
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Publish strict partition batches and recover complete roots after restart. |
 
-The [publisher](../../src/engine/disk.rs) synchronizes data before replacing the inactive root and synchronizes the root before returning a ticket. A failed publication fences further writes. The root protects the cumulative row and byte counts. Open validates the envelope and descriptor. A scan verifies the pinned prefix and `check` verifies the active one. See the [failure matrix](../../src/engine/disk/tests.rs).
+The [publisher](../../src/engine/disk.rs) synchronizes data before replacing the inactive root and synchronizes the root before returning a ticket. A failed publication fences further writes. The root protects the cumulative row and byte counts. Open validates the envelope and descriptor. A scan verifies the pinned prefix and `check` verifies the active one. See the [failure matrix](../../src/engine/disk.tests.rs).
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
 

@@ -10,8 +10,9 @@ mod frames;
 mod local;
 pub(super) use frames::Frames;
 use local::LocalFile;
-pub use local::LocalFs;
+pub use local::{LocalFs, TableRoot};
 #[cfg(test)]
+#[path = "disk.tests.rs"]
 mod tests;
 
 const STRIDE: u64 = 16 * 1024;
@@ -243,15 +244,29 @@ pub(super) struct Disk<F = LocalFile> {
 }
 
 impl Disk {
-    pub(super) fn create(path: &Path, header: &[u8]) -> Result<Self> {
+    fn check_header(header: &[u8]) -> Result<()> {
         if header.len() as u64 > HEADER_LIMIT {
             return Err(Error::Unsupported);
         }
+        Ok(())
+    }
+
+    pub(super) fn create(path: &Path, header: &[u8]) -> Result<Self> {
+        Self::check_header(header)?;
         Self::initialize(LocalFile::create(path)?, header)
     }
 
     pub(super) fn open(path: &Path, read_only: bool) -> Result<Self> {
         Self::recover(LocalFile::open(path, read_only)?)
+    }
+
+    pub(super) fn create_at(root: &TableRoot, path: &Path, header: &[u8]) -> Result<Self> {
+        Self::check_header(header)?;
+        root.create_partition(path, |file| Self::initialize(file, header))
+    }
+
+    pub(super) fn open_at(root: &TableRoot, path: &Path, read_only: bool) -> Result<Self> {
+        Self::recover(root.open_partition(path, read_only)?)
     }
 }
 

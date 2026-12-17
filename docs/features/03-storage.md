@@ -49,7 +49,7 @@ Qualify APFS, NTFS and ext4 separately for locking, ordering, metadata persisten
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Read and write by offset and report available persistence guarantees. |
 
-[LocalFs](../../src/engine/disk/local.rs) selects positioned I/O for Auto and Positioned. A strict writable handle checks the parent and file, takes an exclusive lock and requires local APFS or Linux ext4. Only macOS/APFS was exercised. The [failure tests](../../src/engine/disk/tests.rs) include partial I/O.
+[LocalFs](../../src/engine/disk/local.rs) selects positioned I/O for Auto and Positioned. A strict writable handle checks the parent and file, takes an exclusive lock and requires local APFS or Linux ext4. Only macOS/APFS was exercised. The [failure tests](../../src/engine/disk.tests.rs) include partial I/O.
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
 

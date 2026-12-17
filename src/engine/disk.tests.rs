@@ -139,6 +139,7 @@ fn seeded() -> Disk<Fake> {
     disk
 }
 
+#[path = "disk/tests/frames.rs"]
 mod frames;
 
 #[test]

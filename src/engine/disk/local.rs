@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path, sync::Mutex};
+use std::{fs, io, os::unix::fs::MetadataExt, path::Path, sync::Mutex};
 
 use rustix::fs::{Mode, OFlags, open, openat};
 
@@ -7,6 +7,15 @@ use crate::{
     Error, Result,
     storage::{Access, Capabilities, Capability, File, Filesystem, FilesystemFactory, Profile},
 };
+
+mod root;
+pub use root::TableRoot;
+
+#[derive(Clone, Copy)]
+enum Scope {
+    Standalone,
+    Table,
+}
 
 /// Positioned access to local files. Writers hold an exclusive lock until drop.
 /// Readers hold a shared lock. Neither waits for a conflicting owner.
@@ -126,12 +135,30 @@ impl LocalFile {
     fn acquire(path: &Path, read_only: bool, extra: OFlags) -> Result<Self> {
         let directory = directory(path)?;
         check_access(&directory, read_only)?;
+        Self::acquire_at(directory, path, read_only, extra, Scope::Standalone)
+    }
+
+    fn acquire_at(
+        directory: fs::File,
+        path: &Path,
+        read_only: bool,
+        extra: OFlags,
+        scope: Scope,
+    ) -> Result<Self> {
         let access = if read_only {
             OFlags::RDONLY
         } else {
             OFlags::RDWR
         };
         let file = descriptor(&directory, path, access | extra)?;
+        Self::lock(directory, file, read_only, scope)
+    }
+
+    fn lock(directory: fs::File, file: fs::File, read_only: bool, scope: Scope) -> Result<Self> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || (matches!(scope, Scope::Table) && metadata.nlink() != 1) {
+            return Err(Error::Unsupported);
+        }
         let lock = if read_only {
             file.try_lock_shared()
         } else {
@@ -141,10 +168,7 @@ impl LocalFile {
             fs::TryLockError::WouldBlock => Error::Conflict,
             fs::TryLockError::Error(e) => Error::Io(e),
         })?;
-        if !file.metadata()?.is_file() {
-            return Err(Error::Unsupported);
-        }
-        check_access(&file, read_only)?;
+        check_access(&file, read_only && matches!(scope, Scope::Standalone))?;
         Ok(Self {
             file,
             directory,
@@ -290,4 +314,5 @@ impl Backend for LocalFile {
 }
 
 #[cfg(test)]
+#[path = "local.tests.rs"]
 mod tests;

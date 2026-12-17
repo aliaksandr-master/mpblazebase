@@ -171,8 +171,10 @@ mod stream;
 pub(super) use fixed::Fixed;
 pub(super) use stream::FrameBatch;
 #[cfg(test)]
+#[path = "data.admission.tests.rs"]
 mod admission_tests;
 #[cfg(test)]
+#[path = "data.tests.rs"]
 mod tests;
 
 pub(super) fn validate(schema: &Record) -> Result<()> {
@@ -332,7 +334,7 @@ fn check_column(field: &Field, column: &Column<'_>, count: usize) -> Result<usiz
 }
 
 pub(super) struct ColumnPlan<'a> {
-    fragments: Vec<ColumnarBatch<'a>>,
+    pub(super) fragments: Vec<ColumnarBatch<'a>>,
     pub(super) rows: usize,
     pub(super) size: usize,
 }

@@ -5,6 +5,7 @@ use mpblaze_base::{
     schema::{DataType, Direction, Field, Record, SortKey},
 };
 
+#[must_use]
 pub fn options() -> FileOptions {
     let field = |id, name: &str, ty: &str| Field {
         id,
@@ -36,10 +37,12 @@ pub fn options() -> FileOptions {
     )
 }
 
+#[must_use]
 pub fn trade(id: u64, price: i64) -> Row {
     vec![Cell::U64(id), Cell::I64(price)]
 }
 
+#[must_use]
 pub fn columns<'a>(ids: &'a [u64], prices: &'a [i64]) -> ColumnarBatch<'a> {
     ColumnarBatch {
         rows: ids.len(),

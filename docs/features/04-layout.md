@@ -44,7 +44,7 @@ For example, a new price of 140 following a recorded maximum of 120 prevents pru
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Store raw column pages with checksums and bounded offsets. |
 
-The [raw encoder](../../src/engine/data/pages.rs) writes one checksummed page per field in a bounded frame. No compression, indexes or transformations are enabled. See the [malformed page tests](../../src/engine/data/tests.rs).
+The [raw encoder](../../src/engine/data/pages.rs) writes one checksummed page per field in a bounded frame. No compression, indexes or transformations are enabled. See the [malformed page tests](../../src/engine/data.tests.rs).
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
 

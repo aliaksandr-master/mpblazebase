@@ -106,3 +106,59 @@ fn separate_process_and_inspection_never_modify_bytes() -> Result<()> {
     assert_eq!(fs::read(&path)?, broken);
     Ok(())
 }
+
+pub mod common;
+
+#[test]
+fn cli_route_reports_the_saved_generation_and_never_creates_a_partition() -> Result<()> {
+    use mpblaze_base::{
+        config::{Control, Settings},
+        engine::Local,
+        query::TableFactory,
+    };
+    let dir = tempfile::tempdir()?;
+    let mut spec = common::options();
+    let clock = &mut spec.schema.fields[1];
+    clock.data_type.name = "timestamp".into();
+    clock.data_type.parameters = vec!["ns".into()];
+    spec.schema.key_fields.push(clock.id);
+    let table = Local.create(&Settings::daily(dir.path(), spec.table_id, spec.schema, 2)?)?;
+    let run = |ns: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mpblaze"))
+            .arg("route")
+            .arg(dir.path())
+            .arg(ns)
+            .output()
+    };
+    let epoch = run("0")?;
+    assert!(epoch.status.success());
+    assert!(
+        String::from_utf8_lossy(&epoch.stdout)
+            .contains("partition=19700101 generation=1 path=1970/01/01.mpart storage=Positioned")
+    );
+    let mut update = table.generate()?;
+    update.version = 2;
+    update.toml = update.toml.replace("generation = 1", "generation = 2");
+    update.toml.push_str(
+        r#"
+[hints]
+cache_pages = 9
+"a,b" = 1
+"x\n\u001b" = 2
+"" = 3
+"#,
+    );
+    table.reload(&update)?;
+    let before = run("-1")?;
+    assert!(before.status.success());
+    let report = String::from_utf8_lossy(&before.stdout);
+    assert!(report.contains("partition=19691231 generation=2 path=1969/12/31.mpart"));
+    assert_eq!(report.lines().count(), 1);
+    assert!(report.contains(r#"ignored_hints=["cache_pages", "a,b", "x\n\u{1b}", ""]"#));
+    for bad in ["invalid", "9223372036854775808"] {
+        assert!(!run(bad)?.status.success());
+    }
+    assert!(!dir.path().join("1969").exists());
+    assert!(!dir.path().join("1970").exists());
+    Ok(())
+}

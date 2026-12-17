@@ -1,0 +1,342 @@
+//! Daily UTC routing. The schema and routing key are immutable across reloads.
+mod settings;
+
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    io,
+    path::Path,
+    sync::{Arc, RwLock},
+};
+
+use jiff::{
+    Timestamp,
+    civil::{Date, date},
+    tz::Offset,
+};
+
+use super::{Cell, Guard, Local, Partition, Row, TableRoot, admitted, data};
+use crate::{
+    Error, Key, PartitionId, Result, Ticket,
+    accelerators::{FileFactory, FileOptions, Values},
+    concurrency::Snapshots,
+    config::{Control, Settings},
+    partition::Router,
+    query::{Query, Reader, SealedPartition, Table, TableFactory, Versioned},
+    write::Batch,
+};
+use settings::Definition;
+
+const DAY_NS: i64 = 86_400_000_000_000;
+
+fn day_of(row: &Row, index: usize) -> Result<i64> {
+    match row.get(index) {
+        Some(Cell::I64(ns)) => Ok(ns.div_euclid(DAY_NS)),
+        _ => Err(Error::ContractMismatch),
+    }
+}
+
+fn id_for(ns: i64) -> Result<PartitionId> {
+    let timestamp =
+        Timestamp::from_nanosecond(i128::from(ns)).map_err(|_| Error::ContractMismatch)?;
+    let dt = Offset::UTC.to_datetime(timestamp);
+    Ok(u64::from(dt.year().unsigned_abs()) * 10_000
+        + u64::from(dt.month().unsigned_abs()) * 100
+        + u64::from(dt.day().unsigned_abs()))
+}
+
+fn route(id: PartitionId) -> Result<(i64, String)> {
+    let year = i16::try_from(id / 10_000).map_err(|_| Error::ContractMismatch)?;
+    let month = i8::try_from(id / 100 % 100).map_err(|_| Error::ContractMismatch)?;
+    let day = i8::try_from(id % 100).map_err(|_| Error::ContractMismatch)?;
+    let date_value = Date::new(year, month, day).map_err(|_| Error::ContractMismatch)?;
+    let bucket = date_value.duration_since(date(1970, 1, 1)).as_secs() / 86_400;
+    if !(i64::MIN.div_euclid(DAY_NS)..=i64::MAX.div_euclid(DAY_NS)).contains(&bucket) {
+        return Err(Error::ContractMismatch);
+    }
+    Ok((bucket, format!("{year:04}/{month:02}/{day:02}.mpart")))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Binding {
+    index: usize,
+    day: i64,
+    max_rows: usize,
+}
+
+impl Binding {
+    pub(super) fn check_rows(self, rows: &[Row]) -> Result<()> {
+        if rows.len() > self.max_rows {
+            return Err(Error::Backpressure);
+        }
+        for row in rows {
+            if day_of(row, self.index)? != self.day {
+                return Err(Error::ContractMismatch);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_columns(self, plan: &data::ColumnPlan<'_>) -> Result<()> {
+        if plan.rows > self.max_rows {
+            return Err(Error::Backpressure);
+        }
+        for batch in &plan.fragments {
+            let Values::I64(values) = batch.columns[self.index].values else {
+                return Err(Error::ContractMismatch);
+            };
+            if values.iter().any(|ns| ns.div_euclid(DAY_NS) != self.day) {
+                return Err(Error::ContractMismatch);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Active {
+    settings: Settings,
+    definition: Definition,
+}
+
+impl Active {
+    fn options(&self, id: PartitionId) -> FileOptions {
+        FileOptions::append_only(self.definition.table_id, id, self.definition.schema.clone())
+    }
+}
+
+/// A table with an immutable timestamp key and one strict, raw file per UTC day.
+/// The caller controls the root and its contents as required by [`TableRoot`].
+pub struct DailyTable {
+    root: TableRoot,
+    active: RwLock<Arc<Active>>,
+}
+
+/// One independent submission. A ticket is meaningful only in its partition.
+#[derive(Debug)]
+pub struct RouteOutcome {
+    pub partition: PartitionId,
+    pub result: Result<Ticket>,
+}
+
+impl TableFactory for Local {
+    type Table = DailyTable;
+
+    fn create(&self, settings: &Settings) -> Result<DailyTable> {
+        let definition = settings::parse(settings)?;
+        let root = TableRoot::open(&settings.root)?;
+        root.write_config(None, &settings.toml)?;
+        Ok(DailyTable::new(root, settings.clone(), definition))
+    }
+
+    fn open(&self, settings: &Settings) -> Result<DailyTable> {
+        let table = DailyTable::load(&settings.root)?;
+        let stored = table.current()?;
+        if settings.version != stored.settings.version || settings.toml != stored.settings.toml {
+            return Err(Error::ContractMismatch);
+        }
+        Ok(table)
+    }
+}
+
+impl Control for DailyTable {
+    fn generate(&self) -> Result<Settings> {
+        Ok(self.current()?.settings.clone())
+    }
+
+    fn reload(&self, candidate: &Settings) -> Result<()> {
+        let next = settings::parse(candidate)?;
+        let mut current = self.active.write().map_err(|_| Error::UnknownOutcome)?;
+        if candidate.root != current.settings.root
+            || next.table_id != current.definition.table_id
+            || next.field != current.definition.field
+            || next.schema != current.definition.schema
+        {
+            return Err(Error::ContractMismatch);
+        }
+        if candidate.version <= current.settings.version {
+            return Err(Error::Conflict);
+        }
+        self.root
+            .write_config(Some(&current.settings.toml), &candidate.toml)?;
+        *current = Arc::new(Active {
+            settings: candidate.clone(),
+            definition: next,
+        });
+        Ok(())
+    }
+}
+
+impl Router for DailyTable {
+    fn partition(&self, key: &Key) -> Result<PartitionId> {
+        let bytes = key
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::ContractMismatch)?;
+        id_for(i64::from_le_bytes(bytes))
+    }
+
+    fn file(&self, id: PartitionId) -> Result<String> {
+        Ok(route(id)?.1)
+    }
+}
+
+impl DailyTable {
+    fn new(root: TableRoot, settings: Settings, definition: Definition) -> Self {
+        Self {
+            root,
+            active: RwLock::new(Arc::new(Active {
+                settings,
+                definition,
+            })),
+        }
+    }
+
+    fn current(&self) -> Result<Arc<Active>> {
+        Ok(Arc::clone(
+            &*self.active.read().map_err(|_| Error::UnknownOutcome)?,
+        ))
+    }
+
+    /// Load the persisted `mpblaze.toml` without opening any partition.
+    ///
+    /// # Errors
+    /// Reports invalid settings, unsupported storage or inaccessible paths.
+    pub fn load(root: &Path) -> Result<Self> {
+        let directory = TableRoot::open(root)?;
+        let (settings, definition) =
+            Settings::from_toml(root.to_owned(), directory.read_config()?)?;
+        Ok(Self::new(directory, settings, definition))
+    }
+
+    /// Show the effective route for a signed Unix timestamp in nanoseconds.
+    ///
+    /// # Errors
+    /// Fails if the configuration lock is poisoned or the date is invalid.
+    pub fn inspect_route(&self, timestamp_ns: i64) -> Result<String> {
+        let active = self.current()?;
+        let id = id_for(timestamp_ns)?;
+        Ok(format!(
+            "partition={id} generation={} path={} storage=Positioned ignored_hints={:?}",
+            active.settings.version,
+            self.file(id)?,
+            active.definition.ignored_hints
+        ))
+    }
+
+    fn access(&self, active: &Active, id: PartitionId, create: bool) -> Result<Partition> {
+        let (day, path) = route(id)?;
+        let spec = active.options(id);
+        let mut file = if create {
+            self.root.create_file(Path::new(&path), &spec)?
+        } else {
+            self.root.open_file(Path::new(&path), &spec)?
+        };
+        file.route = Some(Binding {
+            day,
+            index: active.definition.index,
+            max_rows: active.definition.max_rows,
+        });
+        Ok(file)
+    }
+
+    /// Group rows by UTC day and submit each group once, in date order.
+    /// The table never retries another group when a route fails. A batch has
+    /// no cross-file atomicity. Reconcile uncertain outcomes before replay.
+    ///
+    /// # Errors
+    /// Rejects invalid requests and detectable identity collisions before writes.
+    /// Per-route access and write failures are returned in [`RouteOutcome`].
+    pub fn append(&self, batch: Batch<Row>) -> Result<Vec<RouteOutcome>> {
+        admitted(&batch)?;
+        let active = self.current()?;
+        let definition = &active.definition;
+        if batch.operations.len() > definition.max_rows {
+            return Err(Error::Backpressure);
+        }
+        let mut groups = BTreeMap::<i64, Vec<Row>>::new();
+        for row in batch.operations {
+            groups
+                .entry(day_of(&row, definition.index)?)
+                .or_default()
+                .push(row);
+        }
+        let mut pending = Vec::with_capacity(groups.len());
+        for (day, rows) in groups {
+            let size = data::encoded_size(&definition.schema, &rows)?;
+            // The first representable timestamp of the minimum day is i64::MIN.
+            let id = id_for(day.saturating_mul(DAY_NS))?;
+            let create = self.preflight(&active, id)?;
+            pending.push((id, rows, size, create));
+        }
+        Ok(pending
+            .into_iter()
+            .map(|(partition, rows, size, create)| {
+                let result = create.and_then(|new| {
+                    let file = self.access(&active, partition, new)?;
+                    file.publish(rows.len(), size, || {
+                        data::encode_rows(file.schema(), &rows, size)
+                    })
+                });
+                RouteOutcome { partition, result }
+            })
+            .collect())
+    }
+
+    // Only missing routes may be created. A failed open never truncates a file.
+    fn preflight(&self, active: &Active, id: PartitionId) -> Result<Result<bool>> {
+        let mut spec = active.options(id);
+        spec.storage.read_only = true;
+        match self.root.open_file(Path::new(&self.file(id)?), &spec) {
+            Ok(_) => Ok(Ok(false)),
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(Ok(true)),
+            Err(Error::Conflict) => Ok(Err(Error::Conflict)),
+            Err(Error::Io(e))
+                if e.raw_os_error() != Some(rustix::io::Errno::LOOP.raw_os_error()) =>
+            {
+                Ok(Err(Error::Io(e)))
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Table for DailyTable {
+    type Open = Partition;
+    type Sealed = Infallible;
+
+    fn create_partition(&self, key: &Key) -> Result<Partition> {
+        self.access(&*self.current()?, self.partition(key)?, true)
+    }
+
+    fn open_partition(&self, id: PartitionId) -> Result<Partition> {
+        self.access(&*self.current()?, id, false)
+    }
+
+    fn sealed_partition(&self, _: PartitionId) -> Result<Infallible> {
+        Err(Error::Unsupported)
+    }
+}
+
+// This format has no sealed file type. A regular partition must not satisfy
+// the sealed reader contract just because a table requires an associated type.
+impl SealedPartition for Infallible {}
+impl Snapshots for Infallible {
+    type Guard<'a> = Guard<'a>;
+    fn snapshot(&self) -> Result<Guard<'_>> {
+        match *self {}
+    }
+}
+impl Reader for Infallible {
+    type Row = Row;
+    type Rows<'a> = std::iter::Empty<Result<Row>>;
+    fn get(&self, _: &Guard<'_>, _: &Key) -> Result<Option<Versioned<Row>>> {
+        match *self {}
+    }
+    fn read<'a>(&'a self, _: &'a Guard<'a>, _: &Query) -> Result<Self::Rows<'a>> {
+        match *self {}
+    }
+}
+
+#[cfg(test)]
+#[path = "table.tests.rs"]
+mod tests;

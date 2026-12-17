@@ -2,7 +2,10 @@
 
 use super::Result;
 
+pub(crate) const MAX_CONFIG_BYTES: usize = 4 * 1024 * 1024;
+
 /// Source configuration with a version for reload coordination.
+#[derive(Clone, Debug)]
 pub struct Settings {
     pub root: std::path::PathBuf,
     pub version: u64,

@@ -8,11 +8,13 @@ mod disk;
 mod metadata;
 mod scan;
 mod streaming;
+mod table;
 
 pub use data::{Cell, Row};
-pub use disk::LocalFs;
+pub use disk::{LocalFs, TableRoot};
 pub use scan::{Cursor, Guard, Rows};
 pub use streaming::StreamCursor;
+pub use table::{DailyTable, RouteOutcome};
 
 use crate::{
     Error, Result, Ticket,
@@ -39,6 +41,7 @@ pub struct Local;
 /// One file and one publication order, including for callers sharing the handle.
 pub struct Partition {
     header: Header,
+    route: Option<table::Binding>,
     state: Mutex<State>,
 }
 
@@ -78,25 +81,44 @@ impl FileFactory for Local {
     type File = Partition;
 
     fn create_file(&self, path: &Path, options: &FileOptions) -> Result<Partition> {
-        let header = Header::requested(options)?;
-        if options.storage.read_only {
-            return Err(Error::Unsupported);
-        }
-        let disk = Disk::create(path, &header.encode()?)?;
-        Ok(Partition::new(header, disk, Usage::default(), false))
+        create_with(options, |bytes| Disk::create(path, bytes))
     }
 
     fn open_file(&self, path: &Path, options: &FileOptions) -> Result<Partition> {
-        let expected = Header::requested(options)?;
-        let disk = Disk::open(path, options.storage.read_only)?;
-        let (header, usage) = validate_open(&disk, &expected, options.storage.read_only)?;
-        Ok(Partition::new(
-            header,
-            disk,
-            usage,
-            options.storage.read_only,
-        ))
+        open_with(options, |read_only| Disk::open(path, read_only))
     }
+}
+
+impl FileFactory for TableRoot {
+    type File = Partition;
+
+    fn create_file(&self, path: &Path, options: &FileOptions) -> Result<Partition> {
+        create_with(options, |bytes| Disk::create_at(self, path, bytes))
+    }
+
+    fn open_file(&self, path: &Path, options: &FileOptions) -> Result<Partition> {
+        open_with(options, |read_only| Disk::open_at(self, path, read_only))
+    }
+}
+
+fn create_with(
+    options: &FileOptions,
+    create: impl FnOnce(&[u8]) -> Result<Disk>,
+) -> Result<Partition> {
+    let header = Header::requested(options)?;
+    if options.storage.read_only {
+        return Err(Error::Unsupported);
+    }
+    let disk = create(&header.encode()?)?;
+    Ok(Partition::new(header, disk, Usage::default(), false))
+}
+
+fn open_with(options: &FileOptions, open: impl FnOnce(bool) -> Result<Disk>) -> Result<Partition> {
+    let expected = Header::requested(options)?;
+    let read_only = options.storage.read_only;
+    let disk = open(read_only)?;
+    let (header, usage) = validate_open(&disk, &expected, read_only)?;
+    Ok(Partition::new(header, disk, usage, read_only))
 }
 
 fn validate_open(
@@ -154,6 +176,7 @@ impl Partition {
         };
         Self {
             header,
+            route: None,
             state: Mutex::new(State {
                 disk,
                 usage,
@@ -258,6 +281,9 @@ impl Writer for Partition {
         admitted(&batch)?;
         let rows = &batch.operations;
         let size = data::encoded_size(self.schema(), rows)?;
+        if let Some(binding) = self.route {
+            binding.check_rows(rows)?;
+        }
         self.publish(rows.len(), size, || {
             data::encode_rows(self.schema(), rows, size)
         })
@@ -345,6 +371,9 @@ impl ColumnarWriter for Partition {
             return Err(Error::Unsupported);
         }
         let plan = data::ColumnPlan::new(self.schema(), batch.operations)?;
+        if let Some(binding) = self.route {
+            binding.check_columns(&plan)?;
+        }
         self.publish(plan.rows, plan.size, || plan.encode())
     }
 }
@@ -407,4 +436,5 @@ impl CommandControl for Inspector {
 }
 
 #[cfg(test)]
+#[path = "engine.tests.rs"]
 mod tests;

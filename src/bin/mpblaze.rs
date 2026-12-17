@@ -1,6 +1,6 @@
-//! Read-only diagnostics for a single partition.
+//! Read-only diagnostics for partitions and daily table routes.
 use mpblaze_base::{
-    engine::Inspector,
+    engine::{DailyTable, Inspector},
     maintenance::{Command, CommandControl, Mode},
 };
 use std::{
@@ -19,7 +19,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     ) {
         (Some("inspect"), Some(path), None) => (Command::Inspect, path),
         (Some("check"), Some(path), None) => (Command::Check, path),
-        _ => return Err("usage: mpblaze <inspect|check> FILE".into()),
+        (Some("route"), Some(root), Some(ns)) if args.next().is_none() => {
+            let ns = ns.to_str().ok_or("invalid timestamp")?.parse::<i64>()?;
+            let report = DailyTable::load(Path::new(&root))?.inspect_route(ns)?;
+            writeln!(io::stdout().lock(), "{report}")?;
+            return Ok(());
+        }
+        _ => return Err("usage: mpblaze <inspect|check> FILE | route ROOT TIMESTAMP_NS".into()),
     };
     let checking = matches!(command, Command::Check);
     let report = Inspector::open(Path::new(&path))?.execute(command, Mode::ReadOnly, false)?;
