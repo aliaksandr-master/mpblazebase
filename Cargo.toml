@@ -88,6 +88,10 @@ path = "clients/rust/examples/replacement.rs"
 name = "mutations"
 path = "clients/rust/examples/mutations.rs"
 
+[[example]]
+name = "compaction"
+path = "clients/rust/examples/compaction.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"

@@ -68,6 +68,8 @@ For replacement changes run `make test-integration FILTER=replacement` and `make
 
 For [conditional writes](stages/1.6.0.md) run `make test-integration FILTER=mutations` and `make test-unit FILTER=engine::changes`. On a fresh path run `make example-mutations FILE=corrections.mpart` followed by `make check-file FILE=corrections.mpart`. Use `make bench-mutations` for repeated point and range reads before and after mutations. Compare page sizes as well as timings.
 
+For [online compaction](stages/1.7.0.md), run `make test-integration FILTER=compaction` and `make test-unit FILTER=engine::maintenance`. Exercise both banks with the [maintenance commands](user-guide.md#compact-a-partition). Use `make bench-compaction` to compare foreground p99 with and without a competing merge. Record the worker outcome and manual rewrite cost separately.
+
 After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
 
 Run `make example-compression FILE=grouped.mpart` on a new path and `make check-file FILE=grouped.mpart` to inspect the actual codecs. Run `make bench-compression` after changing page layout, compression or decoding. Compare sizes and timings only after both logical hashes match. See the [benchmark protocol](stages/1.3.0.md#measurements).

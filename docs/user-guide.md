@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.6.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.7.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.6.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.7.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -128,6 +128,39 @@ Use `Batch::durable`. Each operation sees earlier winners in the same batch. The
 For ranges use `RangeWriter::delete_ranges` with a separate durable batch of `RangeDelete` and `RetryPolicy::Disabled`. Both encoded endpoints are local to the same partition. The start is included and the end excluded in typed key order. Equal bounds record a no-op marker. Reversed bounds reject the batch. A higher revision can restore a deleted key, and equal revisions follow commit order and operation index. The deletion still protects gaps from older revisions.
 
 Use `file.mutation_coverage(&guard, &range)` to read per-commit counts, changed field IDs and the last overlapping commit on that snapshot. It decodes the prefix on demand. A late write can advance the watermark even if the visible value stays unchanged. `make check-file FILE=corrections.mpart` reports physical counts, including empty range markers. See the [limits and measurements](stages/1.6.0.md).
+
+## Compact a partition
+
+Call `options.enable_compaction()?` on new raw append-only options or `FileOptions::mutable` before creation. Pass the same profile when reopening. The [example](../clients/rust/examples/compaction.rs) shows how a reader can keep its old snapshot during publication. MPC1 supports strict local writes, general column insertion, indexed queries and full scans. Use a separate file for grouped compression, buffered writes, daily routing, ordered insertion or streaming.
+
+For a closed file, try the following sequence with a fresh path.
+
+```sh
+make example-compaction FILE=history.mpart
+make analyze FILE=history.mpart
+make compact FILE=history.mpart
+make compact FILE=history.mpart APPLY=1
+make defragment FILE=history.mpart APPLY=1
+make check-file FILE=history.mpart
+```
+
+`compact` and `optimize` perform the same merge. `defragment` returns data to the lower bank and trims a free tail. Make previews changes by default. **The direct CLI applies changes by default.** Use `mpblaze compact history.mpart --dry-run` to preview. Inspect `reserve_bytes` before applying. Zero means the alternate bank is unavailable. Release retired snapshots and retry. Analysis runs a read-only merge preview and reports logical address ranges, including sparse holes. Check `trimmable_bytes` for the free tail that can be removed without moving banks. A write or sync failure on either bank fences the owner. Run `check` separately to verify payloads in both recovery chains.
+
+For a live owner, use `file.rewrite(&options, true)` for a preview or `false` to publish. The default `CompactionOptions` disables background work. For a single background attempt, parse this standalone document with `CompactionOptions::from_toml` and call `schedule` on an `Arc<Partition>`. Join the returned handle and inspect `published` and `score`. The table settings loader does not consume this document.
+
+```toml
+[compaction]
+policy = "automatic"
+fields_per_pass = 2
+max_input_bytes = 134217728
+max_scratch_bytes = 1073741824
+max_output_bytes = 68157440
+max_amplification_milli = 128000
+```
+
+The four limits shown are defaults. Omit `fields_per_pass` to gather all fields together. A concurrent commit can cause `Conflict`. Retry on a fresh snapshot. `Backpressure` can indicate an exhausted budget, a pinned bank or the [profile limits](stages/1.7.0.md#compatibility-and-limits). After `UnknownOutcome`, reopen and verify before resuming.
+
+Compaction preserves visible values and logical version tokens. It discards superseded values, so mutation coverage describes the remaining physical groups. The checkpoint watermark conservatively includes the last covered commit. Keep a separate history if you need every change.
 
 ## Compress column pages
 

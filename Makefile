@@ -12,6 +12,10 @@ export FILE ?= trades.mpart
 export ROOT ?= trades
 export NS ?= 0
 export SOCKET ?= control.sock
+ifneq ($(origin APPLY),command line)
+override APPLY := 0
+endif
+export APPLY
 export FILTER ?=
 export VERSION ?=
 ifneq ($(filter publish bump,$(MAKECMDGOALS)),)
@@ -32,7 +36,8 @@ endif
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
-	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations
+	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations \
+	example-compaction bench-compaction analyze compact optimize defragment
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -191,7 +196,23 @@ example-mutations: ## Patch a price and delete a key interval in a new FILE
 bench-mutations: ## Measure point and range reads with equivalent visible rows
 	cargo run $(LOCKED) --profile dist --example mutations -- bench
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-io ## Run measurements serially
+example-compaction: ## Rewrite duplicate rows and verify a pinned snapshot on a fresh FILE
+	cargo run $(LOCKED) --example compaction -- create "$$FILE"
+
+bench-compaction: ## Measure foreground p99 during maintenance and rewrite amplification
+	cargo run $(LOCKED) --profile dist --example compaction -- bench
+
+analyze: ## Report address space and reusable capacity for FILE
+	cargo run $(LOCKED) --bin mpblaze -- analyze "$$FILE"
+
+compact: ## Preview compaction of FILE, set APPLY=1 to publish
+optimize: ## Preview a rewrite of FILE, set APPLY=1 to publish
+defragment: ## Preview relocation to the lower bank of FILE, set APPLY=1 to publish
+compact optimize defragment:
+	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
+	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
+
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
 	@bash scripts/release.sh clean && \
