@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.13.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.14.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.13.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.14.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -603,3 +603,24 @@ At runtime load a `ViewCatalog` and bind a view to a snapshot. Call `view_above_
 | `Dynamic` | Use the active definition. |
 
 All three typed calls reject a changed parameter signature, including a change in decimal precision. Rebuild the consumer or use the ordinary dynamic API with matching arguments. A scan error propagates to the caller. Hybrid does not retry failed reads. See [dependency rules](stages/1.13.0.md#compatibility-checks).
+
+## Reuse saved aggregates
+
+Use a compactable partition and two fresh local paths. The [example](../clients/rust/examples/materialized.rs) saves per-venue sums, minima and counts through commit 1. It appends a row to venue 1 and deletes the minimum in venue 2. At commit 3, venue 1 keeps its old sum and adds 3, venue 2 recomputes its minimum as 10 and venue 3 keeps its original state.
+
+```sh
+make example-materialized FILE=saved.mpart VIEWS=saved.toml
+make check-file FILE=saved.mpart
+```
+
+Load the definitions with `ViewCatalog::load`. Choose `catalog.materialized("totals", &file, Policy::OnCompaction, &[])`. Call `refresh_report(through)` with the current logical commit sequence. This explicit operation performs a compaction, then publishes an optional cache if the logical snapshot is still current. Release old guards before another rewrite if they pin the inactive bank. Calling `file.rewrite` by itself does not request materialization.
+
+`RefreshReport.page_bytes` counts stored data page bytes requested by the reduction including repeated reads. It excludes directory construction and the rewrite. `written` counts optional record writes including the provisional header. `SavedReport.state_bytes` counts the encoded group block used before reconciliation, excluding the version ledger. A dynamic fallback reports zero saved bytes. These counts describe logical work. OS cache hits can reduce device traffic. After an uncertain publication, reopen before consulting progress.
+
+Use `Policy::OnSeal` only on a sealable file. Its refresh permanently closes admission and publishes an archive. Reopen with `Partition::open_sealed` and use `SealedFile::partition` for read-only bindings. Choose `Policy::Disabled` to run a dynamic aggregate. `Policy::Incremental` returns `Unsupported`.
+
+Read with `saved.read(&guard)`. Compare `report.through` with `guard.visible_through()`. The first is the recorded boundary, the second is the requested snapshot. `reused` counts groups with retained contributions, including groups that receive new rows. `invalidated` counts groups affected by removals or replacements. `source_rows` counts rows decoded for reduction, excluding snapshot directory construction. A read never advances `Materializer::progress`. A read after reopening may verify the entire input once or use the dynamic path when the stored prefix is older.
+
+Choose one saved view and parameter set per file. Group by non-null integer fields or a time bucket. Select count, sum, min, max, high, low or mean. Filters, explicit ordering, open and close require dynamic execution. Changing parameters or definitions selects a fresh dynamic result until another refresh. See the [storage and fallback rules](stages/1.14.0.md#optional-records).
+
+The optional area can contain a sort projection or saved aggregates. Building one over the other fails. Defragmentation may release the area. A reported checksum does not certify coverage. Treat a failed refresh separately from a failed source operation. Compaction may already have completed. Reopen after `UnknownOutcome`, check the file and inspect the visible state before retrying.

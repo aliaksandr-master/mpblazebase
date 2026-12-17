@@ -7,7 +7,7 @@ flags=(--locked --offline --frozen)
 target=$(cargo metadata "${flags[@]}" --no-deps --format-version 1 | jq -er .target_directory)
 mkdir -p "$target"
 scratch=$(mktemp -d "$target/guide.XXXXXXXX")
-trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart,sealed.mpart,paths.mpart,parallel.mpart,views.mpart,views.toml,agg.mpart,agg.toml}; rmdir "$scratch"' EXIT
+trap 'rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart,sealed.mpart,paths.mpart,parallel.mpart,views.mpart,views.toml,agg.mpart,agg.toml,saved.mpart,saved.toml}; rmdir "$scratch"' EXIT
 
 cargo build "${flags[@]}" --lib --bin mpblaze --example durable --message-format json >"$scratch/build.json"
 cargo build "${flags[@]}" --profile dist --bin mpblaze --example durable --message-format json >"$scratch/dist.json"
@@ -73,6 +73,8 @@ cargo run "${flags[@]}" --example aggregates -- create "$scratch/agg.mpart" "$sc
 cargo run "${flags[@]}" --bin mpblaze -- explain-view "$scratch/agg.mpart" "$scratch/agg.toml" totals
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/agg.mpart"
 bash scripts/compiled.sh smoke
+cargo run "${flags[@]}" --example materialized -- create "$scratch/saved.mpart" "$scratch/saved.toml"
+cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/saved.mpart"
 cargo run "${flags[@]}" --example views -- create "$scratch/views.mpart" "$scratch/views.toml"
 cargo run "${flags[@]}" --bin mpblaze -- explain-view "$scratch/views.mpart" "$scratch/views.toml" above_price
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/views.mpart"

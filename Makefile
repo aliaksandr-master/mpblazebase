@@ -42,7 +42,7 @@ endif
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
 	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations \
 	example-compaction bench-compaction analyze compact optimize defragment \
-	example-sealing bench-sealing seal verify-file example-paths bench-paths example-parallel bench-parallel example-views bench-views example-aggregates bench-aggregates example-codegen bench-codegen codegen explain-view
+	example-sealing bench-sealing seal verify-file example-paths bench-paths example-parallel bench-parallel example-views bench-views example-aggregates bench-aggregates example-codegen bench-codegen example-materialized bench-materialized codegen explain-view
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -207,6 +207,12 @@ example-compaction: ## Rewrite duplicate rows and verify a pinned snapshot on a 
 bench-compaction: ## Measure foreground p99 during maintenance and rewrite amplification
 	cargo run $(LOCKED) --profile dist --example compaction -- bench
 
+example-materialized: ## Reconcile saved venue aggregates in new FILE and VIEWS
+	cargo run $(LOCKED) --example materialized -- create "$$FILE" "$$VIEWS"
+
+bench-materialized: ## Compare exact and reconciled aggregates with a source scan
+	cargo run $(LOCKED) --profile dist --example materialized -- bench
+
 example-codegen: ## Generate, compile and run selected views in new FILE and VIEWS
 	bash scripts/compiled.sh create
 
@@ -264,7 +270,7 @@ compact optimize defragment seal:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-views bench-aggregates bench-codegen bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-views bench-aggregates bench-codegen bench-materialized bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex MUTANT_FILE=glob
 	@bash scripts/release.sh clean && \
