@@ -3,6 +3,7 @@ use super::{Result, mutation::Range, schema::FieldId, views::Expr};
 
 /// Logical output order, independent of optional physical indexes.
 #[non_exhaustive]
+#[derive(Clone)]
 pub enum Order {
     Ascending,
     Descending,
@@ -11,6 +12,7 @@ pub enum Order {
 }
 
 /// Logical query.
+#[derive(Clone)]
 pub struct Query {
     pub range: Option<Range>,
     pub filter: Option<Expr>,

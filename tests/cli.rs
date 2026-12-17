@@ -110,6 +110,59 @@ fn separate_process_and_inspection_never_modify_bytes() -> Result<()> {
 pub mod common;
 
 #[test]
+fn cli_force_sync_contacts_only_the_explicit_owner() -> Result<()> {
+    use mpblaze_base::{
+        engine::{Buffered, QueueOptions},
+        write::{Batch, Durability, Writer},
+    };
+    use std::{fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().canonicalize()?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    let file = dir.join("partition");
+    let socket = dir.join("sync");
+    let owner = Arc::new(Buffered::create(
+        &file,
+        &common::options(),
+        QueueOptions {
+            max_delay: Duration::from_secs(30),
+            ..QueueOptions::default()
+        },
+    )?);
+    let run = |arg| {
+        Command::new(env!("CARGO_BIN_EXE_mpblaze"))
+            .arg("force-sync")
+            .arg(arg)
+            .output()
+    };
+    assert!(!run(&socket)?.status.success());
+    let original = fs::read(&file)?;
+    assert!(!run(&file)?.status.success());
+    assert_eq!(fs::read(&file)?, original);
+    let guard = owner.serve_control(&socket)?;
+    let ticket = owner.accept(Batch {
+        durability: Durability::Buffered,
+        ..Batch::durable(vec![common::trade(42, 123)])
+    })?;
+    let result = run(&socket)?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        result.stdout,
+        format!("force-sync: durable_through={ticket}\n").as_bytes()
+    );
+    assert_eq!(owner.metrics()?.durable_through, ticket);
+    drop(guard);
+    assert!(!socket.try_exists()?);
+    assert!(!run(&socket)?.status.success());
+    Ok(())
+}
+
+#[test]
 fn cli_route_reports_the_saved_generation_and_never_creates_a_partition() -> Result<()> {
     use mpblaze_base::{
         config::{Control, Settings},

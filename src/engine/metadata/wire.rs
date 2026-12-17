@@ -203,7 +203,7 @@ pub(super) fn encode(header: &Header) -> Result<Vec<u8>> {
         mode: APPEND_ONLY,
         state: OPEN,
         // Legacy readers reject nonzero layout bits before parsing column flags.
-        page_layout: U16::new(u16::from(super::grouped(schema))),
+        page_layout: U16::new(header.layout()),
         fields: count(schema.fields.len())?,
         keys: count(schema.key_fields.len())?,
         order: count(schema.sort_key.len())?,
@@ -286,7 +286,7 @@ fn features(input: &[Feature]) -> Vec<FeatureRequirement> {
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     let (d, mut rest) = Descriptor::ref_from_prefix(bytes).map_err(|_| Error::Corrupt)?;
-    if d.mode != APPEND_ONLY || d.state != OPEN || d.page_layout.get() > 1 {
+    if d.mode != APPEND_ONLY || d.state != OPEN || d.page_layout.get() > 2 {
         return Err(Error::Unsupported);
     }
     // Prove all table extents before allocating from any persisted count.
@@ -318,10 +318,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     if !rest.is_empty() {
         return Err(Error::Corrupt);
     }
-    if d.page_layout.get() != u16::from(super::grouped(&schema)) {
-        return Err(Error::Unsupported);
-    }
-    Ok(Header {
+    let header = Header {
         table_id: d.table,
         partition: d.partition.get(),
         schema,
@@ -332,7 +329,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
             required_writers: features(writers),
             optional: features(optional),
         },
-    })
+    };
+    if d.page_layout.get() != header.layout() {
+        return Err(Error::Unsupported);
+    }
+    Ok(header)
 }
 
 #[cfg(test)]

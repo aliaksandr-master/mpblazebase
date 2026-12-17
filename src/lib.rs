@@ -1,6 +1,6 @@
 //! Contracts for an embedded, partitioned analytical storage engine.
 //!
-//! See [`engine`] for synchronous, append-only storage.
+//! See [`engine`] for strict and buffered append-only storage.
 
 /// Stable identifier for a partition.
 pub type PartitionId = u64;
@@ -107,5 +107,5 @@ pub mod bindings;
 /// Single-file core and optional execution contracts.
 pub mod accelerators;
 
-/// Synchronous single-file storage.
+/// Single-file storage and partition routing.
 pub mod engine;

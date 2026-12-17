@@ -67,7 +67,7 @@ impl Submission {
     }
 }
 
-fn compare_keys(left: &[Cell], right: &[Cell]) -> Ordering {
+pub(super) fn compare_keys(left: &[Cell], right: &[Cell]) -> Ordering {
     left.iter()
         .zip(right)
         .map(|(a, b)| data::compare(a, b))

@@ -70,7 +70,7 @@ impl Plan {
     }
 
     fn indexed(self, file: &Partition, guard: &Guard<'_>, selection: bool) -> Result<Selection> {
-        let cold = guard.index.get().is_none();
+        let cold = guard.cache.index.get().is_none();
         let catalog = file.catalog(guard)?;
         let mut positions = match &self.bounds {
             Some((a, b)) => catalog.interval(a, b),
@@ -120,7 +120,8 @@ impl Plan {
         let mut usage = Usage::default();
         let mut rows = Vec::new();
         while frames.advance()? {
-            let flat = crate::engine::grouped::flat(schema, frames.payload())?;
+            let pages = crate::engine::journal::pages(&file.header, frames.payload())?;
+            let flat = crate::engine::grouped::flat(schema, pages)?;
             let group = data::decode(schema, &flat)?;
             usage = usage
                 .extend(schema.fields.len(), group.len(), frames.payload().len())
@@ -172,6 +173,11 @@ impl Plan {
 }
 
 impl Partition {
+    pub(in crate::engine) fn validate_query(&self, guard: &Guard<'_>, query: &Query) -> Result<()> {
+        self.check_guard(guard)?;
+        Plan::bind(self.schema(), query).map(drop)
+    }
+
     pub(super) fn select(
         &self,
         guard: &Guard<'_>,

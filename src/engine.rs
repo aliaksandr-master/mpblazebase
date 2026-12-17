@@ -1,12 +1,15 @@
-//! Strict, single-owner storage. Each successful submission has crossed both file barriers.
+//! Single-owner storage. Strict submissions wait for both file barriers.
+//! Buffered submissions expose admission separately from publication.
 //! Reconcile an uncertain write by reopening before deciding whether to replay it.
 //! Strict scans materialize a bounded snapshot and sort it stably in memory.
 //! A separate streaming API reads ordered snapshots one frame at a time.
 
+mod buffered;
 mod data;
 mod disk;
 mod expression;
 mod index;
+mod journal;
 mod metadata;
 mod ordered;
 mod scan;
@@ -14,6 +17,7 @@ mod streaming;
 mod table;
 use data::pages::grouped;
 
+pub use buffered::{Buffered, ControlSocket, QueueMetrics, QueueOptions};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use scan::{Cursor, Guard, Rows};
@@ -134,6 +138,9 @@ fn validate_open(
     read_only: bool,
 ) -> Result<(Header, Usage)> {
     let header = Header::decode(disk.header(), read_only)?;
+    if header.journal() && !read_only {
+        return Err(Error::Unsupported);
+    }
     if !header.matches_contract(expected) {
         return Err(Error::ContractMismatch);
     }
@@ -161,6 +168,9 @@ fn verify(
     disk: &Disk<impl disk::Backend>,
     header: &Header,
 ) -> Result<(Usage, Option<grouped::Stats>)> {
+    if header.journal() {
+        return journal::check(disk, header).map(|usage| (usage, None));
+    }
     if metadata::grouped(&header.schema) {
         let mut stats = grouped::Stats::default();
         let usage = checked_prefix(disk, header, |payload| stats.check(&header.schema, payload))?;

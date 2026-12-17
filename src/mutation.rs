@@ -3,6 +3,7 @@
 use super::{CommitSeq, Key};
 
 /// Half-open key interval.
+#[derive(Clone)]
 pub struct Range {
     pub start: Key,
     pub end: Key,

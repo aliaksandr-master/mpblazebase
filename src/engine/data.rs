@@ -417,7 +417,7 @@ pub(super) fn rows(schema: &Record, batch: ColumnarBatch<'_>) -> Result<Vec<Row>
     materialize(&plan.fragments[0])
 }
 
-fn materialize(batch: &ColumnarBatch<'_>) -> Result<Vec<Row>> {
+pub(super) fn materialize(batch: &ColumnarBatch<'_>) -> Result<Vec<Row>> {
     (0..batch.rows)
         .map(|i| {
             batch

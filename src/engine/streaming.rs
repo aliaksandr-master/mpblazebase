@@ -8,14 +8,14 @@ use crate::{
     Error, Result,
     accelerators::{BatchCursor, ReadBatch},
     query::Query,
-    schema::Record,
 };
 use std::sync::atomic::Ordering;
 
 /// A lending scan over an immutable, ordered prefix. Errors are terminal.
 /// Consume through EOF before treating the whole scan as verified.
 pub struct StreamCursor<'a> {
-    schema: &'a Record,
+    header: &'a super::Header,
+    page_start: usize,
     frames: Frames,
     frame: FrameBatch,
     decoded: Option<Vec<u8>>,
@@ -43,14 +43,14 @@ impl Partition {
     pub fn prepare_ordered(&self, guard: &Guard<'_>) -> Result<()> {
         self.check_guard(guard)?;
         // The flag conveys no other mutable state. A stale false only costs another pass.
-        if !guard.ordered.load(Ordering::Relaxed) {
+        if !guard.cache.ordered.load(Ordering::Relaxed) {
             let keys = data::sort_indices(self.schema());
             let mut last = Vec::with_capacity(keys.len());
             let mut cursor = self.stream(guard)?;
             while let Some(batch) = cursor.next_batch()? {
                 FrameBatch::verify_order(&batch.data, &keys, &mut last)?;
             }
-            guard.ordered.store(true, Ordering::Relaxed);
+            guard.cache.ordered.store(true, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -68,7 +68,7 @@ impl Partition {
         query: &Query,
     ) -> Result<StreamCursor<'a>> {
         self.check_query(guard, query)?;
-        if !guard.ordered.load(Ordering::Relaxed) {
+        if !guard.cache.ordered.load(Ordering::Relaxed) {
             return Err(Error::Unsupported);
         }
         self.stream(guard)
@@ -76,7 +76,8 @@ impl Partition {
 
     fn stream(&self, guard: &Guard<'_>) -> Result<StreamCursor<'_>> {
         Ok(StreamCursor {
-            schema: self.schema(),
+            header: &self.header,
+            page_start: 0,
             frames: self.frames(guard)?,
             frame: FrameBatch::default(),
             decoded: None,
@@ -84,6 +85,8 @@ impl Partition {
             remaining: usize::try_from(guard.prefix.generation).map_err(|_| Error::Corrupt)?,
             min_bytes: if super::metadata::grouped(self.schema()) {
                 16 + self.schema().fields.len() * 54
+            } else if self.header.journal() {
+                super::journal::frame_size(data::minimum_payload(self.schema())?, 1, 1)?
             } else {
                 data::minimum_payload(self.schema())?
             },
@@ -109,16 +112,19 @@ impl BatchCursor for StreamCursor<'_> {
                 return Ok(None);
             }
             let payload = self.frames.payload();
+            let schema = &self.header.schema;
+            let pages = super::journal::pages(self.header, payload)?;
+            self.page_start = payload.len() - pages.len();
             self.decoded = None;
-            if let std::borrow::Cow::Owned(flat) = super::grouped::flat(self.schema, payload)? {
+            if let std::borrow::Cow::Owned(flat) = super::grouped::flat(schema, pages)? {
                 self.decoded = Some(flat);
             }
             let rows = self
                 .frame
-                .load(self.schema, self.decoded.as_deref().unwrap_or(payload))?;
+                .load(schema, self.decoded.as_deref().unwrap_or(pages))?;
             self.seen = self
                 .seen
-                .extend(self.schema.fields.len(), rows, payload.len())
+                .extend(schema.fields.len(), rows, payload.len())
                 .map_err(|_| Error::Corrupt)?;
             self.remaining = self.remaining.checked_sub(1).ok_or(Error::Corrupt)?;
             // Each remaining frame must be nonempty and fit both admission limits.
@@ -126,7 +132,7 @@ impl BatchCursor for StreamCursor<'_> {
             let rows = self.remaining
                 ..=self
                     .remaining
-                    .saturating_mul(data::MAX_CELLS / self.schema.fields.len());
+                    .saturating_mul(data::MAX_CELLS / schema.fields.len());
             let bytes = self.remaining.saturating_mul(self.min_bytes)
                 ..=self.remaining.saturating_mul(data::MAX_BYTES);
             if !rows.contains(
@@ -148,7 +154,7 @@ impl BatchCursor for StreamCursor<'_> {
         let batch = self.frame.batch(
             self.decoded
                 .as_deref()
-                .unwrap_or_else(|| self.frames.payload()),
+                .unwrap_or_else(|| &self.frames.payload()[self.page_start..]),
         )?;
         self.status = Status::Reading;
         Ok(Some(batch))

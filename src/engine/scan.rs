@@ -14,7 +14,7 @@ use crate::{
 use std::{
     borrow::Cow,
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -49,9 +49,26 @@ pub struct Guard<'a> {
     owner: &'a Partition,
     pub(super) prefix: Prefix,
     pub(super) usage: Usage,
+    pub(super) cache: Arc<SnapshotCache>,
+}
+
+pub(super) struct SnapshotCache {
     pub(super) ordered: AtomicBool,
     pub(super) index: OnceLock<super::index::Catalog>,
     pub(super) building: Mutex<()>,
+}
+
+impl Guard<'_> {
+    // Capture only pinned state. The worker holds its own Arc to the same owner.
+    pub(super) fn for_worker(&self) -> impl FnOnce(&Partition) -> Guard<'_> + use<> {
+        let (prefix, usage, cache) = (self.prefix, self.usage, Arc::clone(&self.cache));
+        move |owner| Guard {
+            owner,
+            prefix,
+            usage,
+            cache,
+        }
+    }
 }
 
 impl Snapshot for Guard<'_> {
@@ -72,11 +89,15 @@ impl Snapshots for Partition {
         let state = self.state()?;
         Ok(Guard {
             owner: self,
-            index: OnceLock::new(),
-            building: Mutex::new(()),
             prefix: state.disk.prefix(),
             usage: state.usage,
-            ordered: AtomicBool::new(state.usage.rows == 0 || self.schema().sort_key.is_empty()),
+            cache: Arc::new(SnapshotCache {
+                index: OnceLock::new(),
+                building: Mutex::new(()),
+                ordered: AtomicBool::new(
+                    state.usage.rows == 0 || self.schema().sort_key.is_empty(),
+                ),
+            }),
         })
     }
 }
@@ -122,7 +143,7 @@ impl Partition {
         let mut usage = super::Usage::default();
         let mut frames = self.frames(guard)?;
         while frames.advance()? {
-            let payload = frames.payload();
+            let payload = super::journal::pages(&self.header, frames.payload())?;
             let count = if let Some(buffer) = &mut fixed {
                 buffer.append(schema, payload, guard.usage.rows)?
             } else {
@@ -134,7 +155,7 @@ impl Partition {
                 count
             };
             usage = usage
-                .extend(schema.fields.len(), count, payload.len())
+                .extend(schema.fields.len(), count, frames.payload().len())
                 .map_err(|_| Error::Corrupt)?;
         }
         if usage != guard.usage {
@@ -142,7 +163,7 @@ impl Partition {
         }
         if let Some(mut buffer) = fixed {
             if buffer.is_sorted() {
-                guard.ordered.store(true, Ordering::Relaxed);
+                guard.cache.ordered.store(true, Ordering::Relaxed);
             } else {
                 buffer.sort();
             }

@@ -1,6 +1,6 @@
 //! A directory built once from the verified immutable prefix of a guard.
 use super::{
-    Cell, Guard, Partition, Row, Usage,
+    Cell, Guard, Header, Partition, Row, Usage,
     data::{
         self,
         pages::index::{describe, gather, page_bytes},
@@ -23,6 +23,7 @@ use std::{
 pub(super) struct Catalog {
     pages: Vec<PageOffset>,
     starts: Vec<usize>,
+    operations: Vec<u32>,
     columns: Vec<Vec<Cell>>,
     identity: Vec<usize>,
     by_key: Vec<usize>,
@@ -46,7 +47,8 @@ fn permutation(columns: &[Vec<Cell>], fields: &[usize], count: usize) -> Vec<usi
 }
 
 impl Catalog {
-    fn build(schema: &Record, expected: Usage, mut frames: Frames) -> Result<Self> {
+    fn build(header: &Header, expected: Usage, mut frames: Frames) -> Result<Self> {
+        let schema = &header.schema;
         let map = data::field_indices(schema);
         let identity: Vec<_> = schema.key_fields.iter().map(|f| map[f]).collect();
         let sort = data::sort_indices(schema);
@@ -55,8 +57,14 @@ impl Catalog {
         let mut pages = Vec::new();
         let mut usage = Usage::default();
         let mut starts = Vec::new();
+        let mut operations = Vec::new();
         while let Some((offset, payload)) = frames.next_payload()? {
             starts.push(usage.rows);
+            let stored = payload.len();
+            let payload = super::journal::indexed_pages(header, payload, Some(&mut operations))?;
+            let offset = offset
+                .checked_add((stored - payload.len()) as u64)
+                .ok_or(Error::Corrupt)?;
             let frame = describe(
                 schema,
                 payload,
@@ -67,7 +75,7 @@ impl Catalog {
             for (j, group) in frame.chunks_exact(width).enumerate() {
                 let n = group[0].rows.get() as usize;
                 usage = usage
-                    .extend(width, n, if j == 0 { payload.len() } else { 0 })
+                    .extend(width, n, if j == 0 { stored } else { 0 })
                     .map_err(|_| Error::Corrupt)?;
                 if usage.rows > expected.rows {
                     return Err(Error::Corrupt);
@@ -98,6 +106,7 @@ impl Catalog {
         Ok(Self {
             pages,
             starts,
+            operations,
             columns,
             identity,
             by_key,
@@ -161,10 +170,14 @@ impl Catalog {
         Ok(Version {
             revision: 0,
             commit_seq: page.run,
-            op_index: u32::try_from(
-                row - self.starts[usize::try_from(page.run - 1).map_err(|_| Error::Corrupt)?],
-            )
-            .map_err(|_| Error::Corrupt)?,
+            op_index: if let Some(&original) = self.operations.get(row) {
+                original
+            } else {
+                u32::try_from(
+                    row - self.starts[usize::try_from(page.run - 1).map_err(|_| Error::Corrupt)?],
+                )
+                .map_err(|_| Error::Corrupt)?
+            },
         })
     }
 
@@ -268,15 +281,19 @@ impl Projector<'_> {
 impl Partition {
     pub(super) fn catalog<'a>(&self, guard: &'a Guard<'_>) -> Result<&'a Catalog> {
         self.check_guard(guard)?;
-        if let Some(index) = guard.index.get() {
+        if let Some(index) = guard.cache.index.get() {
             return Ok(index);
         }
-        let _lock = guard.building.lock().map_err(|_| Error::UnknownOutcome)?;
-        if let Some(index) = guard.index.get() {
+        let _lock = guard
+            .cache
+            .building
+            .lock()
+            .map_err(|_| Error::UnknownOutcome)?;
+        if let Some(index) = guard.cache.index.get() {
             return Ok(index);
         }
-        let index = Catalog::build(self.schema(), guard.usage, self.frames(guard)?)?;
-        Ok(guard.index.get_or_init(|| index))
+        let index = Catalog::build(&self.header, guard.usage, self.frames(guard)?)?;
+        Ok(guard.cache.index.get_or_init(|| index))
     }
 
     pub(super) fn point(&self, guard: &Guard<'_>, key: &Key) -> LookupResult<Row> {

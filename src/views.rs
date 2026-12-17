@@ -3,6 +3,7 @@
 use super::Result;
 
 /// A typed expression and its registered function or field.
+#[derive(Clone)]
 pub enum Expr {
     Parameter(String),
     Field {

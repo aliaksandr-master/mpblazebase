@@ -18,6 +18,10 @@ const GROUPED_PAGES: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_4732,
     version: 1,
 };
+const JOURNAL: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_5131,
+    version: 1,
+};
 
 pub(super) fn grouped(schema: &Record) -> bool {
     schema.fields.iter().any(|field| {
@@ -108,6 +112,24 @@ pub(super) struct Header {
 }
 
 impl Header {
+    pub(super) fn journal(&self) -> bool {
+        self.profile.required_readers == [JOURNAL]
+    }
+
+    fn layout(&self) -> u16 {
+        u16::from(grouped(&self.schema)) | (u16::from(self.journal()) << 1)
+    }
+
+    pub(super) fn buffered(options: &FileOptions) -> Result<Self> {
+        let mut header = Self::requested(options)?;
+        if options.storage.read_only || grouped(&header.schema) {
+            return Err(Error::Unsupported);
+        }
+        header.profile.required_readers.push(JOURNAL);
+        header.profile.required_writers.push(JOURNAL);
+        Ok(header)
+    }
+
     // Both headers already passed the directional feature and format checks.
     // Optional features remain those of the file, even for an older caller.
     pub(super) fn matches_contract(&self, expected: &Self) -> bool {
@@ -146,6 +168,8 @@ impl Header {
     fn validate(&mut self, read_only: bool, persisted: bool) -> Result<()> {
         let required: &[FeatureRequirement] = if grouped(&self.schema) {
             &[GROUPED_PAGES]
+        } else if persisted && self.journal() {
+            &[JOURNAL]
         } else {
             &[]
         };
@@ -154,8 +178,9 @@ impl Header {
             || self.profile.required_readers != required
             || (!read_only && self.profile.required_writers != required)
             || (persisted
-                && !required.is_empty()
-                && !self.profile.required_writers.contains(&GROUPED_PAGES))
+                && required
+                    .iter()
+                    .any(|f| !self.profile.required_writers.contains(f)))
         {
             return Err(Error::Unsupported);
         }
@@ -202,7 +227,9 @@ impl Header {
             },
             Diagnostic {
                 component: "storage".into(),
-                message: if grouped(&self.schema) {
+                message: if self.journal() {
+                    "Positioned (local MPQ1 journal, raw pages), read-only".into()
+                } else if grouped(&self.schema) {
                     "Positioned (local MPG2 grouped pages, SchemaCodecs v1), read-only".into()
                 } else {
                     "Positioned (local raw profile), read-only".into()
