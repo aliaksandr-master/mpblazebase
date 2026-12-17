@@ -38,10 +38,14 @@ impl Partition {
     /// A strict fixed-width scan can also establish this proof before sorting.
     ///
     /// # Errors
-    /// Returns [`Error::ContractMismatch`] for an inversion. Propagates snapshot,
+    /// Returns [`Error::Unsupported`] for versioned partitions and
+    /// [`Error::ContractMismatch`] for an inversion. Propagates snapshot,
     /// read and integrity errors. A failed pass does not grant a proof.
     pub fn prepare_ordered(&self, guard: &Guard<'_>) -> Result<()> {
         self.check_guard(guard)?;
+        if self.schema().revision_field.is_some() {
+            return Err(Error::Unsupported);
+        }
         // The flag conveys no other mutable state. A stale false only costs another pass.
         if !guard.cache.ordered.load(Ordering::Relaxed) {
             let keys = data::sort_indices(self.schema());
@@ -60,7 +64,7 @@ impl Partition {
     /// fail after successful batches. Use [`Self::cursor`] for all-or-error reads.
     ///
     /// # Errors
-    /// Returns [`Error::Unsupported`] for unsupported queries or missing proof
+    /// Returns [`Error::Unsupported`] for versioned partitions, unsupported queries or missing proof
     /// (see [`Self::prepare_ordered`]). Rejects foreign or unreadable snapshots.
     pub fn stream_batches<'a>(
         &'a self,

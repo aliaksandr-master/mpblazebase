@@ -80,6 +80,10 @@ path = "clients/rust/examples/compression.rs"
 name = "ingestion"
 path = "clients/rust/examples/ingestion.rs"
 
+[[example]]
+name = "replacement"
+path = "clients/rust/examples/replacement.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"

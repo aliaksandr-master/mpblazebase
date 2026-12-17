@@ -5,9 +5,15 @@ use super::{
 };
 use crate::{
     Error, Result,
-    engine::expression::{Predicate, decode_key},
+    engine::{
+        Cell,
+        expression::{Predicate, decode_key},
+    },
 };
-use std::{borrow::Cow, collections::HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 struct Plan {
     bounds: Option<(Row, Row)>,
@@ -116,27 +122,59 @@ impl Plan {
     // Deliberately independent of the catalog, including row order and filtering.
     fn full(self, file: &Partition, guard: &Guard<'_>) -> Result<Selection> {
         let schema = file.schema();
+        let map = data::field_indices(schema);
+        let identity: Vec<_> = schema.key_fields.iter().map(|id| map[id]).collect();
+        let revision = schema.revision_field.map(|id| map[&id]);
         let mut frames = file.frames(guard)?;
         let mut usage = Usage::default();
         let mut rows = Vec::new();
+        let mut winners = HashMap::new();
+        let mut operations = Vec::new();
+        let mut commit = 0_u64;
         while frames.advance()? {
-            let pages = crate::engine::journal::pages(&file.header, frames.payload())?;
+            commit += 1;
+            operations.clear();
+            let pages = crate::engine::journal::indexed_pages(
+                &file.header,
+                frames.payload(),
+                revision.map(|_| &mut operations),
+            )?;
             let flat = crate::engine::grouped::flat(schema, pages)?;
             let group = data::decode(schema, &flat)?;
             usage = usage
                 .extend(schema.fields.len(), group.len(), frames.payload().len())
                 .map_err(|_| Error::Corrupt)?;
+            if let Some(field) = revision {
+                for (offset, row) in group.iter().enumerate() {
+                    let Cell::U64(value) = row[field] else {
+                        return Err(Error::Corrupt);
+                    };
+                    let key: Row = identity.iter().map(|&i| row[i].clone()).collect();
+                    let op = operations.get(offset).map_or(offset, |&i| i as usize);
+                    let candidate = ((value, commit, op), rows.len() + offset);
+                    let best = winners.entry(file.encode_key(&key)?).or_insert(candidate);
+                    if candidate.0 > best.0 {
+                        *best = candidate;
+                    }
+                }
+            }
             rows.extend(group);
         }
         if usage != guard.usage {
             return Err(Error::Corrupt);
         }
+        if revision.is_some() {
+            let mut visible = vec![false; rows.len()];
+            for (_, position) in winners.into_values() {
+                visible[position] = true;
+            }
+            let mut mask = visible.into_iter();
+            rows.retain(|_| mask.next() == Some(true));
+        }
         data::sort(schema, &mut rows);
         if self.reverse {
             rows.reverse();
         }
-        let map = data::field_indices(schema);
-        let identity: Vec<_> = schema.key_fields.iter().map(|id| map[id]).collect();
         let rows = rows
             .into_iter()
             .filter(|row| {

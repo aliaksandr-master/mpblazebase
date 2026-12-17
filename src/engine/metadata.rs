@@ -11,6 +11,9 @@ use crate::{
     storage::{Access, Profile},
     write::{Batch, Durability, Ordering},
 };
+#[cfg(test)]
+#[path = "metadata.tests.rs"]
+mod tests;
 mod wire;
 
 pub(super) const FORMAT_MAJOR: u16 = 2;
@@ -22,6 +25,15 @@ const JOURNAL: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_5131,
     version: 1,
 };
+const VERSIONED: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_5631,
+    version: 1,
+};
+
+fn require_versioned(profile: &mut FileProfile) {
+    profile.required_readers.push(VERSIONED);
+    profile.required_writers.push(VERSIONED);
+}
 
 pub(super) fn grouped(schema: &Record) -> bool {
     schema.fields.iter().any(|field| {
@@ -55,6 +67,17 @@ impl FileOptions {
         }
     }
 
+    /// Select key replacement using the maximum `(revision, commit_seq, op_index)`.
+    /// Creation and reopen require a nonempty key and an explicit, non-nullable
+    /// `u64` revision field outside the key. Existing files retain their mode.
+    #[must_use]
+    pub fn versioned(table_id: [u8; 16], partition: u64, schema: Record) -> Self {
+        let mut options = Self::append_only(table_id, partition, schema);
+        options.mode = FileMode::Versioned;
+        require_versioned(&mut options.profile);
+        options
+    }
+
     /// Opt in to grouped pages for creation or reopen. This pins version 1
     /// of the MPG2 feature for both readers and writers, even when individual
     /// pages fall back to raw bytes. Existing files are never upgraded.
@@ -70,7 +93,11 @@ impl FileOptions {
         let mut profile = self.profile.clone();
         for required in [&mut profile.required_readers, &mut profile.required_writers] {
             if !required.contains(&GROUPED_PAGES) {
-                required.push(GROUPED_PAGES);
+                let position = required
+                    .iter()
+                    .position(|f| f == &VERSIONED)
+                    .unwrap_or(required.len());
+                required.insert(position, GROUPED_PAGES);
             }
         }
         self.profile = Header::from_options(self, profile, &Compression::SchemaCodecs)?.profile;
@@ -113,7 +140,7 @@ pub(super) struct Header {
 
 impl Header {
     pub(super) fn journal(&self) -> bool {
-        self.profile.required_readers == [JOURNAL]
+        self.profile.required_readers.first() == Some(&JOURNAL)
     }
 
     fn layout(&self) -> u16 {
@@ -125,8 +152,8 @@ impl Header {
         if options.storage.read_only || grouped(&header.schema) {
             return Err(Error::Unsupported);
         }
-        header.profile.required_readers.push(JOURNAL);
-        header.profile.required_writers.push(JOURNAL);
+        header.profile.required_readers.insert(0, JOURNAL);
+        header.profile.required_writers.insert(0, JOURNAL);
         Ok(header)
     }
 
@@ -144,16 +171,28 @@ impl Header {
 
     fn from_options(
         options: &FileOptions,
-        profile: FileProfile,
+        mut profile: FileProfile,
         compression: &Compression,
     ) -> Result<Self> {
-        if !matches!(options.mode, FileMode::AppendOnly)
+        let versioned = matches!(options.mode, FileMode::Versioned);
+        if versioned != options.schema.revision_field.is_some()
             || matches!(compression, Compression::SchemaCodecs) != grouped(&options.schema)
             || !matches!(options.sync, SyncPolicy::Strict)
             || !matches!(options.storage.access, Access::Auto | Access::Positioned)
             || options.storage.name != "local"
         {
             return Err(Error::Unsupported);
+        }
+        // A caller can opt in by setting mode on ordinary options. Never
+        // complete a partial (or incompatible) explicit feature declaration.
+        if versioned
+            && !profile
+                .required_readers
+                .iter()
+                .chain(&profile.required_writers)
+                .any(|f| f.id == VERSIONED.id)
+        {
+            require_versioned(&mut profile);
         }
         let mut header = Self {
             table_id: options.table_id,
@@ -166,21 +205,25 @@ impl Header {
     }
 
     fn validate(&mut self, read_only: bool, persisted: bool) -> Result<()> {
-        let required: &[FeatureRequirement] = if grouped(&self.schema) {
+        let layout: &[FeatureRequirement] = if grouped(&self.schema) {
             &[GROUPED_PAGES]
         } else if persisted && self.journal() {
             &[JOURNAL]
         } else {
             &[]
         };
+        let readers = &self.profile.required_readers;
+        let writers = &self.profile.required_writers;
+        let mode: &[FeatureRequirement] = if self.schema.revision_field.is_some() {
+            &[VERSIONED]
+        } else {
+            &[]
+        };
         if self.profile.format_major != FORMAT_MAJOR
             || self.profile.format_minor != 0
-            || self.profile.required_readers != required
-            || (!read_only && self.profile.required_writers != required)
-            || (persisted
-                && required
-                    .iter()
-                    .any(|f| !self.profile.required_writers.contains(f)))
+            || readers.strip_prefix(layout) != Some(mode)
+            || (!read_only && writers != readers)
+            || (persisted && readers.iter().any(|f| !writers.contains(f)))
         {
             return Err(Error::Unsupported);
         }
@@ -216,11 +259,15 @@ impl Header {
     }
 
     pub(super) fn diagnostics(&self, generation: u64, rows: usize) -> Vec<Diagnostic> {
+        let mode = self.schema.revision_field.map_or_else(
+            || "append-only".to_owned(),
+            |id| format!("versioned revision_field={id} rule=max(revision,commit_seq,op_index)"),
+        );
         let mut output = vec![
             Diagnostic {
                 component: "file".into(),
                 message: format!(
-                    "partition={} generation={generation} state=OPEN rows={rows} table={:032x} format={FORMAT_MAJOR}.0 mode=append-only",
+                    "partition={} generation={generation} state=OPEN rows={rows} table={:032x} format={FORMAT_MAJOR}.0 mode={mode}",
                     self.partition,
                     u128::from_be_bytes(self.table_id),
                 ),

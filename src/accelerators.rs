@@ -88,7 +88,10 @@ pub trait Capabilities {
 /// Append-only scans retain duplicates. Point reads require `PointGet`
 /// and report a conflict when the key is ambiguous.
 pub enum FileMode {
+    /// Keep every submitted row, including repeated keys.
     AppendOnly,
+    /// Keep the greatest (revision, commit sequence, operation index) per key.
+    /// Requires a nonempty identity and a separate non-null u64 revision field.
     Versioned,
 }
 

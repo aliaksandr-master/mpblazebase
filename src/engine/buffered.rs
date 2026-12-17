@@ -154,7 +154,7 @@ pub struct Buffered {
 }
 
 impl Buffered {
-    /// Create a new journal using a strict, uncompressed append-only descriptor.
+    /// Create a new journal using a strict, uncompressed file descriptor.
     ///
     /// # Errors
     /// Rejects invalid limits, unsupported policies and existing files.

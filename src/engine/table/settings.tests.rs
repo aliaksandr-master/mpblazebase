@@ -96,7 +96,7 @@ fn routing_requires_a_non_nullable_timestamp_key_with_a_writable_header() {
 fn config_size_applies_to_escaped_output_and_precedes_parsing() -> Result<()> {
     let mut record = schema();
     record.name = "\0".repeat(800_000);
-    Definition::new(ID, record.clone(), 7)?;
+    Definition::new(ID, record.clone(), 7, FileMode::AppendOnly)?;
     assert!(matches!(
         Settings::daily(".", ID, record, 7),
         Err(Error::Unsupported)

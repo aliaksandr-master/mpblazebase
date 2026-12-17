@@ -1,6 +1,6 @@
 //! Contracts for an embedded, partitioned analytical storage engine.
 //!
-//! See [`engine`] for strict and buffered append-only storage.
+//! See [`engine`] for strict and buffered storage with explicit visibility rules.
 
 /// Stable identifier for a partition.
 pub type PartitionId = u64;

@@ -1,8 +1,8 @@
 //! The daily route binds an immutable timestamp key to the file contract.
 
 use crate::{
-    Error, Result,
-    accelerators::FileOptions,
+    Error, PartitionId, Result,
+    accelerators::{FileMode, FileOptions},
     config::{MAX_CONFIG_BYTES, Settings},
     engine::{data::MAX_CELLS, metadata::Header},
     schema::{DataType, Direction, Field, FieldId, Record, SortKey},
@@ -15,15 +15,37 @@ const ROUTE: &[(&str, &str)] = &[
     ("timezone", "UTC"),
     ("unit", "ns"),
 ];
-const STORAGE: &[(&str, &str)] = &[
-    ("profile", "local"),
-    ("access", "positioned"),
-    ("mode", "append-only"),
-    ("compression", "raw"),
-    ("durability", "strict"),
-];
+const APPEND_ONLY: &str = "append-only";
+const VERSIONED: &str = "versioned";
+
+fn storage_profile(mode: &FileMode) -> [(&'static str, &'static str); 5] {
+    let name = match mode {
+        FileMode::AppendOnly => APPEND_ONLY,
+        FileMode::Versioned => VERSIONED,
+    };
+    [
+        ("profile", "local"),
+        ("access", "positioned"),
+        ("mode", name),
+        ("compression", "raw"),
+        ("durability", "strict"),
+    ]
+}
+
+fn file_options(
+    mode: &FileMode,
+    table_id: [u8; 16],
+    id: PartitionId,
+    schema: Record,
+) -> FileOptions {
+    match mode {
+        FileMode::AppendOnly => FileOptions::append_only(table_id, id, schema),
+        FileMode::Versioned => FileOptions::versioned(table_id, id, schema),
+    }
+}
 
 pub(super) struct Definition {
+    mode: FileMode,
     pub table_id: [u8; 16],
     pub schema: Record,
     pub field: FieldId,
@@ -33,8 +55,8 @@ pub(super) struct Definition {
 }
 
 impl Definition {
-    fn new(table_id: [u8; 16], schema: Record, field: FieldId) -> Result<Self> {
-        let header = Header::requested(&FileOptions::append_only(table_id, 0, schema))?;
+    fn new(table_id: [u8; 16], schema: Record, field: FieldId, mode: FileMode) -> Result<Self> {
+        let header = Header::requested(&file_options(&mode, table_id, 0, schema))?;
         // Check the descriptor size before any partition can be created.
         header.encode()?;
         let schema = header.schema;
@@ -48,6 +70,7 @@ impl Definition {
             .position(|f| f.id == field && f.data_type.name == "timestamp")
             .ok_or(Error::InvalidSchema)?;
         Ok(Self {
+            mode,
             table_id,
             schema,
             field,
@@ -55,6 +78,10 @@ impl Definition {
             max_rows: MAX_CELLS,
             ignored_hints: Vec::new(),
         })
+    }
+
+    pub(super) fn options(&self, id: PartitionId) -> FileOptions {
+        file_options(&self.mode, self.table_id, id, self.schema.clone())
     }
 
     fn route_hash(&self) -> String {
@@ -83,7 +110,33 @@ impl Settings {
         schema: Record,
         field: FieldId,
     ) -> Result<Self> {
-        let definition = Definition::new(table_id, schema, field)?;
+        Self::daily_settings(root, table_id, schema, field, FileMode::AppendOnly)
+    }
+
+    /// Generate a local table with one winning version per key and UTC day.
+    /// The timestamp routing field must belong to the key. Set
+    /// [`Record::revision_field`] to a separate non-nullable `u64` field.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid revision field or any configuration
+    /// error described by [`Self::daily`].
+    pub fn daily_versioned(
+        root: impl Into<PathBuf>,
+        table_id: [u8; 16],
+        schema: Record,
+        field: FieldId,
+    ) -> Result<Self> {
+        Self::daily_settings(root, table_id, schema, field, FileMode::Versioned)
+    }
+
+    fn daily_settings(
+        root: impl Into<PathBuf>,
+        table_id: [u8; 16],
+        schema: Record,
+        field: FieldId,
+        mode: FileMode,
+    ) -> Result<Self> {
+        let definition = Definition::new(table_id, schema, field, mode)?;
         let mut document = DocumentMut::new();
         document["generation"] = value(1);
         let mut table = properties(ROUTE);
@@ -91,7 +144,7 @@ impl Settings {
         table["partition_field"] = value(i64::from(field));
         table["route_hash"] = value(definition.route_hash());
         document["table"] = Item::Table(table);
-        let mut storage = properties(STORAGE);
+        let mut storage = properties(&storage_profile(&definition.mode));
         storage["multi_process"] = value(false);
         document["storage"] = Item::Table(storage);
         document["schema"] = Item::Table(encode_schema(&definition.schema)?);
@@ -149,6 +202,9 @@ fn encode_schema(schema: &Record) -> Result<Table> {
             .map(i64::from)
             .collect::<Array>(),
     );
+    if let Some(field) = schema.revision_field {
+        table["revision_field"] = value(i64::from(field));
+    }
     table["sort_ascending"] = value(
         schema
             .sort_key
@@ -267,7 +323,10 @@ fn decode_schema(mut table: Table) -> Result<Record> {
             .into_iter()
             .map(decode_field)
             .collect::<Result<_>>()?,
-        revision_field: None,
+        revision_field: table
+            .remove("revision_field")
+            .map(|item| number(item.as_integer()))
+            .transpose()?,
         key_fields: array(&mut table, "key_fields", |id| number(id.as_integer()))?,
         sort_key: array(&mut table, "sort_ascending", |id| {
             Ok(SortKey {
@@ -302,7 +361,12 @@ fn decode(toml: &str) -> Result<(u64, Definition)> {
     let route_hash = text(&mut table, "route_hash")?;
     finish(&table)?;
     let mut storage = section(&mut document, "storage")?;
-    require(&mut storage, STORAGE)?;
+    let mode = match storage.get("mode").ok_or(Error::InvalidSchema)?.as_str() {
+        Some(APPEND_ONLY) => FileMode::AppendOnly,
+        Some(VERSIONED) => FileMode::Versioned,
+        _ => return Err(Error::Unsupported),
+    };
+    require(&mut storage, &storage_profile(&mode))?;
     if take(&mut storage, "multi_process")?.as_bool() != Some(false) {
         return Err(Error::Unsupported);
     }
@@ -314,7 +378,7 @@ fn decode(toml: &str) -> Result<(u64, Definition)> {
     }
     finish(&limits)?;
     let schema = decode_schema(section(&mut document, "schema")?)?;
-    let mut definition = Definition::new(uuid.to_be_bytes(), schema, field)?;
+    let mut definition = Definition::new(uuid.to_be_bytes(), schema, field, mode)?;
     if route_hash != definition.route_hash() {
         return Err(Error::ContractMismatch);
     }

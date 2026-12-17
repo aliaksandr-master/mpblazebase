@@ -1,4 +1,5 @@
 mod daily;
+mod versioned;
 
 use super::{Batch, Error, FileFactory, Local, Result, Writer, options, read, trade};
 use mpblaze_base::engine::TableRoot;

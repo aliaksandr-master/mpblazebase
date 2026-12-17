@@ -18,7 +18,7 @@ use jiff::{
 use super::{Cell, Guard, Local, Partition, Row, TableRoot, admitted, data};
 use crate::{
     Error, Key, PartitionId, Result, Ticket,
-    accelerators::{FileFactory, FileOptions, Values},
+    accelerators::{FileFactory, Values},
     concurrency::Snapshots,
     config::{Control, Settings},
     partition::Router,
@@ -96,12 +96,6 @@ impl Binding {
 struct Active {
     settings: Settings,
     definition: Definition,
-}
-
-impl Active {
-    fn options(&self, id: PartitionId) -> FileOptions {
-        FileOptions::append_only(self.definition.table_id, id, self.definition.schema.clone())
-    }
 }
 
 /// A table with an immutable timestamp key and one strict, raw file per UTC day.
@@ -225,7 +219,7 @@ impl DailyTable {
 
     fn access(&self, active: &Active, id: PartitionId, create: bool) -> Result<Partition> {
         let (day, path) = route(id)?;
-        let spec = active.options(id);
+        let spec = active.definition.options(id);
         let mut file = if create {
             self.root.create_file(Path::new(&path), &spec)?
         } else {
@@ -284,7 +278,7 @@ impl DailyTable {
 
     // Only missing routes may be created. A failed open never truncates a file.
     fn preflight(&self, active: &Active, id: PartitionId) -> Result<Result<bool>> {
-        let mut spec = active.options(id);
+        let mut spec = active.definition.options(id);
         spec.storage.read_only = true;
         match self.root.open_file(Path::new(&self.file(id)?), &spec) {
             Ok(_) => Ok(Ok(false)),

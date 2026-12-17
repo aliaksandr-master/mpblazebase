@@ -468,7 +468,11 @@ impl Capabilities for Partition {
 
     fn negotiate(&self, required: &[Capability]) -> Result<Vec<Capability>> {
         let mut supported = vec![
-            Capability::AppendOnly,
+            if self.schema().revision_field.is_some() {
+                Capability::Versioned
+            } else {
+                Capability::AppendOnly
+            },
             Capability::BatchScan,
             Capability::Uncompressed,
             Capability::PageOffsetIndex,
@@ -533,6 +537,18 @@ impl CommandControl for Inspector {
         };
         let mut report = self.header.diagnostics(self.disk.generation(), usage.rows);
         report.extend(self.disk.root_diagnostics());
+        if matches!(command, Command::Check) && self.header.schema.revision_field.is_some() {
+            let frames = self.disk.frames(self.disk.prefix())?;
+            let catalog = index::Catalog::build(&self.header, usage, frames)?;
+            report.push(Diagnostic {
+                component: "visibility".into(),
+                message: format!(
+                    "physical_rows={} visible_keys={}",
+                    usage.rows,
+                    catalog.by_sort.len()
+                ),
+            });
+        }
         if let Some(stats) = stats {
             report.push(Diagnostic {
                 component: "pages".into(),

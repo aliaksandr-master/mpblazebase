@@ -212,9 +212,6 @@ pub(super) fn codec_flags(kind: Kind, codecs: &[String]) -> Result<u8> {
 }
 
 pub(super) fn validate(schema: &Record) -> Result<()> {
-    if schema.revision_field.is_some() {
-        return Err(Error::Unsupported);
-    }
     if schema.name.trim().is_empty() || schema.fields.is_empty() {
         return Err(Error::InvalidSchema);
     }
@@ -237,6 +234,15 @@ pub(super) fn validate(schema: &Record) -> Result<()> {
     for id in &schema.key_fields {
         let &(kind, nullable) = fields.get(id).ok_or(Error::InvalidSchema)?;
         if !seen.insert(*id) || nullable || matches!(kind, Kind::F32 | Kind::F64) {
+            return Err(Error::InvalidSchema);
+        }
+    }
+    if let Some(id) = schema.revision_field {
+        let &(kind, nullable) = fields.get(&id).ok_or(Error::InvalidSchema)?;
+        if kind != Kind::U64 {
+            return Err(Error::Unsupported);
+        }
+        if nullable || seen.is_empty() || seen.contains(&id) {
             return Err(Error::InvalidSchema);
         }
     }

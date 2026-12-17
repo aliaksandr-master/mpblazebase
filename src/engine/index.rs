@@ -26,12 +26,13 @@ pub(super) struct Catalog {
     operations: Vec<u32>,
     columns: Vec<Vec<Cell>>,
     identity: Vec<usize>,
+    revision: Option<usize>,
     by_key: Vec<usize>,
     pub(super) by_sort: Vec<usize>,
     rank: Vec<usize>,
 }
 
-fn permutation(columns: &[Vec<Cell>], fields: &[usize], count: usize) -> Vec<usize> {
+fn permutation(columns: &[Vec<Cell>], fields: &[usize], mut order: Vec<usize>) -> Vec<usize> {
     let compare = |&a: &usize, &b: &usize| {
         fields
             .iter()
@@ -39,7 +40,6 @@ fn permutation(columns: &[Vec<Cell>], fields: &[usize], count: usize) -> Vec<usi
             .find(|c| !c.is_eq())
             .unwrap_or(Ordering::Equal)
     };
-    let mut order: Vec<_> = (0..count).collect();
     if !order.is_sorted_by(|a, b| !compare(a, b).is_gt()) {
         order.sort_by(compare);
     }
@@ -47,10 +47,11 @@ fn permutation(columns: &[Vec<Cell>], fields: &[usize], count: usize) -> Vec<usi
 }
 
 impl Catalog {
-    fn build(header: &Header, expected: Usage, mut frames: Frames) -> Result<Self> {
+    pub(super) fn build(header: &Header, expected: Usage, mut frames: Frames) -> Result<Self> {
         let schema = &header.schema;
         let map = data::field_indices(schema);
         let identity: Vec<_> = schema.key_fields.iter().map(|f| map[f]).collect();
+        let revision = schema.revision_field.map(|id| map[&id]);
         let sort = data::sort_indices(schema);
         let width = schema.fields.len();
         let mut columns = vec![Vec::new(); width];
@@ -81,7 +82,7 @@ impl Catalog {
                     return Err(Error::Corrupt);
                 }
                 let positions: Vec<_> = (0..n).collect();
-                for &i in identity.iter().chain(&sort) {
+                for &i in identity.iter().chain(&sort).chain(&revision) {
                     if columns[i].len() != usage.rows {
                         let bytes = page_bytes(payload, offset, &group[i])?;
                         columns[i].extend(gather(&schema.fields[i], &group[i], bytes, &positions)?);
@@ -93,26 +94,64 @@ impl Catalog {
         if usage != expected {
             return Err(Error::Corrupt);
         }
-        let by_sort = permutation(&columns, &sort, usage.rows);
-        let by_key = if identity == sort {
-            by_sort.clone()
-        } else {
-            permutation(&columns, &identity, usage.rows)
-        };
-        let mut rank = vec![0; usage.rows];
-        for (i, &row) in by_sort.iter().enumerate() {
-            rank[row] = i;
-        }
-        Ok(Self {
+        let by_key = permutation(&columns, &identity, (0..usage.rows).collect());
+        let mut catalog = Self {
             pages,
             starts,
             operations,
             columns,
             identity,
+            revision,
             by_key,
-            by_sort,
-            rank,
-        })
+            by_sort: Vec::new(),
+            rank: vec![0; usage.rows],
+        };
+        if revision.is_some() {
+            catalog.resolve()?;
+        }
+        catalog.by_sort = if catalog.identity == sort {
+            catalog.by_key.clone()
+        } else {
+            // Stable sorting must start in physical order, even for equal sort keys.
+            let mut rows = Vec::with_capacity(catalog.by_key.len());
+            if revision.is_some() {
+                for &row in &catalog.by_key {
+                    catalog.rank[row] = 1;
+                }
+                rows.extend((0..usage.rows).filter(|&row| catalog.rank[row] == 1));
+            } else {
+                rows.extend(0..usage.rows);
+            }
+            permutation(&catalog.columns, &sort, rows)
+        };
+        for (i, &row) in catalog.by_sort.iter().enumerate() {
+            catalog.rank[row] = i;
+        }
+        Ok(catalog)
+    }
+
+    // Compact the identity permutation in place. Keep physical offsets unchanged.
+    fn resolve(&mut self) -> Result<()> {
+        let priority = |v: Version| (v.revision, v.commit_seq, v.op_index);
+        let mut visible = 0;
+        for i in 0..self.by_key.len() {
+            let row = self.by_key[i];
+            if let Some(&last) = self.by_key[..visible].last()
+                && self
+                    .identity
+                    .iter()
+                    .all(|&f| self.columns[f][last] == self.columns[f][row])
+            {
+                if priority(self.version(row)?) > priority(self.version(last)?) {
+                    self.by_key[visible - 1] = row;
+                }
+                continue;
+            }
+            self.by_key[visible] = row;
+            visible += 1;
+        }
+        self.by_key.truncate(visible);
+        Ok(())
     }
 
     fn compare_key(&self, row: usize, key: &[Cell]) -> Ordering {
@@ -168,7 +207,15 @@ impl Catalog {
     fn version(&self, row: usize) -> Result<Version> {
         let page = &self.pages[self.group(row)];
         Ok(Version {
-            revision: 0,
+            revision: match self.revision {
+                Some(i) => {
+                    let Cell::U64(value) = self.columns[i][row] else {
+                        return Err(Error::Corrupt);
+                    };
+                    value
+                }
+                None => 0,
+            },
             commit_seq: page.run,
             op_index: if let Some(&original) = self.operations.get(row) {
                 original
@@ -415,3 +462,7 @@ impl Partition {
 #[cfg(test)]
 #[path = "index.tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "index.versioned.tests.rs"]
+mod versioned;

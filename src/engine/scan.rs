@@ -114,7 +114,8 @@ impl Partition {
     pub(super) fn check_query(&self, guard: &Guard<'_>, query: &Query) -> Result<()> {
         self.check_guard(guard)?;
         let schema = self.schema();
-        if query.range.is_some()
+        if schema.revision_field.is_some()
+            || query.range.is_some()
             || query.filter.is_some()
             || query.limit.is_some()
             || query.index.is_some()

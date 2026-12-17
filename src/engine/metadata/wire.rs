@@ -14,7 +14,16 @@ use zerocopy::{
 };
 
 const APPEND_ONLY: u8 = 1;
+const VERSIONED: u8 = 2;
 const OPEN: u8 = 1;
+
+fn mode(schema: &Record) -> u8 {
+    if schema.revision_field.is_some() {
+        VERSIONED
+    } else {
+        APPEND_ONLY
+    }
+}
 
 #[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 #[repr(C)]
@@ -166,10 +175,11 @@ pub(super) fn fingerprints(schema: &Record) -> Result<(Vec<u8>, Vec<u8>)> {
             .update(field.name.as_bytes());
     }
     let mut contract = blake3::Hasher::new();
-    contract
-        .update(b"MPB2/contract")
-        .update(&[APPEND_ONLY])
-        .update(count(schema.key_fields.len())?.as_bytes());
+    contract.update(b"MPB2/contract").update(&[mode(schema)]);
+    if let Some(id) = schema.revision_field {
+        contract.update(&id.to_le_bytes());
+    }
+    contract.update(count(schema.key_fields.len())?.as_bytes());
     for id in &schema.key_fields {
         contract.update(&id.to_le_bytes());
     }
@@ -200,7 +210,7 @@ pub(super) fn encode(header: &Header) -> Result<Vec<u8>> {
             .as_slice()
             .try_into()
             .map_err(|_| Error::InvalidSchema)?,
-        mode: APPEND_ONLY,
+        mode: mode(schema),
         state: OPEN,
         // Legacy readers reject nonzero layout bits before parsing column flags.
         page_layout: U16::new(header.layout()),
@@ -218,6 +228,7 @@ pub(super) fn encode(header: &Header) -> Result<Vec<u8>> {
         .chain(&profile.required_writers)
         .chain(&profile.optional);
     let len = size_of::<Descriptor>()
+        + std::mem::size_of_val(schema.revision_field.as_slice())
         + schema.fields.len() * size_of::<Column>()
         + (schema.key_fields.len() + schema.sort_key.len()) * size_of::<U32>()
         + (profile.required_readers.len()
@@ -231,6 +242,9 @@ pub(super) fn encode(header: &Header) -> Result<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(len);
     out.extend_from_slice(descriptor.as_bytes());
+    if let Some(id) = schema.revision_field {
+        out.extend_from_slice(&id.to_le_bytes());
+    }
     for field in &schema.fields {
         out.extend_from_slice(Column::new(field)?.as_bytes());
     }
@@ -286,9 +300,18 @@ fn features(input: &[Feature]) -> Vec<FeatureRequirement> {
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     let (d, mut rest) = Descriptor::ref_from_prefix(bytes).map_err(|_| Error::Corrupt)?;
-    if d.mode != APPEND_ONLY || d.state != OPEN || d.page_layout.get() > 2 {
+    if d.state != OPEN || d.page_layout.get() > 2 {
         return Err(Error::Unsupported);
     }
+    let revision_field = match d.mode {
+        APPEND_ONLY => None,
+        VERSIONED => {
+            let (id, tail) = U32::ref_from_prefix(rest).map_err(|_| Error::Corrupt)?;
+            rest = tail;
+            Some(id.get())
+        }
+        _ => return Err(Error::Unsupported),
+    };
     // Prove all table extents before allocating from any persisted count.
     let fields = table::<Column>(&mut rest, d.fields)?;
     let keys = table::<U32>(&mut rest, d.keys)?;
@@ -301,7 +324,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
         version: d.schema_version.get(),
         schema_hash: d.schema_hash.to_vec(),
         contract_hash: d.contract_hash.to_vec(),
-        revision_field: None,
+        revision_field,
         fields: fields
             .iter()
             .map(|f| f.field(&mut rest))
