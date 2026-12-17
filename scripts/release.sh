@@ -81,7 +81,8 @@ package() {
         clients/rust/examples/sealing.rs \
         clients/rust/examples/paths.rs \
         clients/rust/examples/parallel.rs \
-        clients/rust/examples/views.rs; do
+        clients/rust/examples/views.rs \
+        clients/rust/examples/aggregates.rs; do
         cmp "${file%.orig}" "$dir/$file"
     done
     archive_cargo test --manifest-path "$dir/Cargo.toml" --locked --offline --frozen --all-targets

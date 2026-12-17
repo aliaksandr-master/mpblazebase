@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.11.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.12.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.11.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.12.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -486,6 +486,30 @@ Pass values in the order of the TOML parameter declarations. Use `ViewValue::sig
 The [grammar and limits](stages/1.11.0.md#definition-contract) allow comparisons joined by uppercase `AND`. An optional `order = ["price", "trade_id"]` selects ascending sort keys. Omitting `filter` intentionally selects all visible rows. An invalid expression fails the whole document.
 
 To change the definition, edit a candidate string, increment `generation` and call `catalog.reload(&candidate)?`. This updates only the current catalog in memory. An invalid edit or stale generation preserves the active definitions. The example changes `>` to `>=` in generation 2 and returns IDs 42 and 43. The original binding still returns ID 43. The command-line inspector reads generation 1 from disk. Persist your chosen document separately for the next process start.
+
+## Aggregate visible trades
+
+Use two new local paths. The [example](../clients/rust/examples/aggregates.rs) inserts prices 10, 12 and 20, replaces 12 with 15 and deletes 20. It checks both snapshots and reopens the partition.
+
+```sh
+make example-aggregates FILE=totals.mpart VIEWS=totals.toml
+make explain-view FILE=totals.mpart VIEWS=totals.toml NAME=totals
+make check-file FILE=totals.mpart
+```
+
+```toml
+generation = 1
+
+[views.totals]
+group_by = ["venue"]
+select = ["count(*)", "sum(price_ticks)", "mean(price_ticks)"]
+```
+
+Load and bind `totals` as in [named views](#named-views). Call `binding.aggregate(&[], workers)?` with a positive `NonZeroUsize`. The report holds rows in ascending group order and execution statistics. A row starts with the group fields, then the requested measures. Venue 7 returns three rows counted, sum 42 and mean coefficient 14000000 at scale 6. The new snapshot returns count 2, sum 25 and coefficient 12500000, which represents 12.5. The old guard still sees the original group.
+
+Use `binding.read(&[])` for the rows alone or `binding.aggregate_reference(&[])` for a full scalar check. A grouped view cannot be converted to an ordinary `Query`. A separate ungrouped `select = ["count(*)"]` without a filter can use the verified visible count. Look for `exact_count=true`. Building the directory on first access can still read the entire file.
+
+For [minute candles](features/15-views.md#extend-a-view-with-grouping), declare a `duration_ns` parameter. Pass `ViewValue::duration_ns(60_000_000_000)` for one minute. Use a non-null nanosecond timestamp as the first order key for open and close. Equal times are ordered by remaining sort keys, identity and original operation order. A tick on the boundary belongs to the new bucket. The [numeric and memory limits](stages/1.12.0.md#aggregate-contract) apply before any result is returned.
 
 ## Inspect and check
 

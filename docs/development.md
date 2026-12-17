@@ -78,6 +78,8 @@ For [parallel scans](stages/1.10.0.md), run `make test-integration FILTER=parall
 
 For [parameterized views](stages/1.11.0.md) run `make test-unit FILTER=named` and `make test-integration FILTER=named`. Exercise the [CLI](features/19-maintenance.md#implemented-behavior) with `make example-views FILE=prices.mpart VIEWS=views.toml` and `make explain-view FILE=prices.mpart VIEWS=views.toml NAME=above_price`. Run `make bench-views` to separate parsing, binding and argument costs from query execution.
 
+For [streaming aggregates](stages/1.12.0.md) run `make test-unit FILTER=reduction`, `make test-unit FILTER=rollup` and `make test-integration FILTER=aggregates`. Run `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` with new paths. Use `make bench-aggregates` to check exact count, full scan and partial state merges. Compare `peak_state_bytes` separately from process memory.
+
 After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
 
 Run `make example-compression FILE=grouped.mpart` on a new path and `make check-file FILE=grouped.mpart` to inspect the actual codecs. Run `make bench-compression` after changing page layout, compression or decoding. Compare sizes and timings only after both logical hashes match. See the [benchmark protocol](stages/1.3.0.md#measurements).
