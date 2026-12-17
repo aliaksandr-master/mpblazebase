@@ -60,7 +60,7 @@ The example requires a new path and defaults to `trades.mpart`. Inspection reads
 | `smoke` | Compile and run Rust snippets from both guides, compare debug and dist files with the golden fixture and cross-read them with the CLI |
 | `ci` | Check, MSRV, nextest, coverage, dist build, optimized tests and smoke |
 
-Run `make mutants FILTER='pattern'` for a source regex or `make mutants` for the whole crate. This optional, slow analysis temporarily mutates files **in place**. Start from a clean checkout, stop other writers and inspect the diff after an interruption. Reports go under `target/mutants.out`.
+Run `make mutants FILTER='pattern'` for a source regex or `make mutants` for the whole crate. This optional, slow analysis temporarily mutates files **in place**. Start from a clean checkout, stop other writers and inspect the diff after an interruption. Reports go under `target/mutants.out`. To restrict source discovery as well, pass a quoted path glob, for example `make mutants MUTANT_FILE='src/engine/{conditions,ranking}.rs' FILTER=compare`. Use the file filter to avoid unrelated field mutations on tool versions that include them despite a regex.
 
 ## Performance
 
@@ -71,6 +71,8 @@ For [conditional writes](stages/1.6.0.md) run `make test-integration FILTER=muta
 For [online compaction](stages/1.7.0.md), run `make test-integration FILTER=compaction` and `make test-unit FILTER=engine::maintenance`. Exercise both banks with the [maintenance commands](user-guide.md#compact-a-partition). Use `make bench-compaction` to compare foreground p99 with and without a competing merge. Record the worker outcome and manual rewrite cost separately.
 
 For [sealed partitions](stages/1.8.0.md), use `make test-integration FILTER=sealing`, `make test-integration FILTER=routing::archive` and `make test-unit FILTER=engine::seal`. Run `make example-sealing FILE=archive.mpart` on a fresh path and `make verify-file FILE=archive.mpart`. Use `make bench-sealing` for cold active reads, finalization, verified reopen and indexed archive scans. Compare allocated blocks and file length separately.
+
+For [alternative access paths](stages/1.9.0.md), run `make test-integration FILTER=paths` and `make test-unit FILTER=projection`. Run `make example-paths FILE=quotes.mpart` on a fresh path, then `make check-file FILE=quotes.mpart` to verify the optional row references. Run `make bench-paths` to measure the initial verification and repeated queries separately.
 
 After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
 

@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.8.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.9.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.8.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.9.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -416,6 +416,18 @@ Bounds apply to the identity tuple in `key_fields` order. The upper endpoint is 
 
 A regular projected batch contains only matches. With `ScanHint::SelectionVector`, consume `ReadBatch.selection` when present. Its entries are positions within this batch, including when a filter selects no rows. Use `query.index = Some("full".into())` to compare with a full decode. The [selective example](../clients/rust/examples/selective.rs) shows how to read [page counters](features/34-page-index.md#implemented-behavior).
 
+
+## Rank rows and reuse a filter
+
+Run `make example-paths FILE=quotes.mpart` with a new path. The [example](../clients/rust/examples/paths.rs) filters venue 1 and requests the two highest prices. The initial result is `[2, 1]`. Changing trade 3 to 115 returns `[3, 2]` immediately. Rebuilding the projection and reopening yields the same answer.
+
+- Set `query.order` to `Order::By` with a nonempty vector of distinct `SortKey` values. Each key supplies a field ID and direction. Ascending puts NULL first, descending puts it last. Identity fields and the original commit and operation break ties in ascending order. Float keys are unsupported. Order and predicate columns need not appear in the output.
+- To persist a named order, enable compaction before creating a strict raw file. Call `file.build_projection(&guard, "price", &order)?` on its current snapshot. This replaces the single optional projection. Use `query.index = Some("price".into())` or `ScanHint::LightweightProjection` with the same name and exact order. An explicit index name takes priority over a hint. `pages` forces the normal directory and `full` forces the reference scan.
+- Check `file.indexes(&guard)?.projections` or run `make check-file FILE=quotes.mpart`. A new commit, rewrite or seal retires the projection. Rebuild on a fresh guard when useful. A stale, invalid or missing record falls back automatically. After a build I/O error reopen the file before retrying. Never truncate an active partition to clear an index.
+- Use `file.cursor(&guard, &query, &hints)?` to inspect `diagnostics()` and consume batches. `ScanHint::TopN` requires a limit. For selective ordered queries it probes the leading rows, then reads the remaining predicate inputs together only if more matches are needed.
+- `ScanHint::ConditionCache { max_bytes }` accepts a nonzero budget. The first call evaluates the entire filtered range even with Top-N. Reuse the guard for repeated predicates. Changing output fields or the limit permits reuse. A different predicate or candidate sequence needs another evaluation. The cache holds one entry, including a compact negative result. This budget excludes temporary scan buffers and the page directory.
+
+Diagnostics show projection selection, cache hits, predicate evaluations and whether enough ordered rows established a complete bound. Page and group counters refer to the final filter and output reader. Directory construction, projection verification and alternate sort-key reads are separate work. See the [measurements and limits](stages/1.9.0.md).
 
 ## Inspect and check
 

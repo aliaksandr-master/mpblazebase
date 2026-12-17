@@ -16,6 +16,7 @@ ifneq ($(origin APPLY),command line)
 override APPLY := 0
 endif
 export APPLY
+export MUTANT_FILE ?=
 export FILTER ?=
 export VERSION ?=
 ifneq ($(filter publish bump,$(MAKECMDGOALS)),)
@@ -38,7 +39,7 @@ endif
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
 	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations \
 	example-compaction bench-compaction analyze compact optimize defragment \
-	example-sealing bench-sealing seal verify-file
+	example-sealing bench-sealing seal verify-file example-paths bench-paths
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -203,6 +204,12 @@ example-compaction: ## Rewrite duplicate rows and verify a pinned snapshot on a 
 bench-compaction: ## Measure foreground p99 during maintenance and rewrite amplification
 	cargo run $(LOCKED) --profile dist --example compaction -- bench
 
+example-paths: ## Rank trades by price and patch the winner in a new FILE
+	cargo run $(LOCKED) --example paths -- create "$$FILE"
+
+bench-paths: ## Compare cold and warm Top-N, filter cache and full sort
+	cargo run $(LOCKED) --profile dist --example paths -- bench
+
 example-sealing: ## Seal and verify a new FILE, preserving duplicates
 	cargo run $(LOCKED) --example sealing -- create "$$FILE"
 
@@ -223,13 +230,13 @@ compact optimize defragment seal:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-io ## Run measurements serially
 
-mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
+mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex MUTANT_FILE=glob
 	@bash scripts/release.sh clean && \
 	cargo mutants --in-place --no-shuffle --test-tool cargo --output target \
 		--cargo-arg=--frozen --cargo-arg=--locked --cargo-arg=--offline \
-		--re "$${FILTER:-.}"
+		$${MUTANT_FILE:+--file "$$MUTANT_FILE"} --re "$${FILTER:-.}"
 
 package: ## Build and test a local archive, including uncommitted inputs
 	bash scripts/release.sh package
