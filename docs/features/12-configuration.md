@@ -77,4 +77,6 @@ The table preserves the original text and reports ignored names through [route d
 - [Storage tests](../../src/engine/disk/local/root/settings.tests.rs) exercise exclusive publication, stale text, concurrent reloads, file sizes and aliases.
 - [Routing tests](../../tests/routing/daily.rs) check rejected reloads, a changed limit, a pinned scan, ignored hints and restart.
 
+For [1.8.0 archives](../stages/1.8.0.md), `Settings::enable_sealing` adds `sealing = true` under `[storage]` and uses the `MPB2/daily/UTC/ns/MPS1` route hash domain. Removing the key from a saved contract invalidates the fingerprint. Reload cannot change lifecycle policy. See the [route tests](../../tests/routing/archive.tests.rs).
+
 Verified: Rust settings and routing tests on macOS APFS | Assumptions: cooperative local access | Check before sharing: Linux qualification.

@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.8.0](../stages/1.8.0.md) | Planned | Close admission, drain writes and durably publish a verified immutable partition. |
 | [1.14.0](../stages/1.14.0.md) | Planned | Build selected aggregate states during finalization. |
 
 ### Finish one trading day
@@ -31,6 +30,10 @@ The final pass can choose larger pages, stronger compression, dense static index
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.8.0](../stages/1.8.0.md) | Experimental | Close admission, drain writes and durably publish a verified immutable partition. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+Use `FileOptions::enable_sealing` before creation. `Control::seal` closes admission permanently once SEALING is durable. `Partition::seal_file` resumes after interruption. The [interruption tests](../../src/engine/disk/seal.tests.rs) cover both transitions. See the [example](../../clients/rust/examples/sealing.rs) and [tests](../../tests/sealing/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

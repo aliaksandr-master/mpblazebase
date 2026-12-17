@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/partition.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.8.0](../stages/1.8.0.md) | Planned | Reject late writes to a sealed route. |
+## Design and usage
 
 ### Concurrent and sealed partitions
 
@@ -28,6 +24,9 @@ The lifecycle is OPEN, SEALING, then SEALED. An open partition accepts writes an
 | --- | --- | --- |
 | [1.1.0](../stages/1.1.0.md) | Experimental | Resolve one file per UTC day and report an independent outcome per day. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Admit independent batches concurrently across partitions. |
+| [1.8.0](../stages/1.8.0.md) | Experimental | Reject late writes to a sealed route. |
+
+Use `ArchiveTable` for a new daily table with sealing enabled. The [route tests](../../tests/routing/archive.tests.rs) verify a late write fails independently of the next day. See the [example](../../clients/rust/examples/sealing.rs) and [tests](../../tests/sealing/mod.rs).
 
 Create a separate `Buffered` owner for each standalone partition. Different owners can admit the same retry ID independently. Sync and shutdown are per owner. The UTC table continues to use strict routing.
 
@@ -37,7 +36,7 @@ Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](.
 
 The [daily example](../../clients/rust/examples/daily.rs) creates a [`DailyTable`](../../src/engine/table.rs) from a [timestamp key](01-schema.md#implemented-behavior). `Router::partition` takes exactly eight bytes, the signed Unix timestamp in nanoseconds in little-endian order. Supply only the clock value even for a composite record key. The partition ID is the numeric UTC date `YYYYMMDD`. `Router::file` validates the calendar date and returns a relative path. For example, `-1` ns selects `19691231` and `1969/12/31.mpart`. The supported days span 1677-09-21 through 2262-04-11.
 
-`Table::create_partition` creates a new file exclusively for a key. `Table::open_partition` opens an existing file by ID. Both return a handle that enforces the selected day on row and column writes. `sealed_partition` returns `Unsupported`. The table computes paths on demand without discovering files or checking historical row timestamps.
+`Table::create_partition` creates a new file exclusively for a key. `Table::open_partition` opens an existing file by ID. Both return a handle that enforces the selected day on row and column writes. On `DailyTable`, `sealed_partition` returns `Unsupported`. The table computes paths on demand without discovering files or checking historical row timestamps.
 
 ### Submit more than one day
 

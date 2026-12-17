@@ -53,4 +53,6 @@ Qualify APFS, NTFS and ext4 separately for locking, ordering, metadata persisten
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
 
+The [1.8.0 archive](../stages/1.8.0.md) uses positioned reads and a verified directory shared by immutable snapshots. No mapped backend is qualified. Explicit mapping requests return `Unsupported`. See the [profile tests](../../tests/sealing/mod.rs).
+
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

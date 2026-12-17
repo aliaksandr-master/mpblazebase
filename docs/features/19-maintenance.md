@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.8.0](../stages/1.8.0.md) | Planned | Seal partitions and verify their logical content digests. |
 | [1.13.0](../stages/1.13.0.md) | Planned | Generate typed Rust code for selected views. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Preview and verify migrations and rebuilds. |
 
@@ -48,6 +47,9 @@ Install signal handling only on request. The handler notifies a worker, which st
 | [1.1.0](../stages/1.1.0.md) | Experimental | Resolve a UTC day from the saved table configuration without opening a partition. |
 | [1.4.0](../stages/1.4.0.md) | Experimental | Ask the owner to sync and handle opt-in shutdown signals. |
 | [1.7.0](../stages/1.7.0.md) | Experimental | Analyze space and request compaction or defragmentation. |
+| [1.8.0](../stages/1.8.0.md) | Experimental | Seal partitions and verify their logical content digests. |
+
+Use `mpblaze seal FILE --dry-run` to preview, `mpblaze seal FILE` to apply or resume, and `mpblaze verify FILE` to check logical contents. See [CLI tests](../../tests/cli.rs) and the [operating guide](../user-guide.md#seal-a-partition). See the [example](../../clients/rust/examples/sealing.rs) and [tests](../../tests/sealing/mod.rs).
 
 Use [maintenance commands](../user-guide.md#compact-a-partition) for closed MPC1 files. Make previews by default. Direct CLI commands require `--dry-run` to preview. The [CLI tests](../../tests/cli.rs) compare file bytes across previews. See the [example](../../clients/rust/examples/compaction.rs) and [tests](../../tests/compaction/mod.rs).
 

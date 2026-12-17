@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.7.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.8.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 ## Try it locally
 
@@ -32,6 +32,8 @@ Use `make example-mutations FILE=corrections.mpart` to [patch and delete records
 
 Run `make example-compaction FILE=history.mpart` to [rewrite a new partition](docs/stages/1.7.0.md) while an old reader stays active. Preview another pass with `make compact FILE=history.mpart`.
 
+Try `make example-sealing FILE=archive.mpart` to [close a new partition permanently](docs/stages/1.8.0.md). Run `make verify-file FILE=archive.mpart` to verify the logical digest.
+
 ## Release stages
 
 Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
@@ -46,7 +48,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Key replacement](docs/stages/1.5.0.md) | Read one winning record per key on tables that opt into replacement. | 1.5.0 | 🟡 Experimental |
 | [Conditional mutations](docs/stages/1.6.0.md) | Patch records and delete individual keys or key intervals safely. | 1.6.0 | 🟡 Experimental |
 | [Online compaction](docs/stages/1.7.0.md) | Reclaim space inside the partition while readers and appenders continue. | 1.7.0 | 🟡 Experimental |
-| [Sealed partitions](docs/stages/1.8.0.md) | Finalize historical data as verified read-only partitions. | 1.8.0 | ⚪ Planned |
+| [Sealed partitions](docs/stages/1.8.0.md) | Finalize historical data as verified read-only partitions. | 1.8.0 | 🟡 Experimental |
 | [Alternative access paths](docs/stages/1.9.0.md) | Search a second sort order and skip work for repeated filters and Top-N queries. | 1.9.0 | ⚪ Planned |
 | [Vectorized scans](docs/stages/1.10.0.md) | Run parallel scans and vector kernels with bounded prefetch and scalar fallback. | 1.10.0 | ⚪ Planned |
 | [Parameterized views](docs/stages/1.11.0.md) | Bind reusable named filters and projections from TOML. | 1.11.0 | ⚪ Planned |
@@ -91,7 +93,7 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Online compaction](docs/features/10-compaction.md) | Merge covered ranges while preserving concurrent writes and pinned snapshots. | 1.7.0 | 🟡 Experimental |
 | [Write amplification control](docs/features/29-amplification.md) | Budget maintenance traffic and report physical work per logical byte. | 1.7.0 | 🟡 Experimental |
 | [Vertical compaction](docs/features/42-vertical.md) | Resolve winners once and merge wide records one column group at a time. | 1.7.0 | 🟡 Experimental |
-| [Partition sealing](docs/features/11-seal.md) | Finalize immutable partitions with exact statistics and verified content hashes. | 1.8.0 | ⚪ Planned |
+| [Partition sealing](docs/features/11-seal.md) | Finalize immutable partitions with exact statistics and verified content hashes. | 1.8.0 | 🟡 Experimental |
 | [Lightweight projections](docs/features/35-projections.md) | Search alternative sort orders through generation-bound row references. | 1.9.0 | ⚪ Planned |
 | [Query condition cache](docs/features/37-condition-cache.md) | Reuse proven negative filter results for unchanged ranges. | 1.9.0 | ⚪ Planned |
 | [Dynamic Top-N pruning](docs/features/38-top-n.md) | Skip ranges that cannot beat the current result threshold. | 1.9.0 | ⚪ Planned |

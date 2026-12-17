@@ -51,4 +51,6 @@ Read `Partition::mutation_coverage` on a pinned interval to obtain exact physica
 
 Rust `mpblaze-base` 1.6.0 on the experimental strict local mutation profile. See the [example](../../clients/rust/examples/mutations.rs), [tests](../../tests/mutations/mod.rs) and [operating limits](../user-guide.md#correct-and-delete-records).
 
+The [1.8.0 finalizer](../stages/1.8.0.md) uses sorted raw pages and a separate manifest. See the [archive example](../../clients/rust/examples/sealing.rs) and [format tests](../../src/engine/archive.tests.rs).
+
 Verified: Rust encoder and page decoder paths | Assumptions: cooperative local access | Check before sharing: device and release qualification.
