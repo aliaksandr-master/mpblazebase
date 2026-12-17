@@ -6,11 +6,11 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.0.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.1.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
-cargo run --locked --example durable -- trades.mpart
-cargo run --locked --bin mpblaze -- check trades.mpart
+make example FILE=trades.mpart
+make check-file FILE=trades.mpart
 ```
 
 Open through `engine::Local` and `FileOptions::append_only`. Pass `Batch::durable` to `Writer::accept` for rows or `ColumnarWriter::insert_columns` for typed columns. The implementation borrows the input only for the call. Check `Writer::status` and the ticket prefix from `force_sync`. Failed publication may require reconciliation on reopen.
@@ -20,6 +20,17 @@ Open checks the file descriptor and active root. Run `mpblaze check FILE` for fu
 For bounded-memory reads of physically ordered data, call `file.prepare_ordered(&guard)?` and then `file.stream_batches(&guard, &query)?`. Keep the same guard for repeated scans. The initial proof may require one full pass. [Streaming](../../docs/features/32-batch-reader.md) can return an error after yielding batches.
 
 Use `Query::all` and retain the handle and snapshot for the full iteration. Each call to `BatchCursor::next_batch` borrows the output from the cursor. The [tests](../../tests/durable.rs) cover stable ties, nulls, numeric precision, pinned reads and reopen. See the [limits and measured profile](../../docs/stages/1.0.0.md#limits-and-failure-semantics).
+
+### Daily tables
+
+The [experimental 1.1.0 workflow](../../docs/stages/1.1.0.md) uses the source checkout. Run the [daily example](examples/daily.rs) with a new directory name.
+
+```sh
+make example-table ROOT=trades
+make route ROOT=trades NS=0
+```
+
+Generate `config::Settings::daily` from a descriptor with a timestamp key. Use `query::TableFactory` on `engine::Local` to create the table. `engine::DailyTable::load` reopens its saved configuration. `DailyTable::append` returns a separate `RouteOutcome` per UTC day. Preserve successful results when retrying other days. See the [usage guide](../../docs/user-guide.md#route-rows-by-utc-day) and [routing tests](../../tests/routing/daily.rs).
 
 ## Planned behavior
 

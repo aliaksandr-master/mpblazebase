@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.1.0](../stages/1.1.0.md) | Planned | Bind routing to immutable key fields in the table contract. |
 | [1.5.0](../stages/1.5.0.md) | Planned | Opt in to a revision field and replacement order. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Validate additive changes against the fields each reader needs. |
 
@@ -20,7 +19,7 @@ Pass the descriptor in [FileOptions](../../src/accelerators.rs) with the table I
 
 A schema assigns stable IDs, types, nullability and parameters to fields. Identity, partition routing and physical order are separate choices. A trade can use `(venue, trading_day, trade_id)` as its key when the day is part of its identity. Do not add a day to a globally unique identity merely to accelerate scans.
 
-The file contains a canonical schema descriptor. `schema_hash` covers field IDs and types. `contract_hash` covers keys, routing, ordering and version comparison. A schema change follows [configuration](12-configuration.md) and [migration](13-migration.md). Views and generated code bind to compatible versions.
+The file contains a canonical schema descriptor. `schema_hash` covers the schema name, version and ordered field descriptors. `contract_hash` covers the append-only mode, key fields and ascending sort order. The [table configuration](12-configuration.md) binds both digests to the chosen routing field in a separate `route_hash`. See [migration](13-migration.md) for planned schema changes.
 
 At creation, validate every field and comparator before publishing a root. On reopen, compare the embedded descriptor with the requested one. In the strict profile, reject a mismatch even if the caller only wants a subset. See the [compatibility rules](../compatibility.md) for older programs.
 
@@ -41,9 +40,12 @@ A Rust derive can emit a static descriptor, key comparator and borrowed column a
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Require an exact descriptor match when opening a single append-only file. |
+| [1.1.0](../stages/1.1.0.md) | Experimental | Bind the daily route to a non-nullable timestamp field in the record key. |
 
 Use `FileOptions::append_only` with nonzero schema version. Pass empty fingerprints to derive both from the canonical descriptor, or supply matching BLAKE3 digests. Null identity, duplicate fields and incompatible reopen fail. The [positional descriptor](../../src/engine/metadata/wire.rs) uses numeric type tags and field IDs. User-defined record and field names occur once in the trailing UTF-8 pool. See [validation](../../src/engine/metadata.rs).
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
+
+For a daily table, pass the stable field ID to `Settings::daily`. The logical type must be `timestamp` with the single parameter `"ns"`. Its physical row value is `Cell::I64`. A field's position in the record can differ from its ID. The [daily example](../../clients/rust/examples/daily.rs) uses a timestamp key. The [settings tests](../../src/engine/table/settings.tests.rs) also exercise a second eligible timestamp and reject a changed route with a stale fingerprint.
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.

@@ -2,12 +2,13 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.0.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
+MPBlazeBase 1.1.0 is an experimental synchronous Rust library. An application owns a file for each append-only partition. A commit adds one nonempty batch. Duplicate keys remain separate rows. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
 - [Create and open files](#create-and-open-files)
 - [Design a schema](#design-a-schema)
+- [Route rows by UTC day](#route-rows-by-utc-day)
 - [Write rows or columns](#write-rows-or-columns)
 - [Confirm a commit](#confirm-a-commit)
 - [Choose a read path](#choose-a-read-path)
@@ -54,7 +55,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. This implementation supplies `AppendOnly`, `Uncompressed` and `BatchScan`. A writable handle also supplies `ColumnarInsert` and `ForceSync`. Unsupported requirements fail explicitly.
 
-Version 1.0.0 writes [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 and 1.1.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -76,6 +77,30 @@ Set `nullable: true` for fields that accept `Cell::Null`. For raw pages use `cod
 - `key_fields` declares identity. It neither deduplicates nor orders rows. Identity fields cannot be nullable.
 - `sort_key` defines ascending lexicographic order. NULL sorts first. Equal keys retain input order, including across commits. An empty list preserves append order.
 - Use each ID at most once in each list. Floating-point fields cannot participate in either list.
+
+## Route rows by UTC day
+
+Use the [daily table example](../clients/rust/examples/daily.rs) from this checkout for the [experimental 1.1.0 workflow](stages/1.1.0.md). The single-file example above has no timestamp. For a table, include a non-nullable `timestamp` field with parameters `["ns"]` in `key_fields`. A plain `i64` field cannot act as the clock.
+
+Create a local directory under application control. Generate settings with `config::Settings::daily(root, table_id, schema, field_id)?`. With `query::TableFactory` in scope, call `Local.create(&settings)?` to persist `mpblaze.toml`. Reopen with `engine::DailyTable::load(root)?` using a `&Path`, or call `Local.open(&settings)?` to require the exact saved generation and text. Loading reads the configuration without enumerating partitions.
+
+Call `table.append(Batch::durable(rows))`. The table groups the rows by UTC day and keeps their input order within each group. Distinguish the two levels of the result.
+
+| Result | Application action |
+| --- | --- |
+| Outer `Err` | The request failed before publishing any group. Check input, limits and existing route identities. |
+| `Ok(outcomes)` | Inspect every `RouteOutcome` in date order. Save each successful ticket together with its partition ID. |
+| One outcome contains `Err` | Keep the successful groups out of the retry. For an uncertain write, [reconcile that file](#recover-after-a-failure) before resubmitting only missing rows. |
+
+For example, if the write at `-1` ns succeeds and a competing writer holds the file for `0` ns, retry only the latter group after the lock is released. Replaying the whole request would duplicate the first row.
+
+Use `partition::Router` to compute a day ID from `ns.to_le_bytes().to_vec()` for an `i64` timestamp. Use `query::Table` to open that ID with `table.open_partition(id)?`, then [read its snapshot](#choose-a-read-path). A partition opened through the table checks the day of every row and column fragment. Direct `Local.open_file` access bypasses the day and request limits. Keep direct writers under application control.
+
+### Change the request limit
+
+With `config::Control` in scope, get a copy using `table.generate()?`. Set `limits.max_rows` in its TOML and raise both `generation` and `Settings.version` to the same new value. Pass the edited copy to `table.reload(&candidate)?`. Do not edit the live file first. The [reload protocol](features/12-configuration.md#reload-safely) checks the current text of the handle under a directory lock. Serialize edits on a shared handle from generation through reload.
+
+The default limit of 1,000,000 rows applies to the whole request before splitting it. Each group must also satisfy the [file limits](#size-and-tune-a-workload). With `max_rows = 1` the two-row midnight request fails even when each day receives only one row. In-flight requests, existing partition handles and independently loaded tables retain their previous settings. Reopen them to pick up the change.
 
 ## Write rows or columns
 
@@ -203,8 +228,8 @@ A streaming error is terminal and can occur after earlier data has been consumed
 Close independent writers before running either command from the repository root.
 
 ```sh
-cargo run --locked --bin mpblaze -- inspect trades.mpart
-cargo run --locked --bin mpblaze -- check trades.mpart
+make inspect FILE=trades.mpart
+make check-file FILE=trades.mpart
 ```
 
 `inspect` reports identity, schema, generation, row count and both slots without reading pages. `check` also verifies frame hashes, page layouts, values, cumulative counts and the intact spare root against the preceding prefix. Both are read-only and preserve any uncommitted tail.
@@ -244,7 +269,7 @@ Cells equal rows times fields. For example, two fields allow at most 500,000 row
 
 Group writes to amortize both syncs. Keep columns in schema order to avoid a field lookup. For repeated scans in physical order reuse a prepared guard. The default scan can need additional memory for arrays, decoded values and sorting. Streaming memory depends on the largest frame and conversions, not just the 1,024-row output batch.
 
-Run `cargo run --locked --profile dist --example measure` from the repository on a supported local temporary filesystem. Compare like-for-like row counts, order, sync policy and cache conditions. See the [measured workloads](stages/1.0.0.md#paired-performance-measurements).
+Run `make bench` from the repository on a supported local temporary filesystem. Compare like-for-like row counts, order, sync policy and cache conditions. See the [measured workloads](stages/1.0.0.md#paired-performance-measurements).
 
 ## Troubleshooting
 
@@ -253,14 +278,14 @@ Run `cargo run --locked --profile dist --example measure` from the repository on
 | `InvalidSchema` | Check duplicate IDs or names, nonzero version and key restrictions. |
 | `ContractMismatch` | Compare table, partition, schema and fingerprints. On insert check types, lengths, offsets, masks and budgets. During order preparation use the default scan for unsorted data. |
 | `Unsupported` | Check file revision, required features, writable filesystem, type parameters, ascending sort direction, access mode, query shape and stream preparation. |
-| `Conflict` | Release a competing lock or verify the ticket belongs to the committed prefix. |
+| `Conflict` | Release a competing lock or verify the ticket belongs to the committed prefix. For a stale reload, load the saved settings and reapply the intended change. |
 | `InvalidSnapshot` | Obtain the guard from the same open handle. |
-| `Backpressure` | Check remaining partition capacity and available memory. |
+| `Backpressure` | Check the whole request against `limits.max_rows`, then check remaining partition capacity and available memory. |
 | `OutOfSpace` or `Io` | Check the underlying error, path, permissions and free space. Reconcile any uncertain write. |
 | `StaleOwner` | A shut-down writer cannot admit another batch. Drop it and reopen deliberately. |
 | `UnknownOutcome` | Follow [recovery](#recover-after-a-failure) before replaying. |
 | `Corrupt` or an incomplete root pair | Preserve the file and run the [diagnostic commands](#inspect-and-check). Never assume a successful open verified the body. |
 
-For executable edge cases see [durability tests](../tests/durable.rs), [CLI tests](../tests/cli.rs) and [simulated I/O failures](../src/engine/disk/tests.rs). The [roadmap](../README.md) distinguishes the experimental Rust implementation from future features and language adapters.
+For executable edge cases see [durability tests](../tests/durable.rs), [CLI tests](../tests/cli.rs) and [simulated I/O failures](../src/engine/disk.tests.rs). The [roadmap](../README.md) distinguishes the experimental Rust implementation from future features and language adapters.
 
 Verified: [Rust example](../clients/rust/examples/durable.rs) and [local verification](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access and honored storage barriers | Check before sharing: target hardware.

@@ -6,12 +6,14 @@ This repository owns the core, client packages and shared conformance cases. The
 
 | Client | Implementation home | First planned workflow | Status |
 | --- | --- | --- | --- |
-| [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Durable storage](../docs/stages/1.0.0.md) | Experimental |
+| [Rust](rust/README.md) | Root Cargo package and [src](../src/lib.rs) | [Table routing](../docs/stages/1.1.0.md) | Experimental |
 | [Python](python/README.md) | `clients/python/` | [Python release](../docs/stages/1.17.0.md) | Planned |
 | [Node.js](nodejs/README.md) | `clients/nodejs/` | [Node.js release](../docs/stages/1.18.0.md) | Planned |
 | Additional languages | `clients/<language>/` | First adapter release with conformance evidence | Planned |
 
 A new client owns its adapter, manifest, packaging, examples, tests and release notes in its directory. Rust remains the native library at the repository root. Do not create a second Rust implementation. Each adapter advertises its package version, core version, supported operations and file profiles. Use a shared Rust engine and versioned function registry. Optional bindings must never add a language toolchain requirement to a core build.
+
+The [1.1.0 table workflow](../docs/stages/1.1.0.md) is experimental in Rust. The [daily example](rust/examples/daily.rs) spans UTC midnight. Its [routing tests](../tests/routing/daily.rs) verify one outcome per partition and compare reads through both APIs. The result of each partition must remain visible to callers of any future adapter.
 
 ## Shared acceptance scenario
 

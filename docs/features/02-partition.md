@@ -6,23 +6,12 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.1.0](../stages/1.1.0.md) | Planned | Route each key to a single file under a table root. |
 | [1.4.0](../stages/1.4.0.md) | Planned | Admit independent batches concurrently across partitions. |
 | [1.8.0](../stages/1.8.0.md) | Planned | Reject late writes to a sealed route. |
 
-### Choose the partition before admitting a batch
-
-Set the table root to `trades` and partition by immutable UTC trading day. Call `Router::partition` for the key, then `Router::file` for the resulting ID. With `{year}/{month}/{day}.mpart`, venues X and Y on 2026-01-02 both select `trades/2026/01/02.mpart`. A row from the next day selects `trades/2026/01/03.mpart`.
-
-Each partition occupies one self-contained `.mpart` file. A stable routing rule selects that file for every key. Atomicity is scoped to one partition. A batch spanning partitions returns a separate result for each one.
-
-On a new route, `Table::create_partition` exclusively creates the file for the key. An existing file must be opened separately and its identity verified. Concurrent creators cannot truncate a winner.
+### Concurrent and sealed partitions
 
 Group writes by route and track each result independently. If January 2 is sealed and January 3 is open, report the rejected January 2 batch separately. Never replay a successful append to January 3 merely because the other batch failed.
-
-### Validate paths and ownership
-
-Resolve a table root and a relative template such as `{year}/{month}/{day}.mpart` against canonical UTC calendar components. Bind time unit, timezone, escaping and case rules at table creation. Reject traversal, absolute substitutions, platform aliases and duplicate paths. Verify embedded table UUID and partition identity before use. A mutable timestamp cannot drive routing unless changing it is modeled as an explicit move.
 
 The physical sort key can start with venue and time while the version index uses identity. If the sort key can change, maintain both old and new locations until resolution. Prefer immutable sort components for efficient range scans.
 
@@ -36,6 +25,28 @@ The lifecycle is OPEN, SEALING, then SEALED. An open partition accepts writes an
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.1.0](../stages/1.1.0.md) | Experimental | Resolve one file per UTC day and report an independent outcome per day. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+### Choose the partition before admitting a batch
+
+The [daily example](../../clients/rust/examples/daily.rs) creates a [`DailyTable`](../../src/engine/table.rs) from a [timestamp key](01-schema.md#implemented-behavior). `Router::partition` takes exactly eight bytes, the signed Unix timestamp in nanoseconds in little-endian order. Supply only the clock value even for a composite record key. The partition ID is the numeric UTC date `YYYYMMDD`. `Router::file` validates the calendar date and returns a relative path. For example, `-1` ns selects `19691231` and `1969/12/31.mpart`. The supported days span 1677-09-21 through 2262-04-11.
+
+`Table::create_partition` creates a new file exclusively for a key. `Table::open_partition` opens an existing file by ID. Both return a handle that enforces the selected day on row and column writes. `sealed_partition` returns `Unsupported`. The table computes paths on demand without discovering files or checking historical row timestamps.
+
+### Submit more than one day
+
+`DailyTable::append` uses one [configuration generation](12-configuration.md#reload-safely) for the request. It groups rows by UTC day, validates each group and probes existing paths before writing. Invalid rows and detected identity collisions reject the request. A competing writer or a failure to create one date directory can fail just that route. The writer attempts each group once, in chronological order, preserving input order within a day.
+
+An outer success contains one `RouteOutcome` per day. Check every `result`. A ticket identifies a commit only within its partition. There is no cross-file transaction or automatic replay. Retain successes and [reconcile uncertain outcomes](../user-guide.md#recover-after-a-failure) before retrying. The [daily routing tests](../../tests/routing/daily.rs) exercise midnight, leap days, competing creators, partial failures and reopen through both APIs.
+
+### Validate paths and ownership
+
+The lower-level Rust [`TableRoot`](../../src/engine/disk/local/root.rs) implements [`FileFactory`](../../src/engine.rs) for explicit paths in the form `YYYY/MM/DD.mpart`. Use a directory tree under application control. Prevent external changes to links, mount points and directory names. Pin an existing directory with trusted ancestors using `TableRoot::open`. Call `create_file` with a relative path and append-only options. Drop the writer before reopening through the same root or through `Local` with the full path.
+
+Creation publishes a fully initialized file using an exclusive rename. A crash before publication may leave an unreferenced staging file. The file layer checks the path shape, opens each child relative to its parent descriptor and rejects symlinks and multiply linked files. It checks the table ID, partition ID and schema on reopen. The caller still supplies the calendar date and matching partition ID. The [integration tests](../../tests/routing/mod.rs) cover races, independently writable files, directory renames and rejected paths.
+
+Direct 1.0.0 file access and explicit `TableRoot` paths bypass the table's day and request limits. Check existing data before adopting a file. Its descriptor alone cannot establish that every row belongs to the expected day.
+
+Verified: routing tests on macOS APFS | Assumptions: trusted root ancestors | Check before sharing: Linux qualification.

@@ -6,66 +6,65 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.1.0](../stages/1.1.0.md) | Planned | Generate and validate table settings independently of single-file access. |
-| [1.4.0](../stages/1.4.0.md) | Planned | Configure admission limits and sync scheduling. |
+| [1.4.0](../stages/1.4.0.md) | Planned | Configure queue limits and sync scheduling. |
 | [1.5.0](../stages/1.5.0.md) | Planned | Declare replacement semantics explicitly for new contracts. |
 | [1.7.0](../stages/1.7.0.md) | Planned | Choose automatic or manual compaction. |
 | [1.11.0](../stages/1.11.0.md) | Planned | Load versioned view definitions. |
 | [1.15.0](../stages/1.15.0.md) | Planned | Coordinate contract changes with schema migration. |
 | [1.16.0](../stages/1.16.0.md) | Planned | Enable qualified multi-process ownership explicitly. |
 
-### Create a table description
-
-The planned `mpblaze.toml` separates the persistent table contract, operational settings and versioned views. The canonical schema is embedded in each file. Views and operational settings require their own backup. Editing text cannot silently redefine identity or version semantics.
-
-Start with a validated Rust descriptor. Call `config::Control::generate`, choose the table root, persist the complete settings atomically and pass them to `TableFactory`. The following draft uses append-only semantics. The `revision` column is ordinary data until replacement is explicitly enabled.
-
-```toml
-# Draft illustration, not a supported API
-[table]
-name = "trades"
-partition_field = "trading_day"
-path = "{year}/{month}/{day}.mpart"
-sort = ["venue", "timestamp", "trade_id"]
-key = ["venue", "trading_day", "trade_id"]
-
-[storage]
-access = "auto"
-multi_process = false
-durability = "strict"
-
-[schema]
-fields = [
-  { id = 1, name = "venue", type = "utf8" },
-  { id = 2, name = "trading_day", type = "date" },
-  { id = 3, name = "trade_id", type = "u64" },
-  { id = 4, name = "timestamp", type = "timestamp_ns" },
-  { id = 5, name = "revision", type = "u64" },
-  { id = 6, name = "price", type = "decimal(20,8)" },
-  { id = 7, name = "volume", type = "u64" },
-]
-```
-
-Given venue X, trading day 2026-01-02 and trade ID 42, opening this table selects `2026/01/02.mpart` under the root. When compaction becomes available, a `[compaction]` section can set `mode = "auto"` independently of the schema.
-
-### Reload safely
-
-Opening checks table and partition identity, schema and contract hashes. Unknown mandatory features fail explicitly. See [migration](13-migration.md) and [views](15-views.md).
-
-Increase `Settings::version` for a new configuration and call `reload`. Validate the complete candidate before swapping bindings between queries. An active scan keeps the previous plan. Reject malformed input without replacing the last valid settings. Inspection can reconstruct physical descriptors from file headers. Keep a separate backup of policies and views.
-
-### Forward-compatible settings
-
-Keep advisory settings inside a dedicated namespace such as `[hints]`. A reader that lacks the requested prefetch optimization may select a slower equivalent path and list the ignored property. Reject unknown keys in required sections and unsupported changes to schema, identity, version order, durability or ownership. Preserve unrecognized optional fields when regenerating TOML. See [profile negotiation](../compatibility.md).
-
-## Acceptance checks
-
-- Generate, parse and regenerate a descriptor. Compare field IDs, parameters, hashes and the route for the example key.
-- Reload a changed queue limit on a supporting engine. Verify the new policy and unchanged storage identity.
-- Reload truncated TOML and then change the key. Both fail, and the previous configuration still serves queries.
+Versioned [views](15-views.md), [schema migration](13-migration.md) and compaction policies are future extensions. The current reader rejects their sections as unknown requirements.
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.1.0](../stages/1.1.0.md) | Experimental | Generate a daily table contract, preserve optional hints and reload the request limit. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+### Create a table description
+
+Run `make example-table ROOT=trades` with a new directory name to inspect a complete `trades/mpblaze.toml`. The [Rust example](../../clients/rust/examples/daily.rs) calls `Settings::daily(root, table_id, schema, field_id)`. This validates the [file descriptor](01-schema.md#implemented-behavior), computes its fingerprints and generates TOML in memory. `Local.create(&settings)` requires an existing root and publishes the configuration exclusively. The root path stays outside the TOML.
+
+The [settings implementation](../../src/engine/table/settings.rs) accepts one fixed profile. The persisted file is UTF-8 and limited to 4 MiB. Keep a backup of this file along with the partitions.
+
+| Location | Required settings |
+| --- | --- |
+| Top level | `generation` starts at 1. Its value must equal `Settings.version`. |
+| `[table]` | `id` is the 16-byte table ID in 32 lowercase hexadecimal digits. `partition_field` is a numeric key field ID. `path` is `"{year}/{month}/{day}.mpart"`, `timezone` is `"UTC"` and `unit` is `"ns"`. `route_hash` binds this daily rule to the table and schema. |
+| `[storage]` | `profile = "local"`, `access = "positioned"`, `mode = "append-only"`, `compression = "raw"`, `durability = "strict"` and `multi_process = false`. |
+| `[schema]` | `name`, `version`, `schema_hash`, `contract_hash`, `key_fields` and `sort_ascending`. Both ID lists are ordered. |
+| `[[schema.fields]]` | Each field supplies `id`, `name`, `type`, `parameters`, `codecs` and `nullable` in descriptor order. The clock uses `type = "timestamp"`, `parameters = ["ns"]` and `nullable = false`. |
+| `[limits]` | `max_rows` ranges from 1 through 1,000,000 and defaults to 1,000,000 in generated settings. |
+
+The schema version and configuration generation are separate positive TOML integers up to `i64::MAX`. The [file fingerprints](../../src/engine/metadata/wire.rs) cover the canonical descriptor and key order. The route fingerprint is the hexadecimal BLAKE3 digest of the bytes `MPB2/daily/UTC/ns`, the raw table ID, the little-endian 32-bit field ID and the two binary digests in schema then contract order. It detects inconsistent edits, including switching between two eligible timestamps. Anyone able to replace the entire file can also recompute these hashes. Protect the directory from external changes.
+
+### Reload safely
+
+`DailyTable::load(root)` validates the saved configuration without visiting partition files. Use `Local.open(&settings)` when both generation and source text must match a caller's copy. The table verifies individual file identities when accessing [a route](02-partition.md#implemented-behavior).
+
+Start with `table.generate()?` to copy the active settings. Change `max_rows` or advisory hints in that copy. For example, to admit one row per request after generation 1, set `max_rows = 1` and `generation = 2` in the TOML and set `candidate.version = 2`. Call `table.reload(&candidate)?`. A two-row request now exceeds the limit even when each row routes to a different day. Per-file cell, byte and capacity limits still apply.
+
+The [table](../../src/engine/table.rs) validates the candidate and requires the same root, table ID, routing field and schema. The generation must increase. Under a directory lock, [configuration storage](../../src/engine/disk/local/root/settings.rs) compares the saved text byte for byte with the previous source, including comments. A stale handle, a busy directory lock or a non-increasing generation returns `Conflict`. Serialize the entire generate, edit and reload sequence on a shared handle. A higher generation derived from an older copy can overwrite intermediate edits on that same handle. Do not edit the live file before calling `reload`.
+
+Publication syncs the staged file, renames it and syncs the directory before switching the active settings. Validation failures preserve the previous configuration. If the final directory sync fails after rename, `UnknownOutcome` means the new text may already be visible. Reopen and reconcile the saved configuration before retrying.
+
+Requests in progress, existing partition handles and independently loaded table handles retain their prior settings. A pinned scan continues on its original snapshot. New requests and partition handles on the updated table use the new limit.
+
+### Forward-compatible settings
+
+Optional hints belong under `[hints]`. For example, add this section to the candidate.
+
+```toml
+[hints]
+cache_pages = 9
+```
+
+The table preserves the original text and reports ignored names through [route diagnostics](19-maintenance.md#inspect-a-route). Unknown required keys, malformed TOML and unsupported storage choices fail before publication.
+
+## Acceptance checks
+
+- [Settings tests](../../src/engine/table/settings.tests.rs) regenerate a descriptor and exercise invalid key types, fingerprints, limits and unknown required keys.
+- [Storage tests](../../src/engine/disk/local/root/settings.tests.rs) exercise exclusive publication, stale text, concurrent reloads, file sizes and aliases.
+- [Routing tests](../../tests/routing/daily.rs) check rejected reloads, a changed limit, a pinned scan, ignored hints and restart.
+
+Verified: Rust settings and routing tests on macOS APFS | Assumptions: cooperative local access | Check before sharing: Linux qualification.

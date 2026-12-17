@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.0.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.1.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -12,12 +12,12 @@ Use a new file name for each example. Creation never replaces an existing file. 
 
 ## Try the repository example
 
-From the repository root, run these commands in order.
+With GNU Make and the [local build prerequisites](development.md#local-tools), run these commands from the repository root in order.
 
 ```sh
-cargo run --locked --example durable -- trades.mpart
-cargo run --locked --bin mpblaze -- inspect trades.mpart
-cargo run --locked --bin mpblaze -- check trades.mpart
+make example FILE=trades.mpart
+make inspect FILE=trades.mpart
+make check-file FILE=trades.mpart
 ```
 
 The [example](../clients/rust/examples/durable.rs) first commits two rows with ID 7. It streams that snapshot, then writes two columns containing IDs 9 and 3. The first snapshot still sees two rows. After reopening, the program prints four rows sorted by trade ID.
@@ -28,12 +28,30 @@ The [example](../clients/rust/examples/durable.rs) first commits two rows with I
 
 Both commands report partition 7, generation 2 and four rows. `inspect` reads metadata. `check` also reads and verifies the committed data. For this fresh example both should exit successfully. Keep the file if you want to explore it. To repeat the example, use a fresh name in all three commands.
 
+## Try a daily table
+
+The [experimental 1.1.0 example](../clients/rust/examples/daily.rs) uses the source checkout. Choose a directory name that does not exist. The example creates the directory, writes `mpblaze.toml` and submits rows one nanosecond apart across UTC midnight.
+
+```sh
+make example-table ROOT=trades
+make route ROOT=trades NS=-1
+make route ROOT=trades NS=0
+make check-file FILE=trades/1970/01/01.mpart
+```
+
+| Unix nanoseconds | Partition ID | Path under `trades` |
+| --- | --- | --- |
+| `-1` | `19691231` | `1969/12/31.mpart` |
+| `0` | `19700101` | `1970/01/01.mpart` |
+
+`route` reads the saved settings and computes a path even if the file is absent. `check-file` verifies the file itself. Each day commits independently. See [handling partial success](user-guide.md#route-rows-by-utc-day) and [platform limits](stages/1.1.0.md#compatibility-and-limits).
+
 ## Use the library in your own application
 
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.0.0"
+mpblaze-base = "=1.1.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
