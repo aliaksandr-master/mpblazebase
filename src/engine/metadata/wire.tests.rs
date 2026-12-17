@@ -5,6 +5,73 @@ use crate::{
 };
 
 #[test]
+fn dictionary_keeps_the_versioned_profile_and_candidate_order() -> Result<()> {
+    let mut schema = trades::options().schema;
+    schema.fields[0].codecs = ["lz4", "delta-lz4", "sparse", "dictionary"]
+        .map(String::from)
+        .to_vec();
+    schema.fields[1].data_type.name = "u64".into();
+    schema.revision_field = Some(2);
+    let mut opts = crate::accelerators::FileOptions::versioned([5; 16], 1, schema);
+    opts.enable_page_codecs()?;
+    let header = Header::requested(&opts)?;
+    let bytes = header.encode()?;
+    assert_eq!(bytes[143], 30);
+    assert_eq!(Header::decode(&bytes, false)?, header);
+    assert_eq!(
+        opts.profile.required_readers,
+        [
+            super::super::GROUPED_PAGES,
+            super::super::DICTIONARY_PAGES,
+            super::super::VERSIONED,
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn dictionary_profile_rejects_missing_layout_and_missing_requirements() -> Result<()> {
+    let mut opts = trades::options();
+    opts.schema.fields[0].codecs = vec!["dictionary".into()];
+    assert!(matches!(Header::requested(&opts), Err(Error::Unsupported)));
+    opts.enable_page_codecs()?;
+    opts.enable_page_codecs()?;
+    let expected = [
+        super::super::GROUPED_PAGES,
+        FeatureRequirement {
+            id: 0x4d50_4431,
+            version: 1,
+        },
+    ];
+    assert_eq!(opts.profile.required_readers, expected);
+    assert_eq!(opts.profile.required_writers, expected);
+    let header = Header::requested(&opts)?;
+    let mut bytes = header.encode()?;
+    assert_eq!(bytes[98], 0x21);
+    assert_eq!(bytes[139], 16);
+    assert_eq!(Header::decode(&bytes, false)?, header);
+    assert!(header.diagnostics(0, 0, "OPEN")[1].message.contains("MPD1"));
+    bytes[98] = 1;
+    assert!(matches!(
+        Header::decode(&bytes, true),
+        Err(Error::Unsupported)
+    ));
+    for writer in [true, false] {
+        let mut invalid = Header::requested(&opts)?;
+        if writer {
+            invalid.profile.required_writers.pop();
+        } else {
+            invalid.profile.required_readers.pop();
+        }
+        assert!(matches!(
+            Header::decode(&invalid.encode()?, true),
+            Err(Error::Unsupported)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn codec_flags_are_canonical_and_part_of_the_schema_fingerprint() -> Result<()> {
     let raw = Header::requested(&trades::options())?;
     let mut hashes = std::collections::HashSet::new();
@@ -57,6 +124,8 @@ fn invalid_codec_lists_and_types_do_not_change_options() {
         ("u64", &["sparse", "lz4"][..]),
         ("u64", &["delta-lz4", "lz4"][..]),
         ("u64", &["lz4", "zstd"][..]),
+        ("i64", &["dictionary"][..]),
+        ("u64", &["dictionary", "sparse"][..]),
         ("i32", &["delta-lz4"][..]),
         ("binary", &["lz4"][..]),
         ("utf8", &["sparse"][..]),

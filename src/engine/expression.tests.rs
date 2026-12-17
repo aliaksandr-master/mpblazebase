@@ -177,6 +177,37 @@ fn malformed_keys_and_unsupported_types_fail_before_comparison() -> Result<()> {
 }
 
 #[test]
+fn fast_filters_use_schema_positions_and_only_single_typed_terms() -> Result<()> {
+    let schema = trades::options().schema;
+    let price = || comparison("gt", 2, "i64", &i64::MIN.to_le_bytes());
+    let venue = || comparison("eq", 1, "u64", &u64::MAX.to_le_bytes());
+    assert!(matches!(
+        Predicate::bind(&schema, &price())?.fast_filter(),
+        Some(FastFilter::Greater {
+            field: 1,
+            threshold: i64::MIN
+        })
+    ));
+    assert!(matches!(
+        Predicate::bind(&schema, &venue())?.fast_filter(),
+        Some(FastFilter::Equal {
+            field: 0,
+            literal: u64::MAX
+        })
+    ));
+    for expr in [
+        comparison("eq", 2, "i64", &[0; 8]),
+        comparison("gt", 1, "u64", &[0; 8]),
+        comparison("ge", 2, "i64", &[0; 8]),
+        call("and", vec![price(), price()]),
+        call("and", vec![venue(), price()]),
+    ] {
+        assert!(Predicate::bind(&schema, &expr)?.fast_filter().is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn comparison_truth_tables_exclude_nulls() -> Result<()> {
     let mut schema = trades::options().schema;
     schema.fields[1].nullable = true;

@@ -17,6 +17,8 @@ use std::{borrow::Cow, collections::HashSet};
 
 #[path = "full.rs"]
 mod full;
+#[path = "parallel.rs"]
+mod parallel;
 
 #[derive(Default)]
 struct Used {
@@ -338,6 +340,7 @@ impl Partition {
             });
         }
         Ok(Cursor {
+            execution: None,
             schema: Cow::Owned(projected),
             data: Collected::General(result.rows.into_iter()),
             buffer: None,

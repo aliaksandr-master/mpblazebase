@@ -13,6 +13,7 @@ mod coverage;
 mod data;
 mod delta;
 mod disk;
+mod execution;
 mod expression;
 mod index;
 mod journal;
@@ -20,12 +21,14 @@ mod maintenance;
 mod metadata;
 mod ordered;
 mod pack;
+mod pipeline;
 mod projection;
 mod ranking;
 mod scan;
 mod seal;
 mod streaming;
 mod table;
+mod vector;
 use data::pages::grouped;
 
 pub use buffered::{Buffered, ControlSocket, QueueMetrics, QueueOptions};
@@ -33,10 +36,12 @@ pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use maintenance::{CompactionOptions, CompactionReport};
+pub use pipeline::ScanMetrics;
 pub use scan::{Cursor, Guard, Rows};
 pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;
 pub use table::{ArchiveTable, DailyTable, RouteOutcome};
+pub use vector::PriceFilter;
 
 use crate::{
     Error, Result, Ticket,
@@ -210,7 +215,7 @@ fn verify(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<(Usage, Op
             usage,
             Some(Diagnostic {
                 component: "pages".into(),
-                message: stats.report(),
+                message: stats.report(&header.schema),
             }),
         ));
     }
@@ -544,6 +549,17 @@ impl Capabilities for Partition {
             Capability::ConditionCache,
             Capability::TopN,
         ];
+        if execution::fixed(self.schema()) {
+            supported.extend([Capability::ParallelScan, Capability::Prefetch]);
+            if self
+                .schema()
+                .fields
+                .iter()
+                .any(|field| field.codecs.iter().any(|codec| codec == "dictionary"))
+            {
+                supported.push(Capability::CompressedExecution);
+            }
+        }
         if !self.schema().key_fields.is_empty() {
             supported.extend([Capability::PointGet, Capability::MultiGet]);
         }

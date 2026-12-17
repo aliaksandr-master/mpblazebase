@@ -23,7 +23,7 @@ use std::{
 mod barriers;
 
 pub(super) struct Catalog {
-    pages: Vec<PageOffset>,
+    pub(super) pages: Vec<PageOffset>,
     starts: Vec<(usize, u64)>,
     operations: Vec<u32>,
     origins: Vec<(u64, u32)>,
@@ -207,7 +207,7 @@ impl Catalog {
         Ok(first)
     }
 
-    fn group(&self, row: usize) -> usize {
+    pub(super) fn group(&self, row: usize) -> usize {
         let width = self.columns.len();
         let mut lo = 0;
         let mut hi = self.pages.len() / width;

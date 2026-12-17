@@ -1,5 +1,60 @@
 use super::*;
 
+#[test]
+fn dictionary_caps_entries_and_never_expands_a_page() -> Result<()> {
+    let names = ["dictionary".into()];
+    for (rows, distinct, expected) in [
+        (1_usize, 1, 0),
+        (6, 5, 0),
+        (8, 0, 0),
+        (512, 256, 4),
+        (512, 257, 0),
+    ] {
+        let mut plain = vec![if distinct == 0 { 0 } else { 0xff }; rows.div_ceil(8)];
+        for i in 0..rows {
+            plain.extend_from_slice(&((i as u64) % distinct.max(1)).to_le_bytes());
+        }
+        let (tag, stored) = encode(Kind::U64, rows, &plain, &names)?;
+        assert_eq!(tag, expected);
+        assert_eq!(
+            decode(Kind::U64, rows, tag, &stored, plain.len(), &names)?.as_ref(),
+            plain
+        );
+        if tag == 4 {
+            assert_eq!(&stored[64..66], &[0, 1]);
+            assert_eq!(stored.last(), Some(&255));
+            for end in 0..stored.len() {
+                assert!(matches!(
+                    decode(Kind::U64, rows, tag, &stored[..end], plain.len(), &names),
+                    Err(Error::Corrupt)
+                ));
+            }
+        }
+    }
+    let mut equal_size = vec![0x3f, 5, 0];
+    for i in 0..5_u64 {
+        equal_size.extend_from_slice(&i.to_le_bytes());
+    }
+    equal_size.extend_from_slice(&[0, 1, 2, 3, 4, 0]);
+    assert!(matches!(
+        decode(Kind::U64, 6, 4, &equal_size, 49, &names),
+        Err(Error::Corrupt)
+    ));
+    let mut zeros = vec![0; 65];
+    zeros[0] = 255;
+    assert_eq!(
+        encode(
+            Kind::U64,
+            8,
+            &zeros,
+            &["sparse".into(), "dictionary".into()]
+        )?
+        .0,
+        3
+    );
+    Ok(())
+}
+
 fn series(rows: usize) -> Vec<u8> {
     let mut plain = vec![0xff; rows.div_ceil(8)];
     for i in 0..rows {

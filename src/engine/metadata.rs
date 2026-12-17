@@ -21,6 +21,12 @@ const GROUPED_PAGES: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_4732,
     version: 1,
 };
+const DICTIONARY_PAGES: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_4431,
+    version: 1,
+};
+// Keep MPG2 bit 0 and require bit 5 before older readers parse column flags.
+const DICTIONARY_LAYOUT: u16 = 1 | (1 << 5);
 const JOURNAL: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_5131,
     version: 1,
@@ -51,6 +57,23 @@ pub(super) fn grouped(schema: &Record) -> bool {
     schema.fields.iter().any(|field| {
         !field.codecs.is_empty() && !matches!(&field.codecs[..], [codec] if codec == "raw")
     })
+}
+
+pub(super) fn dictionary(schema: &Record) -> bool {
+    schema.fields.iter().any(|field| {
+        field
+            .codecs
+            .iter()
+            .any(|codec| codec == data::DICTIONARY_NAME)
+    })
+}
+
+fn page_features(schema: &Record) -> &'static [FeatureRequirement] {
+    if dictionary(schema) {
+        &[GROUPED_PAGES, DICTIONARY_PAGES]
+    } else {
+        &[GROUPED_PAGES]
+    }
 }
 
 impl FileOptions {
@@ -140,8 +163,9 @@ impl FileOptions {
     /// pages fall back to raw bytes. Existing files are never upgraded.
     ///
     /// For fixed-width fields, list a nonempty subset of `lz4`, `delta-lz4`,
-    /// `sparse` in that order. Only `i64`, `u64` and nanosecond timestamps
-    /// support `delta-lz4`. Leave other lists empty or use just `raw`.
+    /// `sparse`, `dictionary` in that order. Only `i64`, `u64` and nanosecond
+    /// timestamps support `delta-lz4`. Only `u64` supports `dictionary`, which
+    /// also requires MPD1 v1. Leave other lists empty or use just `raw`.
     ///
     /// # Errors
     /// Rejects incompatible profiles and invalid schemas, including schemas
@@ -149,12 +173,15 @@ impl FileOptions {
     pub fn enable_page_codecs(&mut self) -> Result<()> {
         let mut profile = self.profile.clone();
         for required in [&mut profile.required_readers, &mut profile.required_writers] {
-            if !required.contains(&GROUPED_PAGES) {
+            for feature in page_features(&self.schema) {
+                if required.contains(feature) {
+                    continue;
+                }
                 let position = required
                     .iter()
                     .position(|f| f == &VERSIONED)
                     .unwrap_or(required.len());
-                required.insert(position, GROUPED_PAGES);
+                required.insert(position, feature.clone());
             }
         }
         self.profile = Header::from_options(self, profile, &Compression::SchemaCodecs)?.profile;
@@ -213,6 +240,9 @@ impl Header {
     }
 
     fn layout(&self) -> u16 {
+        if dictionary(&self.schema) {
+            return DICTIONARY_LAYOUT;
+        }
         u16::from(grouped(&self.schema))
             | (u16::from(self.journal()) << 1)
             | (u16::from(self.mutations()) << 2)
@@ -286,7 +316,7 @@ impl Header {
 
     fn validate(&mut self, read_only: bool, persisted: bool) -> Result<()> {
         let layout: &[FeatureRequirement] = if grouped(&self.schema) {
-            &[GROUPED_PAGES]
+            page_features(&self.schema)
         } else if persisted && self.journal() {
             &[JOURNAL]
         } else {
@@ -376,6 +406,8 @@ impl Header {
                     "Positioned (local MPC1 compaction, raw pages), read-only".into()
                 } else if self.mutations() {
                     "Positioned (local MPM1 mutations, raw pages), read-only".into()
+                } else if dictionary(&self.schema) {
+                    "Positioned (local MPG2 grouped pages, MPD1 dictionary v1), read-only".into()
                 } else if grouped(&self.schema) {
                     "Positioned (local MPG2 grouped pages, SchemaCodecs v1), read-only".into()
                 } else {

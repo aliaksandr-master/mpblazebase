@@ -80,6 +80,10 @@ pub(in crate::engine) fn page_bytes<'a>(
     payload.get(start..end).ok_or(Error::Corrupt)
 }
 
+pub(super) fn legacy(page: &PageOffset) -> bool {
+    page.block.checksum.len() == 4 + blake3::OUT_LEN
+}
+
 pub(in crate::engine) fn gather(
     field: &Field,
     page: &PageOffset,
@@ -93,7 +97,7 @@ pub(in crate::engine) fn gather(
     let rows = page.rows.get() as usize;
     let kind = Kind::parse(field)?;
     let decoded;
-    let bytes = if page.block.checksum.len() == 4 + blake3::OUT_LEN {
+    let bytes = if legacy(page) {
         let (columns, digest) = page
             .block
             .checksum

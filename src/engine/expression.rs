@@ -182,6 +182,7 @@ pub(super) fn decode_key(schema: &Record, bytes: &[u8]) -> Result<Row> {
     KeyDecoder::new(schema)?.decode(bytes)
 }
 
+#[derive(Clone)]
 struct Comparison {
     slot: usize,
     test: Operator,
@@ -255,6 +256,13 @@ fn visit(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FastFilter {
+    Greater { field: usize, threshold: i64 },
+    Equal { field: usize, literal: u64 },
+}
+
+#[derive(Clone)]
 pub(super) struct Predicate {
     fields: Vec<usize>,
     comparisons: Vec<Comparison>,
@@ -313,6 +321,24 @@ impl Predicate {
 
     pub(super) fn fields(&self) -> &[usize] {
         &self.fields
+    }
+
+    pub(super) fn fast_filter(&self) -> Option<FastFilter> {
+        let [term] = self.comparisons.as_slice() else {
+            return None;
+        };
+        let field = self.fields[term.slot];
+        match (term.test, &term.literal) {
+            (Operator::Gt, Cell::I64(threshold)) => Some(FastFilter::Greater {
+                field,
+                threshold: *threshold,
+            }),
+            (Operator::Eq, Cell::U64(literal)) => Some(FastFilter::Equal {
+                field,
+                literal: *literal,
+            }),
+            _ => None,
+        }
     }
 
     /// Conjunctions are already flattened. Resolve each slot back to its

@@ -15,10 +15,13 @@ pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
 pub(super) const LZ4: u8 = 1;
 pub(super) const DELTA_LZ4: u8 = 2;
 pub(super) const SPARSE: u8 = 3;
-pub(super) const PAGE_CODECS: [(&str, u8); 3] = [
+pub(super) const DICTIONARY: u8 = 4;
+pub(super) const DICTIONARY_NAME: &str = "dictionary";
+pub(super) const PAGE_CODECS: [(&str, u8); 4] = [
     ("lz4", 1 << LZ4),
     ("delta-lz4", 1 << DELTA_LZ4),
     ("sparse", 1 << SPARSE),
+    (DICTIONARY_NAME, 1 << DICTIONARY),
 ];
 
 /// One value per field, in descriptor order.
@@ -215,6 +218,7 @@ pub(super) fn codec_flags(kind: Kind, codecs: &[String]) -> Result<u8> {
     }
     if remaining.next().is_some()
         || (flags & (1 << DELTA_LZ4) != 0 && !matches!(kind, Kind::I64 | Kind::U64))
+        || (flags & (1 << DICTIONARY) != 0 && kind != Kind::U64)
     {
         return Err(Error::Unsupported);
     }

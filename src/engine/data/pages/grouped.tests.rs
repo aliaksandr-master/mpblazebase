@@ -1,3 +1,6 @@
+#[path = "grouped/dictionary.tests.rs"]
+mod dictionary_tests;
+
 use super::*;
 use crate::{
     accelerators::LayoutHint,

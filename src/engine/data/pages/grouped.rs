@@ -44,7 +44,7 @@ fn digest(head: &Head, entry: &Entry, bytes: &[u8]) -> [u8; 32] {
 }
 
 impl Entry {
-    fn open<'a>(&self, head: &Head, field: &Field, bytes: &'a [u8]) -> Result<Cow<'a, [u8]>> {
+    fn verify(&self, head: &Head, field: &Field, bytes: &[u8]) -> Result<Kind> {
         let kind = Kind::parse(field)?;
         if self.field.get() != field.id
             || self.kind != kind as u8
@@ -53,8 +53,12 @@ impl Entry {
         {
             return Err(Error::Corrupt);
         }
+        Ok(kind)
+    }
+
+    fn open<'a>(&self, head: &Head, field: &Field, bytes: &'a [u8]) -> Result<Cow<'a, [u8]>> {
         codec::decode(
-            kind,
+            self.verify(head, field, bytes)?,
             self.rows.get() as usize,
             self.codec,
             bytes,
@@ -262,17 +266,52 @@ pub(super) fn describe(
 }
 
 // Only the private catalog created above can supply a cached descriptor.
+fn cached(page: &PageOffset) -> Result<(&Head, &Entry)> {
+    let (head, rest) = Head::ref_from_prefix(&page.block.checksum).map_err(|_| Error::Corrupt)?;
+    let entry = Entry::ref_from_bytes(rest).map_err(|_| Error::Corrupt)?;
+    if entry.rows.get() != page.rows.get()
+        || entry.field.get() != page.field
+        || u64::from(entry.stored.get()) != page.block.length
+    {
+        return Err(Error::Corrupt);
+    }
+    Ok((head, entry))
+}
+
 pub(super) fn selected<'a>(
     field: &Field,
     page: &PageOffset,
     bytes: &'a [u8],
 ) -> Result<Cow<'a, [u8]>> {
-    let (head, rest) = Head::ref_from_prefix(&page.block.checksum).map_err(|_| Error::Corrupt)?;
-    let entry = Entry::ref_from_bytes(rest).map_err(|_| Error::Corrupt)?;
-    if entry.rows.get() != page.rows.get() {
-        return Err(Error::Corrupt);
-    }
+    let (head, entry) = cached(page)?;
     entry.open(head, field, bytes)
+}
+
+// None delegates validation and comparison to the ordinary gather path.
+pub(in crate::engine) fn dictionary_eq(
+    field: &Field,
+    page: &PageOffset,
+    bytes: &[u8],
+    positions: &[usize],
+    literal: u64,
+) -> Result<Option<Vec<bool>>> {
+    if super::index::legacy(page) {
+        return Ok(None);
+    }
+    let (head, entry) = cached(page)?;
+    if entry.codec != crate::engine::data::DICTIONARY {
+        return Ok(None);
+    }
+    let dictionary = codec::Dictionary::read(
+        entry.verify(head, field, bytes)?,
+        page.rows.get() as usize,
+        bytes,
+        entry.decoded.get() as usize,
+        &field.codecs,
+    )?;
+    dictionary
+        .matching(field.nullable, positions, literal)
+        .map(Some)
 }
 
 #[derive(Default)]
@@ -280,7 +319,7 @@ pub(in crate::engine) struct Stats {
     groups: usize,
     smallest: usize,
     largest: usize,
-    pages: [usize; 4],
+    pages: [usize; 5],
     stored: u32,
     decoded: u32,
 }
@@ -314,15 +353,20 @@ impl Stats {
         Ok(dir.head.rows.get() as usize)
     }
 
-    pub(in crate::engine) fn report(&self) -> String {
-        let [raw, lz4, delta, sparse] = self.pages;
+    pub(in crate::engine) fn report(&self, schema: &Record) -> String {
+        let [raw, lz4, delta, sparse, count] = self.pages;
+        let dictionary = if crate::engine::metadata::dictionary(schema) {
+            format!(" dictionary={count}")
+        } else {
+            String::new()
+        };
         let ratio = if self.stored == 0 {
             1.0
         } else {
             f64::from(self.decoded) / f64::from(self.stored)
         };
         format!(
-            "groups={} min_rows={} max_rows={} raw={raw} lz4={lz4} delta-lz4={delta} sparse={sparse} stored_bytes={} decoded_bytes={} ratio={ratio:.3}",
+            "groups={} min_rows={} max_rows={} raw={raw} lz4={lz4} delta-lz4={delta} sparse={sparse}{dictionary} stored_bytes={} decoded_bytes={} ratio={ratio:.3}",
             self.groups, self.smallest, self.largest, self.stored, self.decoded
         )
     }

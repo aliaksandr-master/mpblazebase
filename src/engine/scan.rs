@@ -1,7 +1,8 @@
 use super::{
-    Partition, Row, Usage,
+    Partition, Row, ScanMetrics, Usage,
     data::{self, Buffer, Fixed},
     disk::{Frames, Pin, Prefix},
+    execution::Execution,
 };
 use crate::{
     Error, Key, Result,
@@ -197,21 +198,26 @@ impl Partition {
         }
     }
 
-    /// Materialize a scan with observable diagnostics for ignored optimizations.
+    /// Plan a scan with observable diagnostics for ignored optimizations.
+    /// Worker-backed scans may return page errors while consuming batches.
     ///
     /// # Errors
     /// Rejects foreign snapshots, unsupported queries and damaged data.
     pub fn cursor<'a>(
         &'a self,
-        guard: &'a Guard<'a>,
+        guard: &Guard<'_>,
         query: &Query,
         hints: &[ScanHint],
     ) -> Result<Cursor<'a>> {
         self.check_guard(guard)?;
+        if let Some(cursor) = self.worker_cursor(guard, query, hints)? {
+            return Ok(cursor);
+        }
         if self.check_query(guard, query).is_err() {
             return self.select_cursor(guard, query, hints);
         }
         Ok(Cursor {
+            execution: None,
             schema: Cow::Borrowed(self.schema()),
             selection: None,
             selected: Vec::new(),
@@ -290,6 +296,7 @@ impl Reader for Partition {
 
 /// Lending cursor. Batches remain valid until the next call.
 pub struct Cursor<'a> {
+    execution: Option<Box<Execution>>,
     schema: Cow<'a, Record>,
     selection: Option<std::vec::IntoIter<bool>>,
     selected: Vec<u32>,
@@ -299,6 +306,23 @@ pub struct Cursor<'a> {
 }
 
 impl Cursor<'_> {
+    /// Stop outstanding reads and release the cursor's pins. Further calls
+    /// return the end of the stream. Other guards remain usable.
+    pub fn cancel(&mut self) {
+        if let Some(work) = self.execution.as_mut() {
+            work.cancel();
+            self.diagnostics[0].message = work.report();
+        }
+        self.data = Collected::General(Vec::new().into_iter());
+        self.buffer = None;
+    }
+
+    /// Worker and prefetch counters for an accelerated scan, including after cancellation.
+    #[must_use]
+    pub fn metrics(&self) -> Option<ScanMetrics> {
+        self.execution.as_ref().map(|work| work.metrics())
+    }
+
     /// Selective scan counters and any ignored execution hints.
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
@@ -308,6 +332,12 @@ impl Cursor<'_> {
 
 impl BatchCursor for Cursor<'_> {
     fn next_batch(&mut self) -> Result<Option<ReadBatch<'_>>> {
+        if let Some(work) = self.execution.as_mut() {
+            self.buffer = None;
+            let result = work.next(&self.schema);
+            self.diagnostics[0].message = work.report();
+            return Ok(result?.map(|buffer| self.buffer.insert(buffer).batch()));
+        }
         let rows = match &mut self.data {
             Collected::Fixed(buffer) => return Ok(buffer.next()),
             Collected::General(rows) => rows,

@@ -1,9 +1,12 @@
 //! MPG2 codecs operate on a complete MPG1 bitmap and value stream. The
 //! directory carries the tag and lengths, so no codec needs a size prefix.
 use super::{Error, Kind, MAX_BYTES, Result, number};
-use crate::engine::data::{DELTA_LZ4, LZ4, MAX_CELLS, SPARSE, codec_flags};
+use crate::engine::data::{DELTA_LZ4, DICTIONARY, LZ4, MAX_CELLS, SPARSE, codec_flags};
 use lz4_flex::block;
 use std::borrow::Cow;
+
+mod dictionary;
+pub(super) use dictionary::Dictionary;
 
 #[cfg(test)]
 #[path = "codec.tests.rs"]
@@ -61,7 +64,13 @@ pub(super) fn encode<'a>(
     if flags & (1 << SPARSE) != 0
         && let Some(bytes) = sparse(plain, mask, kind.fixed_bytes(1), best.len())
     {
-        return Ok((SPARSE, Cow::Owned(bytes)));
+        tag = SPARSE;
+        best = Cow::Owned(bytes);
+    }
+    if flags & (1 << DICTIONARY) != 0
+        && let Some(bytes) = dictionary::encode(plain, mask, best.len())
+    {
+        return Ok((DICTIONARY, Cow::Owned(bytes)));
     }
     Ok((tag, best))
 }
@@ -98,6 +107,11 @@ pub(super) fn decode<'a>(
     decoded: usize,
     allowed: &[String],
 ) -> Result<Cow<'a, [u8]>> {
+    if tag == DICTIONARY {
+        return Ok(Cow::Owned(
+            Dictionary::read(kind, rows, stored, decoded, allowed)?.expand(),
+        ));
+    }
     let flags = codec_flags(kind, allowed)?;
     check_length(kind, rows, decoded)?;
     if tag == RAW {

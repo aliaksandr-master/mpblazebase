@@ -3,6 +3,7 @@ mod compaction;
 mod compression;
 mod ingestion;
 mod mutations;
+mod parallel;
 mod paths;
 mod replacement;
 mod routing;
@@ -49,6 +50,8 @@ fn check_capabilities(file: &Partition) -> Result<()> {
             Capability::SelectionVector,
             Capability::ConditionCache,
             Capability::TopN,
+            Capability::ParallelScan,
+            Capability::Prefetch,
             Capability::PointGet,
             Capability::MultiGet,
             Capability::ColumnarInsert,
