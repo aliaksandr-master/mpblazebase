@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.5.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.6.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -54,9 +54,9 @@ For applications managing their **own raw files**, `LocalFs` implements `Filesys
 
 For an open **partition**, check the engine features separately.
 
-Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists. Unsupported requirements fail explicitly.
+Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.5.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.6.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -95,6 +95,39 @@ An earlier snapshot keeps price 120. A filter for prices over 100 on the new sna
 For a UTC table call `Settings::daily_versioned(root, table_id, schema, timestamp_id)`. The timestamp must still be part of the identity. The generated TOML binds `storage.mode = "versioned"` and the numeric `schema.revision_field`. Do not change these during reload. See the [daily tests](../tests/routing/versioned.rs).
 
 Run `make inspect FILE=prices.mpart` to see the revision field and winner rule without scanning. Run `make check-file FILE=prices.mpart` to verify pages and count physical rows and visible keys separately. Older versions continue to consume their original append-only files. Read the [format limits](stages/1.5.0.md#compatibility-and-limits) before enabling replacement.
+
+## Correct and delete records
+
+Create a separate file with `FileOptions::mutable(table_id, partition, schema)` and the same key and revision constraints as [full replacement](#replace-rows-by-revision). Reuse those options on reopen. This profile supports strict, raw files under `Local`. Existing files keep their original capabilities. Select `Capability::ConditionalMutations` and `Capability::RangeDelete` when negotiating a writer.
+
+The [complete example](../clients/rust/examples/mutations.rs) runs with `make example-mutations FILE=corrections.mpart`. Keep the full token from `get`. For a masked update of price field 2, encode only its new value. The following function works on the three-field trade schema in the example.
+
+```rust
+pub fn change_price(
+    file: &mpblaze_base::engine::Partition,
+    id: u64,
+    base: mpblaze_base::mutation::Version,
+    revision: u64,
+    ticks: i64,
+) -> mpblaze_base::Result<mpblaze_base::Ticket> {
+    use mpblaze_base::write::{Batch, Operation, Patch};
+    let fields = vec![2];
+    let value = file.encode_patch(&fields, &[Cell::I64(ticks)])?;
+    file.mutate(Batch::durable(vec![Operation::Patch {
+        key: file.encode_key(&[Cell::U64(id)])?,
+        revision,
+        patch: Patch { base, field_mask: fields, value },
+    }]))
+}
+```
+
+Use a nonempty mask with unique field IDs in value order. The key stays fixed and the operation supplies the revision. A patch inherits all unspecified fields. For `Operation::Put`, use `encode_put` with a complete row matching the operation key and revision. For `Operation::Delete`, supply the encoded key and revision. On these two operations `expected: Some(token)` requires a live match. A stale base or decreasing conditional revision fails the entire batch with `Conflict`. Re-read before deciding whether to retry. Unconditional operations can arrive late.
+
+Use `Batch::durable`. Each operation sees earlier winners in the same batch. The returned ticket covers the whole publication. Retry IDs, buffering, page compression and ordered column hints are unsupported here. Normal row writes and general column writes remain available as unconditional replacements.
+
+For ranges use `RangeWriter::delete_ranges` with a separate durable batch of `RangeDelete` and `RetryPolicy::Disabled`. Both encoded endpoints are local to the same partition. The start is included and the end excluded in typed key order. Equal bounds record a no-op marker. Reversed bounds reject the batch. A higher revision can restore a deleted key, and equal revisions follow commit order and operation index. The deletion still protects gaps from older revisions.
+
+Use `file.mutation_coverage(&guard, &range)` to read per-commit counts, changed field IDs and the last overlapping commit on that snapshot. It decodes the prefix on demand. A late write can advance the watermark even if the visible value stays unchanged. `make check-file FILE=corrections.mpart` reports physical counts, including empty range markers. See the [limits and measurements](stages/1.6.0.md).
 
 ## Compress column pages
 
@@ -186,7 +219,7 @@ fn append_fragments(file: &mpblaze_base::engine::Partition)
 
 Keep the default general ingest order, disabled retries and empty layout hints. The physical order is the order of the submitted rows, even for an unsorted batch. A validation failure in any fragment rejects the whole submission. An I/O failure during publication requires [reconciliation](#recover-after-a-failure).
 
-For ordered columns set `InsertOptions.order` to `IngestOrder::Presorted` or `OrderedAppend`. Both check the sort tuple within and across fragments. Ordered append additionally requires the first tuple to exceed the maximum already committed. Equal tuples within a submission are allowed. A failed check returns `ContractMismatch` without publishing a ticket. Use `General` for overlaps and unsorted data. Inspect `file.last_ingest_order()?` on this handle or run the [ordered write example](../clients/rust/examples/selective.rs).
+On MPM1 files use only `IngestOrder::General`. For ordered columns on supported profiles set `InsertOptions.order` to `IngestOrder::Presorted` or `OrderedAppend`. Both check the sort tuple within and across fragments. Ordered append additionally requires the first tuple to exceed the maximum already committed. Equal tuples within a submission are allowed. A failed check returns `ContractMismatch` without publishing a ticket. Use `General` for overlaps and unsorted data. Inspect `file.last_ingest_order()?` on this handle or run the [ordered write example](../clients/rust/examples/selective.rs).
 
 ### Encode NULL, empty text and bytes
 

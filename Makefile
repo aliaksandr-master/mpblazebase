@@ -32,7 +32,7 @@ endif
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
-	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement
+	publish verify-publish bump test-workflow example-ingestion bench-ingestion force-sync example-replacement bench-replacement example-mutations bench-mutations
 
 help: ## Show entry points. See docs/development.md for details
 	@awk -F ':.*## ' '/^[a-z][a-z-]*:.*## / {printf "  %-20s %s\n", $$1, $$2}' Makefile
@@ -185,7 +185,13 @@ example-replacement: ## Write full revisions to a new FILE and reopen the winnin
 bench-replacement: ## Compare skewed versioned reads with a full scan
 	cargo run $(LOCKED) --profile dist --example replacement -- bench
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-io ## Run measurements serially
+example-mutations: ## Patch a price and delete a key interval in a new FILE
+	cargo run $(LOCKED) --example mutations -- create "$$FILE"
+
+bench-mutations: ## Measure point and range reads with equivalent visible rows
+	cargo run $(LOCKED) --profile dist --example mutations -- bench
+
+bench-all: bench bench-stream bench-catalog bench-routing bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex
 	@bash scripts/release.sh clean && \

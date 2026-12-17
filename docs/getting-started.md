@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.5.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.6.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -84,12 +84,23 @@ make check-file FILE=prices.mpart
 
 The [example](../clients/rust/examples/replacement.rs) shows price 120 on the earlier snapshot and 90 after a new commit. The checker reports `physical_rows=4 visible_keys=1`. See [replacement rules](user-guide.md#replace-rows-by-revision) before choosing a revision field.
 
+## Correct and remove trades
+
+Use a fresh path for the strict mutation profile.
+
+```sh
+make example-mutations FILE=corrections.mpart
+make check-file FILE=corrections.mpart
+```
+
+The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and deletes trades in `[7, 9)`. A stale patch returns `Conflict`. An older revision of trade 8 stays hidden. After reopening, only trade 9 is visible. The checker counts six physical operations, including the deletion marker. See [conditional writes](user-guide.md#correct-and-delete-records).
+
 ## Use the library in your own application
 
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.5.0"
+mpblaze-base = "=1.6.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
