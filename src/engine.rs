@@ -12,6 +12,7 @@ mod ordered;
 mod scan;
 mod streaming;
 mod table;
+use data::pages::grouped;
 
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
@@ -156,10 +157,19 @@ fn inspect_usage(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usa
         .map_err(|_| Error::Corrupt)
 }
 
-fn verify(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usage> {
+fn verify(
+    disk: &Disk<impl disk::Backend>,
+    header: &Header,
+) -> Result<(Usage, Option<grouped::Stats>)> {
+    if metadata::grouped(&header.schema) {
+        let mut stats = grouped::Stats::default();
+        let usage = checked_prefix(disk, header, |payload| stats.check(&header.schema, payload))?;
+        return Ok((usage, Some(stats)));
+    }
     checked_prefix(disk, header, |payload| {
         data::validate_payload(&header.schema, payload)
     })
+    .map(|usage| (usage, None))
 }
 
 fn checked_prefix(
@@ -226,9 +236,11 @@ impl Partition {
         let width = self.schema().fields.len();
         // This check reserves nothing. Release the mutex before encoding and
         // hashing, then account against the latest root under the writer lock.
-        self.state()?.admit(width, rows, size)?;
+        let compress = metadata::grouped(self.schema());
+        self.state()?
+            .admit(width, rows, if compress { 0 } else { size })?;
         let payload = encode()?;
-        debug_assert_eq!(payload.len(), size);
+        debug_assert!(compress || payload.len() == size);
         let mut state = self.state()?;
         let usage = state.admit(width, rows, payload.len())?;
         let (order, maximum) = submission.check_boundary(&self.header, &mut state)?;
@@ -325,7 +337,12 @@ impl Writer for Partition {
             binding.check_rows(rows)?;
         }
         self.publish(rows.len(), size, || {
-            data::encode_rows(self.schema(), rows, size)
+            if metadata::grouped(self.schema()) {
+                let input = data::Buffer::new(self.schema(), rows)?;
+                grouped::write(self.schema(), &[input.batch().data], rows.len(), size, &[])
+            } else {
+                data::encode_rows(self.schema(), rows, size)
+            }
         })
     }
 
@@ -405,10 +422,11 @@ impl ColumnarWriter for Partition {
         admitted(&batch)?;
         if !matches!(options.retry, RetryPolicy::Disabled)
             || options.reorder.is_some()
-            || options
-                .layout
-                .iter()
-                .any(|hint| !matches!(hint, LayoutHint::PageOffsetIndex))
+            || !metadata::grouped(self.schema())
+                && options
+                    .layout
+                    .iter()
+                    .any(|hint| !matches!(hint, LayoutHint::PageOffsetIndex))
         {
             return Err(Error::Unsupported);
         }
@@ -417,7 +435,19 @@ impl ColumnarWriter for Partition {
             binding.check_columns(&plan)?;
         }
         let submission = Submission::validate(self.schema(), &plan, options.order)?;
-        self.publish_with_order(plan.rows, plan.size, submission, || plan.encode())
+        self.publish_with_order(plan.rows, plan.size, submission, || {
+            if metadata::grouped(self.schema()) {
+                grouped::write(
+                    self.schema(),
+                    &plan.fragments,
+                    plan.rows,
+                    plan.size,
+                    &options.layout,
+                )
+            } else {
+                plan.encode()
+            }
+        })
     }
 }
 
@@ -439,6 +469,17 @@ impl Capabilities for Partition {
         }
         if self.state()?.access == Access::Writer {
             supported.extend([Capability::ColumnarInsert, Capability::ForceSync]);
+            if metadata::grouped(self.schema()) {
+                supported.extend([Capability::AdaptiveCodec, Capability::AdaptiveGranularity]);
+                if self
+                    .schema()
+                    .fields
+                    .iter()
+                    .any(|f| f.codecs.iter().any(|c| c == "sparse"))
+                {
+                    supported.push(Capability::SparseSerialization);
+                }
+            }
             if !self.schema().sort_key.is_empty() {
                 supported.extend([Capability::Presorted, Capability::OrderedAppend]);
             }
@@ -475,13 +516,19 @@ impl CommandControl for Inspector {
         {
             return Err(Error::Unsupported);
         }
-        let usage = if matches!(command, Command::Check) {
+        let (usage, stats) = if matches!(command, Command::Check) {
             verify(&self.disk, &self.header)?
         } else {
-            inspect_usage(&self.disk, &self.header)?
+            (inspect_usage(&self.disk, &self.header)?, None)
         };
         let mut report = self.header.diagnostics(self.disk.generation(), usage.rows);
         report.extend(self.disk.root_diagnostics());
+        if let Some(stats) = stats {
+            report.push(Diagnostic {
+                component: "pages".into(),
+                message: stats.report(),
+            });
+        }
         Ok(report)
     }
 }

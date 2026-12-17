@@ -1,4 +1,5 @@
 mod common;
+mod compression;
 mod routing;
 mod selective;
 

@@ -98,9 +98,10 @@ fn recover_maximum(header: &Header, state: &State) -> Result<Row> {
     let mut current = Vec::with_capacity(keys.len());
     let mut frame = FrameBatch::default();
     checked_prefix(&state.disk, header, |payload| {
-        let rows = frame.load(&header.schema, payload)?;
+        let flat = super::grouped::flat(&header.schema, payload)?;
+        let rows = frame.load(&header.schema, &flat)?;
         while !frame.exhausted() {
-            let batch = frame.batch(payload)?.data;
+            let batch = frame.batch(&flat)?.data;
             for row in 0..batch.rows {
                 read_key(&batch, &keys, row, &mut current)?;
                 if maximum.is_empty() || compare_keys(&current, &maximum).is_gt() {

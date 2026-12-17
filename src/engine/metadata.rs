@@ -2,7 +2,8 @@ use super::data;
 use crate::{
     Error, Result,
     accelerators::{
-        Compression, FileMode, FileOptions, FileProfile, IngestOrder, InsertOptions, RetryPolicy,
+        Compression, FeatureRequirement, FileMode, FileOptions, FileProfile, IngestOrder,
+        InsertOptions, RetryPolicy,
     },
     commit::SyncPolicy,
     maintenance::Diagnostic,
@@ -13,6 +14,16 @@ use crate::{
 mod wire;
 
 pub(super) const FORMAT_MAJOR: u16 = 2;
+const GROUPED_PAGES: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_4732,
+    version: 1,
+};
+
+pub(super) fn grouped(schema: &Record) -> bool {
+    schema.fields.iter().any(|field| {
+        !field.codecs.is_empty() && !matches!(&field.codecs[..], [codec] if codec == "raw")
+    })
+}
 
 impl FileOptions {
     /// Select raw append-only storage with strict barriers on a local filesystem.
@@ -38,6 +49,29 @@ impl FileOptions {
                 optional: Vec::new(),
             },
         }
+    }
+
+    /// Opt in to grouped pages for creation or reopen. This pins version 1
+    /// of the MPG2 feature for both readers and writers, even when individual
+    /// pages fall back to raw bytes. Existing files are never upgraded.
+    ///
+    /// For fixed-width fields, list a nonempty subset of `lz4`, `delta-lz4`,
+    /// `sparse` in that order. Only `i64`, `u64` and nanosecond timestamps
+    /// support `delta-lz4`. Leave other lists empty or use just `raw`.
+    ///
+    /// # Errors
+    /// Rejects incompatible profiles and invalid schemas, including schemas
+    /// without any non-raw candidate. On error the options remain unchanged.
+    pub fn enable_page_codecs(&mut self) -> Result<()> {
+        let mut profile = self.profile.clone();
+        for required in [&mut profile.required_readers, &mut profile.required_writers] {
+            if !required.contains(&GROUPED_PAGES) {
+                required.push(GROUPED_PAGES);
+            }
+        }
+        self.profile = Header::from_options(self, profile, &Compression::SchemaCodecs)?.profile;
+        self.compression = Compression::SchemaCodecs;
+        Ok(())
     }
 }
 
@@ -83,8 +117,16 @@ impl Header {
     }
 
     pub(super) fn requested(options: &FileOptions) -> Result<Self> {
+        Self::from_options(options, options.profile.clone(), &options.compression)
+    }
+
+    fn from_options(
+        options: &FileOptions,
+        profile: FileProfile,
+        compression: &Compression,
+    ) -> Result<Self> {
         if !matches!(options.mode, FileMode::AppendOnly)
-            || !matches!(options.compression, Compression::Uncompressed)
+            || matches!(compression, Compression::SchemaCodecs) != grouped(&options.schema)
             || !matches!(options.sync, SyncPolicy::Strict)
             || !matches!(options.storage.access, Access::Auto | Access::Positioned)
             || options.storage.name != "local"
@@ -95,17 +137,25 @@ impl Header {
             table_id: options.table_id,
             partition: options.partition,
             schema: options.schema.clone(),
-            profile: options.profile.clone(),
+            profile,
         };
         header.validate(options.storage.read_only, false)?;
         Ok(header)
     }
 
     fn validate(&mut self, read_only: bool, persisted: bool) -> Result<()> {
+        let required: &[FeatureRequirement] = if grouped(&self.schema) {
+            &[GROUPED_PAGES]
+        } else {
+            &[]
+        };
         if self.profile.format_major != FORMAT_MAJOR
             || self.profile.format_minor != 0
-            || !self.profile.required_readers.is_empty()
-            || (!read_only && !self.profile.required_writers.is_empty())
+            || self.profile.required_readers != required
+            || (!read_only && self.profile.required_writers != required)
+            || (persisted
+                && !required.is_empty()
+                && !self.profile.required_writers.contains(&GROUPED_PAGES))
         {
             return Err(Error::Unsupported);
         }
@@ -152,7 +202,11 @@ impl Header {
             },
             Diagnostic {
                 component: "storage".into(),
-                message: "Positioned (local raw profile), read-only".into(),
+                message: if grouped(&self.schema) {
+                    "Positioned (local MPG2 grouped pages, SchemaCodecs v1), read-only".into()
+                } else {
+                    "Positioned (local raw profile), read-only".into()
+                },
             },
             Diagnostic {
                 component: "schema".into(),

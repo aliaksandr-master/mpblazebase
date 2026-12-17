@@ -127,8 +127,21 @@ impl Fixed {
         payload: &[u8],
         limit: usize,
     ) -> Result<usize> {
-        let mut columns = self.buffer.columns.iter_mut();
         let start = self.buffer.count;
+        if crate::engine::metadata::grouped(schema) {
+            let count =
+                pages::grouped::visit_fixed(schema, payload, |col, first, rows, mask, bytes| {
+                    if start + first + rows > limit {
+                        return Err(Error::Corrupt);
+                    }
+                    let column = &mut self.buffer.columns[col];
+                    merge_mask(&mut column.validity, start + first, Some(mask), rows);
+                    column.values.extend_fixed(bytes)
+                })?;
+            self.buffer.count += count;
+            return Ok(count);
+        }
+        let mut columns = self.buffer.columns.iter_mut();
         let count = pages::visit(schema, payload, |_, rows, mask, page| {
             if start + rows > limit {
                 return Err(Error::Corrupt);

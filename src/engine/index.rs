@@ -22,6 +22,7 @@ use std::{
 
 pub(super) struct Catalog {
     pages: Vec<PageOffset>,
+    starts: Vec<usize>,
     columns: Vec<Vec<Cell>>,
     identity: Vec<usize>,
     by_key: Vec<usize>,
@@ -53,25 +54,33 @@ impl Catalog {
         let mut columns = vec![Vec::new(); width];
         let mut pages = Vec::new();
         let mut usage = Usage::default();
-        let mut run = 0;
+        let mut starts = Vec::new();
         while let Some((offset, payload)) = frames.next_payload()? {
-            run += 1;
-            let group = describe(schema, payload, offset, run, usage.rows as u64)?;
-            let n = group[0].rows.get() as usize;
-            usage = usage
-                .extend(width, n, payload.len())
-                .map_err(|_| Error::Corrupt)?;
-            if usage.rows > expected.rows {
-                return Err(Error::Corrupt);
-            }
-            let positions: Vec<_> = (0..n).collect();
-            for &i in identity.iter().chain(&sort) {
-                if columns[i].len() != usage.rows {
-                    let bytes = page_bytes(payload, offset, &group[i])?;
-                    columns[i].extend(gather(&schema.fields[i], &group[i], bytes, &positions)?);
+            starts.push(usage.rows);
+            let frame = describe(
+                schema,
+                payload,
+                offset,
+                starts.len() as u64,
+                usage.rows as u64,
+            )?;
+            for (j, group) in frame.chunks_exact(width).enumerate() {
+                let n = group[0].rows.get() as usize;
+                usage = usage
+                    .extend(width, n, if j == 0 { payload.len() } else { 0 })
+                    .map_err(|_| Error::Corrupt)?;
+                if usage.rows > expected.rows {
+                    return Err(Error::Corrupt);
+                }
+                let positions: Vec<_> = (0..n).collect();
+                for &i in identity.iter().chain(&sort) {
+                    if columns[i].len() != usage.rows {
+                        let bytes = page_bytes(payload, offset, &group[i])?;
+                        columns[i].extend(gather(&schema.fields[i], &group[i], bytes, &positions)?);
+                    }
                 }
             }
-            pages.extend(group);
+            pages.extend(frame);
         }
         if usage != expected {
             return Err(Error::Corrupt);
@@ -88,6 +97,7 @@ impl Catalog {
         }
         Ok(Self {
             pages,
+            starts,
             columns,
             identity,
             by_key,
@@ -151,7 +161,10 @@ impl Catalog {
         Ok(Version {
             revision: 0,
             commit_seq: page.run,
-            op_index: u32::try_from(row as u64 - page.first_row).map_err(|_| Error::Corrupt)?,
+            op_index: u32::try_from(
+                row - self.starts[usize::try_from(page.run - 1).map_err(|_| Error::Corrupt)?],
+            )
+            .map_err(|_| Error::Corrupt)?,
         })
     }
 

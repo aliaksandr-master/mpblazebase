@@ -5,7 +5,7 @@ use super::{FORMAT_MAJOR, Header};
 use crate::{
     Error, Result,
     accelerators::{FeatureRequirement, FileProfile},
-    engine::disk::HEADER_LIMIT,
+    engine::{data, disk::HEADER_LIMIT},
     schema::{DataType, Direction, Field, Record, SortKey},
 };
 use zerocopy::{
@@ -26,7 +26,7 @@ struct Descriptor {
     contract_hash: [u8; 32],
     mode: u8,
     state: u8,
-    reserved: U16,
+    page_layout: U16,
     fields: U32,
     keys: U32,
     order: U32,
@@ -44,7 +44,7 @@ struct Column {
     kind: u8,
     scale: u8,
     nullable: u8,
-    raw: u8,
+    codecs: u8,
 }
 
 #[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
@@ -108,7 +108,7 @@ impl Column {
                 0
             },
             nullable: field.nullable.into(),
-            raw: u8::from(!field.codecs.is_empty()),
+            codecs: data::codec_flags(data::Kind::parse(field)?, &field.codecs)?,
         })
     }
 
@@ -116,9 +116,22 @@ impl Column {
         let kind = *TYPES
             .get(usize::from(self.kind.wrapping_sub(1)))
             .ok_or(Error::Unsupported)?;
-        if self.nullable > 1 || self.raw > 1 || (kind != "decimal" && self.scale != 0) {
+        if self.nullable > 1 || (kind != "decimal" && self.scale != 0) {
             return Err(Error::Corrupt);
         }
+        let supported = data::PAGE_CODECS
+            .iter()
+            .fold(0, |bits, (_, bit)| bits | bit);
+        let codecs = match self.codecs {
+            0 => Vec::new(),
+            1 => vec!["raw".into()],
+            mask if mask & !supported == 0 => data::PAGE_CODECS
+                .into_iter()
+                .filter(|&(_, bit)| mask & bit != 0)
+                .map(|(name, _)| name.into())
+                .collect(),
+            _ => return Err(Error::Corrupt),
+        };
         let parameters = match kind {
             "decimal" => vec![self.scale.to_string()],
             "timestamp" => vec!["ns".into()],
@@ -131,11 +144,7 @@ impl Column {
                 name: kind.into(),
                 parameters,
             },
-            codecs: if self.raw == 1 {
-                vec!["raw".into()]
-            } else {
-                Vec::new()
-            },
+            codecs,
             historical_default: None,
             nullable: self.nullable == 1,
         })
@@ -193,7 +202,8 @@ pub(super) fn encode(header: &Header) -> Result<Vec<u8>> {
             .map_err(|_| Error::InvalidSchema)?,
         mode: APPEND_ONLY,
         state: OPEN,
-        reserved: U16::ZERO,
+        // Legacy readers reject nonzero layout bits before parsing column flags.
+        page_layout: U16::new(u16::from(super::grouped(schema))),
         fields: count(schema.fields.len())?,
         keys: count(schema.key_fields.len())?,
         order: count(schema.sort_key.len())?,
@@ -276,7 +286,7 @@ fn features(input: &[Feature]) -> Vec<FeatureRequirement> {
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     let (d, mut rest) = Descriptor::ref_from_prefix(bytes).map_err(|_| Error::Corrupt)?;
-    if d.mode != APPEND_ONLY || d.state != OPEN || d.reserved.get() != 0 {
+    if d.mode != APPEND_ONLY || d.state != OPEN || d.page_layout.get() > 1 {
         return Err(Error::Unsupported);
     }
     // Prove all table extents before allocating from any persisted count.
@@ -308,6 +318,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     if !rest.is_empty() {
         return Err(Error::Corrupt);
     }
+    if d.page_layout.get() != u16::from(super::grouped(&schema)) {
+        return Err(Error::Unsupported);
+    }
     Ok(Header {
         table_id: d.table,
         partition: d.partition.get(),
@@ -323,4 +336,5 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
 }
 
 #[cfg(test)]
+#[path = "wire.tests.rs"]
 mod tests;

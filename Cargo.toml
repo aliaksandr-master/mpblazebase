@@ -45,6 +45,7 @@ opt-level = 1
 [dependencies]
 blake3 = "=1.8.7"
 jiff = { version = "=1.1.0", default-features = false }
+lz4_flex = { version = "=0.14.1", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 rustix = { version = "=1.1.6", features = ["fs"] }
 thiserror = "=2.0.21"
 toml_edit = { version = "=0.25.19", default-features = false, features = ["parse", "display"] }
@@ -68,6 +69,10 @@ path = "clients/rust/examples/daily.rs"
 [[example]]
 name = "selective"
 path = "clients/rust/examples/selective.rs"
+
+[[example]]
+name = "compression"
+path = "clients/rust/examples/compression.rs"
 
 [profile.dist]
 inherits = "release"

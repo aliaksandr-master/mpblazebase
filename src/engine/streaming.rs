@@ -18,6 +18,7 @@ pub struct StreamCursor<'a> {
     schema: &'a Record,
     frames: Frames,
     frame: FrameBatch,
+    decoded: Option<Vec<u8>>,
     expected: Usage,
     remaining: usize,
     min_bytes: usize,
@@ -78,9 +79,14 @@ impl Partition {
             schema: self.schema(),
             frames: self.frames(guard)?,
             frame: FrameBatch::default(),
+            decoded: None,
             expected: guard.usage,
             remaining: usize::try_from(guard.prefix.generation).map_err(|_| Error::Corrupt)?,
-            min_bytes: data::minimum_payload(self.schema())?,
+            min_bytes: if super::metadata::grouped(self.schema()) {
+                16 + self.schema().fields.len() * 54
+            } else {
+                data::minimum_payload(self.schema())?
+            },
             seen: Usage::default(),
             status: Status::Reading,
         })
@@ -103,7 +109,13 @@ impl BatchCursor for StreamCursor<'_> {
                 return Ok(None);
             }
             let payload = self.frames.payload();
-            let rows = self.frame.load(self.schema, payload)?;
+            self.decoded = None;
+            if let std::borrow::Cow::Owned(flat) = super::grouped::flat(self.schema, payload)? {
+                self.decoded = Some(flat);
+            }
+            let rows = self
+                .frame
+                .load(self.schema, self.decoded.as_deref().unwrap_or(payload))?;
             self.seen = self
                 .seen
                 .extend(self.schema.fields.len(), rows, payload.len())
@@ -133,7 +145,11 @@ impl BatchCursor for StreamCursor<'_> {
                 return Err(Error::Corrupt);
             }
         }
-        let batch = self.frame.batch(self.frames.payload())?;
+        let batch = self.frame.batch(
+            self.decoded
+                .as_deref()
+                .unwrap_or_else(|| self.frames.payload()),
+        )?;
         self.status = Status::Reading;
         Ok(Some(batch))
     }

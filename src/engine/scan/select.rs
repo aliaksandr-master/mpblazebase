@@ -120,7 +120,8 @@ impl Plan {
         let mut usage = Usage::default();
         let mut rows = Vec::new();
         while frames.advance()? {
-            let group = data::decode(schema, frames.payload())?;
+            let flat = crate::engine::grouped::flat(schema, frames.payload())?;
+            let group = data::decode(schema, &flat)?;
             usage = usage
                 .extend(schema.fields.len(), group.len(), frames.payload().len())
                 .map_err(|_| Error::Corrupt)?;

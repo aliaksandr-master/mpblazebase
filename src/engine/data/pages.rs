@@ -6,6 +6,8 @@ use super::{
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, little_endian::U64};
 
+mod codec;
+pub(in crate::engine) mod grouped;
 pub(in crate::engine) mod index;
 
 const HEADER: usize = 12;
@@ -196,6 +198,37 @@ pub(super) fn budget(schema: &Record, count: usize) -> Result<usize> {
     MAX_BYTES.checked_sub(fixed).ok_or(Error::ContractMismatch)
 }
 
+fn write_column(
+    out: &mut Vec<u8>,
+    fragments: &[ColumnarBatch<'_>],
+    rows: usize,
+    i: usize,
+) -> Result<()> {
+    let start = out.len();
+    out.resize(start + rows.div_ceil(8), 0);
+    let mut writer = PageWriter {
+        start: out.len(),
+        rows,
+        written: 0,
+    };
+    for fragment in fragments {
+        let part = &fragment.columns[i];
+        let mask = part
+            .validity
+            .filter(|mask| !all_present(mask, fragment.rows));
+        merge_mask(
+            &mut out[start..writer.start],
+            writer.written,
+            mask,
+            fragment.rows,
+        );
+        writer.write(out, &part.values, mask)?;
+        writer.written += fragment.rows;
+    }
+
+    Ok(())
+}
+
 pub(super) fn encode(fragments: &[ColumnarBatch<'_>], rows: usize, size: usize) -> Result<Vec<u8>> {
     let columns = &fragments[0].columns;
     let mut out = Vec::with_capacity(size);
@@ -203,26 +236,7 @@ pub(super) fn encode(fragments: &[ColumnarBatch<'_>], rows: usize, size: usize) 
     out.resize(HEADER + ENTRY * columns.len(), 0);
     for (i, col) in columns.iter().enumerate() {
         let start = out.len();
-        out.resize(start + rows.div_ceil(8), 0);
-        let mut writer = PageWriter {
-            start: out.len(),
-            rows,
-            written: 0,
-        };
-        for fragment in fragments {
-            let part = &fragment.columns[i];
-            let mask = part
-                .validity
-                .filter(|mask| !all_present(mask, fragment.rows));
-            merge_mask(
-                &mut out[start..writer.start],
-                writer.written,
-                mask,
-                fragment.rows,
-            );
-            writer.write(&mut out, &part.values, mask)?;
-            writer.written += fragment.rows;
-        }
+        write_column(&mut out, fragments, rows, i)?;
         let kind = shape(&col.values).0;
         let (prefix, page) = out.split_at_mut(start);
         let (header, dir) = prefix.split_at_mut(HEADER);

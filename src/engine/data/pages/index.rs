@@ -17,6 +17,9 @@ pub(in crate::engine) fn describe(
     run: u64,
     first_row: u64,
 ) -> Result<Vec<PageOffset>> {
+    if crate::engine::metadata::grouped(schema) {
+        return super::grouped::describe(schema, payload, offset, run, first_row);
+    }
     let rows = visit(schema, payload, |_, _, _, _| Ok(()))?;
     let rows = u32::try_from(rows)
         .ok()
@@ -87,20 +90,27 @@ pub(in crate::engine) fn gather(
     {
         return Err(Error::Corrupt);
     }
-    let (columns, digest) = page
-        .block
-        .checksum
-        .split_at_checked(4)
-        .ok_or(Error::Corrupt)?;
-    let columns = number(columns);
     let rows = page.rows.get() as usize;
-    check_shape(columns, rows).map_err(|_| Error::Corrupt)?;
     let kind = Kind::parse(field)?;
-    let header = header(rows, columns)?;
-    let entry = descriptor(field.id, kind, bytes.len())?;
-    if checksum(&header, &entry, bytes).as_bytes() != digest {
-        return Err(Error::Corrupt);
-    }
+    let decoded;
+    let bytes = if page.block.checksum.len() == 4 + blake3::OUT_LEN {
+        let (columns, digest) = page
+            .block
+            .checksum
+            .split_at_checked(4)
+            .ok_or(Error::Corrupt)?;
+        let columns = number(columns);
+        check_shape(columns, rows).map_err(|_| Error::Corrupt)?;
+        let header = header(rows, columns)?;
+        let entry = descriptor(field.id, kind, bytes.len())?;
+        if checksum(&header, &entry, bytes).as_bytes() != digest {
+            return Err(Error::Corrupt);
+        }
+        bytes
+    } else {
+        decoded = super::grouped::selected(field, page, bytes)?;
+        decoded.as_ref()
+    };
     // describe already checked the complete page. Decode only selected
     // values, including just their two endpoints for variable-width fields.
     let (mask, data) = bytes

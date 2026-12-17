@@ -126,7 +126,8 @@ impl Partition {
             let count = if let Some(buffer) = &mut fixed {
                 buffer.append(schema, payload, guard.usage.rows)?
             } else {
-                let group = data::decode(schema, payload)?;
+                let flat = super::grouped::flat(schema, payload)?;
+                let group = data::decode(schema, &flat)?;
                 let count = group.len();
                 rows.try_reserve(count).map_err(|_| Error::Backpressure)?;
                 rows.extend(group);

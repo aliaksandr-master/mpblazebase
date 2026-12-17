@@ -1,4 +1,4 @@
-//! Validated physical values shared by row, column and raw-page boundaries.
+//! Validated physical values shared by row, column and page boundaries.
 use crate::{
     Error, Result,
     accelerators::{Column, ColumnarBatch, ReadBatch, Values},
@@ -11,6 +11,15 @@ use std::{
 
 pub(super) const MAX_CELLS: usize = 1_000_000;
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
+// MPG2 page tags also select the corresponding bit in the column descriptor.
+pub(super) const LZ4: u8 = 1;
+pub(super) const DELTA_LZ4: u8 = 2;
+pub(super) const SPARSE: u8 = 3;
+pub(super) const PAGE_CODECS: [(&str, u8); 3] = [
+    ("lz4", 1 << LZ4),
+    ("delta-lz4", 1 << DELTA_LZ4),
+    ("sparse", 1 << SPARSE),
+];
 
 /// One value per field, in descriptor order.
 pub type Row = Vec<Cell>;
@@ -178,6 +187,30 @@ mod admission_tests;
 #[path = "data.tests.rs"]
 mod tests;
 
+// Preserve the two original raw declarations. A non-raw list is an ordered
+// subset of PAGE_CODECS, so its bit mask has exactly one spelling.
+pub(super) fn codec_flags(kind: Kind, codecs: &[String]) -> Result<u8> {
+    match codecs {
+        [] => return Ok(0),
+        [codec] if codec == "raw" => return Ok(1),
+        _ if matches!(kind, Kind::Binary | Kind::Utf8) => return Err(Error::Unsupported),
+        _ => {}
+    }
+    let mut remaining = codecs.iter().peekable();
+    let mut flags = 0;
+    for (name, bit) in PAGE_CODECS {
+        if remaining.next_if(|codec| codec.as_str() == name).is_some() {
+            flags |= bit;
+        }
+    }
+    if remaining.next().is_some()
+        || (flags & (1 << DELTA_LZ4) != 0 && !matches!(kind, Kind::I64 | Kind::U64))
+    {
+        return Err(Error::Unsupported);
+    }
+    Ok(flags)
+}
+
 pub(super) fn validate(schema: &Record) -> Result<()> {
     if schema.revision_field.is_some() {
         return Err(Error::Unsupported);
@@ -188,14 +221,14 @@ pub(super) fn validate(schema: &Record) -> Result<()> {
     let mut fields = HashMap::new();
     let mut names = HashSet::new();
     for f in &schema.fields {
-        if f.historical_default.is_some()
-            || !(f.codecs.is_empty() || matches!(&f.codecs[..], [codec] if codec == "raw"))
-        {
+        if f.historical_default.is_some() {
             return Err(Error::Unsupported);
         }
+        let kind = Kind::parse(f)?;
+        codec_flags(kind, &f.codecs)?;
         if f.name.trim().is_empty()
             || !names.insert(&f.name)
-            || fields.insert(f.id, (Kind::parse(f)?, f.nullable)).is_some()
+            || fields.insert(f.id, (kind, f.nullable)).is_some()
         {
             return Err(Error::InvalidSchema);
         }
