@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.9.0](../stages/1.9.0.md) | Planned | Use alternate projections, Top-N and cached results when valid. |
 | [1.10.0](../stages/1.10.0.md) | Planned | Parallelize independent work while preserving requested order. |
 
 ### Select visible rows
@@ -42,6 +41,9 @@ Cache keys must distinguish the query, bound values, contract and snapshot depen
 | [1.2.0](../stages/1.2.0.md) | Experimental | Seek append-only keys, scan half-open identity ranges and apply typed predicates. |
 | [1.5.0](../stages/1.5.0.md) | Experimental | Resolve replacing winners before testing mutable values. |
 | [1.6.0](../stages/1.6.0.md) | Experimental | Include patches and deletion barriers in visibility decisions. |
+| [1.9.0](../stages/1.9.0.md) | Experimental | Use alternate projections, Top-N and cached results when valid. |
+
+The [explicit order](../../src/engine/ranking.rs) uses NULL first in ascending order and last in descending order. Final ties use ascending identity and original commit position, including after sealing. Compare [accelerated scans](../../src/engine/scan/select.rs) with the [independent full decode](../../src/engine/scan/full.rs). The two paths share the field comparator. See the [example](../../clients/rust/examples/paths.rs) and [tests](../../tests/paths/mod.rs).
 
 Versioned scans resolve one winner per key before evaluating mutable values. A filter cannot revive a previous row. The indexed and full paths preserve the same logical order. Physical ordered streaming returns `Unsupported` in versioned mode.
 
@@ -55,7 +57,7 @@ Use `Partition::encode_key` for `Reader::get` and both `Query.range` endpoints. 
 
 The [planner](../../src/engine/scan/select.rs) returns rows in schema sort order, retaining physical order among ties. Descending order reverses the complete sequence, including ties. Project a nonempty list of distinct field IDs in output order. Unknown or repeated IDs return `ContractMismatch`. The limit counts matching rows.
 
-The [predicate binder](../../src/engine/expression.rs) accepts Boolean calls to `eq`, `ne`, `lt`, `le`, `gt` and `ge` with a field followed by a literal of the same declared type. Combine two or more conditions with `and`. NULL fails every comparison, including `ne`. Encode fixed-width literals in little-endian form and Boolean values as one byte. UTF-8 and binary literals contain raw bytes. Float comparisons and `Order::By` return `Unsupported`.
+The [predicate binder](../../src/engine/expression.rs) accepts Boolean calls to `eq`, `ne`, `lt`, `le`, `gt` and `ge` with a field followed by a literal of the same declared type. Combine two or more conditions with `and`. NULL fails every comparison, including `ne`. Encode fixed-width literals in little-endian form and Boolean values as one byte. UTF-8 and binary literals contain raw bytes. Float comparisons return `Unsupported`. Explicit ordering requires 1.9.0 or later.
 
 Set `Query.index` to `"pages"` for the [snapshot directory](34-page-index.md) or `"full"` for a full decode and sort. A selective query defaults to the directory. An unmodified `Query::all` scans the full append-only prefix. Versioned reads default to the directory, even for `Query::all`. A cursor reports ignored index names and hints.
 

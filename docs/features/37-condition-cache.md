@@ -2,11 +2,11 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
+## Workflow
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.9.0](../stages/1.9.0.md) | Planned | Reuse evaluated filter results within an exact snapshot and memory budget. |
+| [1.9.0](../stages/1.9.0.md) | Experimental | Reuse evaluated filter results within an exact snapshot and memory budget. |
 
 A reader can cache a selection or a proven empty result for a fully evaluated range. The cache key includes partition identity, snapshot generation, visible commit boundary, schema and contract hashes, row coverage, the normalized predicate, typed arguments and all dependencies that affect evaluation.
 
@@ -21,6 +21,8 @@ Cache entries remain in memory. Evict entries to enforce the byte budget and byp
 
 ## Implemented behavior
 
-None yet.
+`ScanHint::ConditionCache` retains one complete predicate result on the pinned snapshot. Its BLAKE3 key covers the bound expression and exact ordered candidate positions. Changing the output list or limit does not affect the selection. The entry uses its fixed Rust size plus one byte per candidate for a nonempty result. A negative stores no mask. The smallest requested budget wins. A complete evaluation takes precedence over early termination. See the [implementation](../../src/engine/conditions.rs) and [tests](../../src/engine/conditions.tests.rs).
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+Rust 1.9.0 experimental. See the [example](../../clients/rust/examples/paths.rs), [usage](../user-guide.md#rank-rows-and-reuse-a-filter) and [tests](../../tests/paths/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: other backends.

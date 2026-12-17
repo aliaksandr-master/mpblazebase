@@ -2,11 +2,11 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
+## Workflow
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.9.0](../stages/1.9.0.md) | Planned | Use the current result boundary to skip groups that cannot enter an ordered limit. |
+| [1.9.0](../stages/1.9.0.md) | Experimental | Use the current result boundary to skip groups that cannot enter an ordered limit. |
 
 An ordered query with limit N maintains its best N qualifying rows under the full query comparator. A group can be skipped only after N rows qualify and a verified bound proves that every remaining candidate in that group ranks behind the current last row.
 
@@ -21,6 +21,8 @@ Resolve all relevant versions and predicates before admitting a candidate. Unkno
 
 ## Implemented behavior
 
-None yet.
+`ScanHint::TopN` uses the total order of resolved candidates. Without a persisted order, an unfiltered explicit Top-N partitions the ranks and sorts only the selected prefix. A filtered query probes at least 64 positions when available, or N if larger. Once N matches exist the suffix cannot improve the answer, even at a tie. Otherwise the remaining predicate pages are read in one pass. This bounds rereads for sparse matches. A complete condition-cache fill evaluates all positions. See the [planner](../../src/engine/scan/select.rs) and [comparisons](../../tests/paths/mod.rs).
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+Rust 1.9.0 experimental. See the [example](../../clients/rust/examples/paths.rs), [usage](../user-guide.md#rank-rows-and-reuse-a-filter) and [tests](../../tests/paths/mod.rs).
+
+Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: other backends.

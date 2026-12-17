@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.8.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.9.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -59,5 +59,9 @@ Use a fresh path with `make example-compaction FILE=history.mpart`. The [example
 ### Sealed partitions
 
 Run `make example-sealing FILE=archive.mpart` on a fresh path. The [example](examples/sealing.rs) reopens a verified archive and checks equal keys. See [1.8.0](../../docs/stages/1.8.0.md), [file tests](../../tests/sealing/mod.rs) and [daily routes](../../tests/routing/archive.tests.rs).
+
+### Alternative access paths
+
+Run `make example-paths FILE=quotes.mpart` on a new file to compare [alternate ordering and Top-N](../../docs/stages/1.9.0.md) with full scans. See the [example](examples/paths.rs), [reference tests](../../tests/paths/mod.rs) and [operating guide](../../docs/user-guide.md#rank-rows-and-reuse-a-filter).
 
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.
