@@ -2,13 +2,9 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
+## Design and usage
 
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.2.0](../stages/1.2.0.md) | Planned | Carry qualifying row positions from predicate evaluation to payload decoding. |
-
-The reader evaluates a predicate on the required columns of a [batch](32-batch-reader.md). Internally it can use a bitmap. `ReadBatch::selection` exposes distinct zero-based indices in query order. `None` selects every row. Further predicates intersect that selection using the same row numbering. Payload decoding gathers only the surviving values where the encoding permits it.
+The reader evaluates a predicate on the required columns of a [batch](32-batch-reader.md). `ReadBatch::selection` exposes distinct zero-based indices in query order. `None` selects every row. Apply the same indices to each projected column.
 
 For prices `[90, 120, NULL, 110]`, `price > 100` selects zero-based positions `[1, 3]`. Given volumes `[5, 6, 7, 8]`, projecting volume returns `[6, 8]`. A second condition `volume < 8` leaves only position 1.
 
@@ -21,6 +17,14 @@ Positions belong to one batch and snapshot. A reordered or compacted batch requi
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.2.0](../stages/1.2.0.md) | Experimental | Carry qualifying row positions from an indexed filter into a projected batch. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+Pass `ScanHint::SelectionVector` to `Partition::cursor` or `scan_batches` with a filter. The [indexed path](../../src/engine/scan/select.rs) retains candidate rows in the projected columns up to the query limit on matches. `batch.data.rows` counts candidates. `Some(&[])` means this batch contains no matches. Keep reading until `next_batch()` returns `Ok(None)`. The [cursor](../../src/engine/scan.rs) restarts positions at zero in every batch.
+
+Without this hint the reader compacts matching positions before fetching output columns. The full reference path and queries without predicates return `selection = None` and report an ignored selection hint.
+
+Rust `mpblaze-base` 1.2.0, experimental local profile. Compare the [compacted price example](../../clients/rust/examples/selective.rs) with the [nullable multi-batch selection test](../../tests/selective/mod.rs).
+
+Verified: Rust selection and cursor paths | Assumptions: consume each borrowed batch before advancing | Check before sharing: release qualification.

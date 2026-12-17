@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.2.0](../stages/1.2.0.md) | Planned | Add per-group statistics and optional indexes for pruning. |
 | [1.3.0](../stages/1.3.0.md) | Planned | Select reversible transforms and compression per page. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Record mutation coverage and invalidate affected summaries. |
 
@@ -43,9 +42,12 @@ For example, a new price of 140 following a recorded maximum of 120 prevents pru
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.0.0](../stages/1.0.0.md) | Experimental | Store raw column pages with checksums and bounded offsets. |
+| [1.2.0](../stages/1.2.0.md) | Experimental | Locate and verify individual raw pages through a snapshot directory. |
 
-The [raw encoder](../../src/engine/data/pages.rs) writes one checksummed page per field in a bounded frame. No compression, indexes or transformations are enabled. See the [malformed page tests](../../src/engine/data.tests.rs).
+The [raw encoder](../../src/engine/data/pages.rs) writes one checksummed page per field in a bounded frame. Each page starts with its validity bitmap. See the [malformed page tests](../../src/engine/data.tests.rs).
 
 Rust `mpblaze-base` 1.0.0 on the [experimental local profile](../stages/1.0.0.md). See the [running example](../../clients/rust/examples/durable.rs) and [round-trip tests](../../tests/durable.rs).
 
-Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.
+On the same Rust profile, `mpblaze-base` 1.2.0 builds a [page offset index](34-page-index.md) from verified MPG1 directory entries. The [decoder](../../src/engine/data/pages/index.rs) checks the selected page and reads just the requested cells. Compression, persisted indexes and per-group statistics remain outside this profile. See the [selective example](../../clients/rust/examples/selective.rs) and [page tests](../../src/engine/data/pages/index.tests.rs).
+
+Verified: Rust encoder and page decoder paths | Assumptions: cooperative local access | Check before sharing: device and release qualification.

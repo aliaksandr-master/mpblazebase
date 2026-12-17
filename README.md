@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides synchronous append-only storage. Version 1.1.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides synchronous append-only storage. Version 1.2.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 ## Try it locally
 
@@ -20,6 +20,8 @@ For ordered input, [stream batches](docs/features/32-batch-reader.md) from a pin
 
 The [experimental 1.1.0 workflow](docs/stages/1.1.0.md) is available in Rust. Run `make example-table ROOT=trades` with a new directory name. The [daily table example](clients/rust/examples/daily.rs) writes two UTC days in one request. Run `make route ROOT=trades NS=0` to resolve the second path from `mpblaze.toml`. Check each partition's outcome before retrying.
 
+Run `make example-selective` for the [1.2.0 Rust example](clients/rust/examples/selective.rs). Reuse one snapshot for [point lookups and projected range scans](docs/stages/1.2.0.md). The first indexed read verifies the entire pinned prefix and builds an in-memory index. Later reads on that snapshot can skip unrelated pages.
+
 ## Release stages
 
 Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
@@ -28,7 +30,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | --- | --- | --- | --- |
 | [Durable storage](docs/stages/1.0.0.md) | Create, append, sync, reopen and scan a typed partition from Rust. | 1.0.0 | 🟡 Experimental |
 | [Table routing](docs/stages/1.1.0.md) | Route rows by UTC day and receive a separate append result for each file. | 1.1.0 | 🟡 Experimental |
-| [Selective access](docs/stages/1.2.0.md) | Find keys and ranges without decoding every column or sorting ordered input twice. | 1.2.0 | ⚪ Planned |
+| [Selective access](docs/stages/1.2.0.md) | Validate ordered writes, look up keys and project filtered ranges on one snapshot. | 1.2.0 | 🟡 Experimental |
 | [Compression](docs/stages/1.3.0.md) | Compress independent pages and adapt their size to the data. | 1.3.0 | ⚪ Planned |
 | [Concurrent ingestion](docs/stages/1.4.0.md) | Accept buffered and asynchronous batches with bounded memory and durable retries. | 1.4.0 | ⚪ Planned |
 | [Key replacement](docs/stages/1.5.0.md) | Read one winning record per key on tables that opt into replacement. | 1.5.0 | ⚪ Planned |
@@ -59,15 +61,15 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Buffered and batch writes](docs/features/06-write.md) | Submit ordered or unordered batches with explicit acceptance and durability guarantees. | 1.0.0 | 🟡 Experimental |
 | [Administration and CLI](docs/features/19-maintenance.md) | Inspect, verify, synchronize, optimize and rebuild tables through one control surface. | 1.0.0 | 🟡 Experimental |
 | [Native columnar insert](docs/features/22-columnar-insert.md) | Write typed columns directly while preserving nulls, offsets and buffer ownership. | 1.0.0 | 🟡 Experimental |
-| [Columnar batch reader](docs/features/32-batch-reader.md) | Read full-schema batches and stream physically ordered snapshots. | 1.0.0 | 🟡 Experimental |
+| [Columnar batch reader](docs/features/32-batch-reader.md) | Project filtered batches or stream physically ordered full snapshots. | 1.0.0 | 🟡 Experimental |
 | [Partition files and routing](docs/features/02-partition.md) | Route a timestamp key to one file per UTC day under a pinned directory. | 1.1.0 | 🟡 Experimental |
 | [Table configuration](docs/features/12-configuration.md) | Generate and validate the TOML contract and reload the request limit. | 1.1.0 | 🟡 Experimental |
-| [Indexed scans and filtering](docs/features/09-scan.md) | Skip irrelevant ranges and decode only the columns needed by a query. | 1.2.0 | ⚪ Planned |
-| [Pre-sorted insert](docs/features/23-sorted-insert.md) | Validate an ordered batch and skip a redundant sort. | 1.2.0 | ⚪ Planned |
-| [Ordered append fast path](docs/features/25-append-path.md) | Extend a sorted run when the incoming key range follows its current end. | 1.2.0 | ⚪ Planned |
-| [Selection vectors](docs/features/33-selection.md) | Pass surviving row positions between filters and operators without copying payloads. | 1.2.0 | ⚪ Planned |
-| [Page offset index](docs/features/34-page-index.md) | Locate pages of projected columns from selected physical row positions. | 1.2.0 | ⚪ Planned |
-| [MultiGet](docs/features/36-multiget.md) | Resolve many keys in one snapshot and return results in caller order. | 1.2.0 | ⚪ Planned |
+| [Indexed scans and filtering](docs/features/09-scan.md) | Filter half-open identity ranges and return fields in projection order. | 1.2.0 | 🟡 Experimental |
+| [Pre-sorted insert](docs/features/23-sorted-insert.md) | Validate column fragments and preserve the supplied row order. | 1.2.0 | 🟡 Experimental |
+| [Ordered append fast path](docs/features/25-append-path.md) | Require the first new sort tuple to exceed the committed maximum. | 1.2.0 | 🟡 Experimental |
+| [Selection vectors](docs/features/33-selection.md) | Read matching positions within each projected batch. | 1.2.0 | 🟡 Experimental |
+| [Page offset index](docs/features/34-page-index.md) | Locate pages of projected columns from selected physical row positions. | 1.2.0 | 🟡 Experimental |
+| [MultiGet](docs/features/36-multiget.md) | Resolve many keys in one snapshot and return results in caller order. | 1.2.0 | 🟡 Experimental |
 | [Adaptive granularity](docs/features/24-granularity.md) | Choose row group boundaries using row counts and uncompressed byte estimates. | 1.3.0 | ⚪ Planned |
 | [Sparse serialization](docs/features/28-sparse.md) | Store exceptions to a repeated default while preserving explicit nulls. | 1.3.0 | ⚪ Planned |
 | [Adaptive codec selection](docs/features/31-adaptive-codecs.md) | Choose a permitted encoding per page using measured size and CPU budgets. | 1.3.0 | ⚪ Planned |

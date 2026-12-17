@@ -2,17 +2,13 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
+## Design and usage
 
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.2.0](../stages/1.2.0.md) | Planned | Seek directly to column pages containing a requested interval of rows. |
+The index maps a run, field ID and row interval to a byte offset and encoded length. The reader locates intersecting pages, reads their extents with positioned I/O and gathers requested cells in query order.
 
-An optional index in the partition file maps a segment, field ID and row interval to a byte offset and encoded length. The reader locates the first intersecting page, reads the necessary extents with positioned I/O and discards boundary rows outside the requested interval.
+For example, pages covering `[0, 4)`, `[4, 9)` and `[9, 12)` place rows `[7, 10)` in the last two pages. A second column uses the same physical row positions and its own index entries.
 
-For example, pages covering `[0, 4)`, `[4, 9)` and `[9, 12)` place rows `[7, 10)` in the last two pages. A second column can have different page boundaries. Its lookup uses the same logical row positions and its own index entries.
-
-Validate the index against the pinned [directory](04-layout.md), including integrity, row coverage and checked offset arithmetic. Missing or unusable optional entries require a trusted directory traversal. If the underlying page itself fails validation, report corruption.
+Build the index from the pinned [directory](04-layout.md), checking integrity, row coverage and offset arithmetic. An invalid underlying page returns `Corrupt`.
 
 ## Acceptance checks
 
@@ -21,6 +17,16 @@ Validate the index against the pinned [directory](04-layout.md), including integ
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.2.0](../stages/1.2.0.md) | Experimental | Seek directly to pages of projected columns using a directory cached on one guard. |
 
-Verified: design scope only | Assumptions: proposed behavior | Check before sharing: implementation status.
+The [catalog](../../src/engine/index.rs) verifies all committed frames on first use and retains identity and sort values, row permutations and page locations until the guard is dropped. Existing MPG1 frames have one page per field per run. No persistent secondary index is required. `IndexedReader::indexes` returns a copy scoped to the partition, generation and schema and contract hashes.
+
+Each `PageOffset` identifies the one-based commit sequence and a zero-based physical row interval across the partition. Its absolute byte extent includes the validity bitmap. The [in-memory checksum](../../src/engine/data/pages/index.rs) holds the little-endian four-byte column count followed by the original 32-byte digest. The [positioned reader](../../src/engine/disk/frames.rs) bounds the extent against the pinned prefix before allocation. The decoder reconstructs the header and descriptor and verifies the whole page before gathering cells.
+
+For an indexed cursor, `index_build=true` means the guard had no cached index when the query started. The remaining counters cover predicate and output reads only. `candidate_groups` counts distinct frames touched, `columns_decoded` counts distinct fields, and `pages_skipped` counts directory entries never touched by those reads. `pages_read` includes repeated reads when a field participates in both phases. These counts exclude the initial verification pass.
+
+Rust `mpblaze-base` 1.2.0, experimental local profile. See the [example](../../clients/rust/examples/selective.rs), [offset and checksum tests](../../src/engine/data/pages/index.tests.rs) and [snapshot tests](../../tests/selective/mod.rs).
+
+Verified: Rust page directory and read paths | Assumptions: cooperative local access | Check before sharing: release qualification.

@@ -6,7 +6,6 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.2.0](../stages/1.2.0.md) | Planned | Seek keys, scan half-open ranges and apply typed predicates with verified indexes. |
 | [1.5.0](../stages/1.5.0.md) | Planned | Resolve replacing winners before testing mutable values. |
 | [1.6.0](../stages/1.6.0.md) | Planned | Include patches and deletion barriers in visibility decisions. |
 | [1.9.0](../stages/1.9.0.md) | Planned | Use alternate projections, Top-N and cached results when valid. |
@@ -14,9 +13,7 @@
 
 ### Select visible rows
 
-Pin a snapshot and pass it to `Reader::read` with a `Query`. Use ascending integer keys, range `[42, 45)`, price predicate `> 100` and the ID and price fields. Given `(41, 150), (42, 120), (42, 90), (43, 110), (45, 180)`, an append-only scan returns `(42, 120), (43, 110)`. Without the predicate both copies of 42 survive.
-
-`Reader::get` returns `None` for an absent key and the row with its token for a unique match. Multiple append-only matches return `Conflict`. Use a range scan to retrieve all copies. In replacing mode, if 90 wins over 120 for key 42, `get` returns 90 and the filtered scan returns only `(43, 110)`.
+In replacing mode, resolve winners before evaluating mutable values. For the [append-only fixture](#implemented-behavior), if 90 wins over 120 for key 42, `get` returns 90 and the filtered scan returns only `(43, 110)`.
 
 ### Separate requested order from index choice
 
@@ -42,6 +39,22 @@ Cache keys must distinguish the query, bound values, contract and snapshot depen
 
 ## Implemented behavior
 
-None yet.
+| Target | Status | Observable behavior |
+| --- | --- | --- |
+| [1.2.0](../stages/1.2.0.md) | Experimental | Seek append-only keys, scan half-open identity ranges and apply typed predicates. |
 
-Verified: interface scope | Assumptions: proposed behavior | Check before sharing: implementation status.
+Pin a snapshot and pass it to `Reader::read` with a `Query`. Use ascending integer keys, range `[42, 45)`, price predicate `> 100` and the ID and price fields. Given `(41, 150), (42, 120), (42, 90), (43, 110), (45, 180)`, an append-only scan returns `(42, 120), (43, 110)`. Without the predicate both copies of 42 survive.
+
+`Reader::get` returns `None` for an absent key and the row with its token for a unique match. Multiple append-only matches return `Conflict`. Use a range scan to retrieve all copies.
+
+Use `Partition::encode_key` for `Reader::get` and both `Query.range` endpoints. Supply non-null cells in identity field order. The [index](../../src/engine/index.rs) compares decoded values. Equal endpoints select no rows. Reversed bounds return `ContractMismatch`. A missing identity schema makes key lookups and ranges `Unsupported`.
+
+The [planner](../../src/engine/scan/select.rs) returns rows in schema sort order, retaining physical order among ties. Descending order reverses the complete sequence, including ties. Project a nonempty list of distinct field IDs in output order. Unknown or repeated IDs return `ContractMismatch`. The limit counts matching rows.
+
+The [predicate binder](../../src/engine/expression.rs) accepts Boolean calls to `eq`, `ne`, `lt`, `le`, `gt` and `ge` with a field followed by a literal of the same declared type. Combine two or more conditions with `and`. NULL fails every comparison, including `ne`. Encode fixed-width literals in little-endian form and Boolean values as one byte. UTF-8 and binary literals contain raw bytes. Float comparisons and `Order::By` return `Unsupported`.
+
+Set `Query.index` to `"pages"` for the [snapshot directory](34-page-index.md) or `"full"` for a full decode and sort. A selective query defaults to the directory. An unmodified `Query::all` keeps the full scan. A cursor reports ignored index names and hints.
+
+Rust `mpblaze-base` 1.2.0, experimental local profile. See the [example](../../clients/rust/examples/selective.rs), [reference comparisons](../../tests/selective/mod.rs) and [expression tests](../../src/engine/expression.tests.rs).
+
+Verified: Rust query paths | Assumptions: immutable pinned prefix | Check before sharing: release qualification.

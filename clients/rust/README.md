@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use the [root Cargo package](../../Cargo.toml), version 1.1.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
+Use the [root Cargo package](../../Cargo.toml), version 1.2.0. The [durable example](examples/durable.rs) and [trade descriptor](examples/trades.rs) show a complete workflow. Run these commands from the repository root with a fresh local path.
 
 ```sh
 make example FILE=trades.mpart
@@ -31,6 +31,10 @@ make route ROOT=trades NS=0
 ```
 
 Generate `config::Settings::daily` from a descriptor with a timestamp key. Use `query::TableFactory` on `engine::Local` to create the table. `engine::DailyTable::load` reopens its saved configuration. `DailyTable::append` returns a separate `RouteOutcome` per UTC day. Preserve successful results when retrying other days. See the [usage guide](../../docs/user-guide.md#route-rows-by-utc-day) and [routing tests](../../tests/routing/daily.rs).
+
+### Selective access
+
+Run `make example-selective` to validate ordered column writes and read projected prices from the same snapshot used for point lookups. The [example](examples/selective.rs) and [tests](../../tests/selective/mod.rs) exercise [1.2.0](../../docs/stages/1.2.0.md). Compare warm and cold index costs with `make bench-selective`.
 
 ## Planned behavior
 
