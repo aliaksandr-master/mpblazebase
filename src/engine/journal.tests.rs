@@ -386,7 +386,11 @@ fn malformed_frames_reach_every_reader_before_exposing_a_row() -> Result<()> {
         let file = create(&path, &opts)?;
         file.state()?.disk.append(&bad, 3)?;
         drop(file);
-        assert!(matches!(open(&path, &opts), Err(Error::Corrupt)));
+        let recovered = open(&path, &opts).map(drop);
+        assert!(
+            matches!(recovered, Err(Error::Corrupt)),
+            "{name}: {recovered:?}"
+        );
         opts.storage.read_only = true;
         let file = Local.open_file(&path, &opts)?;
         let guard = file.snapshot()?;

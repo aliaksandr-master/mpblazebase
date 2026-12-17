@@ -1,62 +1,16 @@
 use crate::common::{columns, options, trade};
 use mpblaze_base::{
     Error, Result,
-    accelerators::{ColumnarWriter, FileFactory, InsertOptions, ReorderWindow, RetryPolicy},
+    accelerators::{ColumnarWriter, InsertOptions, ReorderWindow, RetryPolicy},
     concurrency::{Snapshot, Snapshots},
-    engine::{Buffered, Local, QueueOptions, Row},
+    engine::{Buffered, QueueOptions},
     query::{AsyncReader, AsyncRows, Query, Reader},
     write::{AsyncWriter, Batch, Durability, Ordering, Status, Writer},
 };
-use std::{
-    future::{Future, poll_fn},
-    pin::{Pin, pin},
-    sync::Arc,
-    task::{Context, Poll, Wake, Waker},
-    thread,
-    time::{Duration, Instant},
-};
+use std::{future::poll_fn, pin::Pin, thread, time::Duration};
 
-const WINDOW: Duration = Duration::from_secs(60);
-
-fn config() -> QueueOptions {
-    QueueOptions {
-        retention: Some(WINDOW),
-        max_delay: WINDOW,
-        reorder: true,
-        ..QueueOptions::default()
-    }
-}
-
-fn batch(id: u8, durability: Durability) -> Batch<Row> {
-    Batch {
-        retry_id: Some([id; 16]),
-        ordering: Ordering::Unordered,
-        operations: vec![trade(id.into(), 99)],
-        durability,
-    }
-}
-
-struct Notify(thread::Thread);
-impl Wake for Notify {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-}
-
-fn wait<T>(future: impl Future<Output = T>) -> T {
-    let waker = Waker::from(Arc::new(Notify(thread::current())));
-    let mut cx = Context::from_waker(&waker);
-    let mut pending = pin!(future);
-    let start = Instant::now();
-    loop {
-        if let Poll::Ready(value) = pending.as_mut().poll(&mut cx) {
-            return value;
-        }
-        let remaining = Duration::from_secs(10).saturating_sub(start.elapsed());
-        assert!(!remaining.is_zero(), "missing wakeup");
-        thread::park_timeout(remaining);
-    }
-}
+mod support;
+use support::{WINDOW, batch, config, wait};
 
 #[test]
 fn overtake_and_delayed_poll() -> Result<()> {
@@ -270,55 +224,6 @@ fn invalid_options_do_not_create_files() -> Result<()> {
         Err(Error::ContractMismatch)
     ));
     assert!(!path.try_exists()?);
-    Ok(())
-}
-
-#[test]
-fn abrupt_exit() -> Result<()> {
-    const CHILD: &str = "MPB_INGEST_CRASH_FILE";
-    if let Some(path) = std::env::var_os(CHILD) {
-        let file = Buffered::create(std::path::Path::new(&path), &options(), config())?;
-        Writer::accept(&file, batch(1, Durability::Buffered))?;
-        Writer::accept(&file, batch(2, Durability::Durable))?;
-        // Simulate losing the response without running shutdown or destructors.
-        std::process::exit(73);
-    }
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("log");
-    let result = std::process::Command::new(std::env::current_exe()?)
-        .args(["--exact", "ingestion::abrupt_exit"])
-        .env(CHILD, &path)
-        .status()?;
-    assert_eq!(result.code(), Some(73));
-    {
-        let file = Buffered::open(&path, &options(), config())?;
-        assert!(matches!(file.status(1), Err(Error::Conflict)));
-        assert_eq!(file.metrics()?.durable_through, 0);
-        assert!(matches!(
-            Writer::force_sync(&file),
-            Err(Error::UnknownOutcome)
-        ));
-        assert!(matches!(
-            wait(AsyncWriter::barrier(&file, 2)),
-            Err(Error::UnknownOutcome)
-        ));
-        assert_eq!(Writer::accept(&file, batch(2, Durability::Durable))?, 2);
-        assert_eq!(file.snapshot()?.generation(), 1);
-        assert_eq!(Writer::accept(&file, batch(1, Durability::Buffered))?, 3);
-    }
-    assert!(matches!(
-        Local.open_file(&path, &options()),
-        Err(Error::Unsupported)
-    ));
-    let mut read = options();
-    read.storage.read_only = true;
-    let file = Local.open_file(&path, &read)?;
-    let guard = file.snapshot()?;
-    assert_eq!(
-        file.read(&guard, &Query::all(file.schema()))?
-            .collect::<Result<Vec<_>>>()?,
-        [trade(1, 99), trade(2, 99)]
-    );
     Ok(())
 }
 

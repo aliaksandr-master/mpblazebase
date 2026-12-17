@@ -1,7 +1,13 @@
-use std::process::Command;
+use std::{process::Command, sync::Mutex};
+
+// Do not launch a child while another test is closing and reacquiring a lock.
+static CLI: Mutex<()> = Mutex::new(());
 
 #[test]
 fn usage_is_actionable() {
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let binary = env!("CARGO_BIN_EXE_mpblaze");
     let output = Command::new(binary).output().unwrap();
     assert!(!output.status.success());
@@ -19,6 +25,9 @@ use mpblaze_base::{
 #[test]
 fn separate_process_and_inspection_never_modify_bytes() -> Result<()> {
     use std::fs;
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("partition with spaces");
     fs::write(
@@ -116,6 +125,9 @@ fn cli_force_sync_contacts_only_the_explicit_owner() -> Result<()> {
         write::{Batch, Durability, Writer},
     };
     use std::{fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let temp = tempfile::tempdir()?;
     let dir = temp.path().canonicalize()?;
@@ -169,6 +181,9 @@ fn cli_route_reports_the_saved_generation_and_never_creates_a_partition() -> Res
         engine::Local,
         query::TableFactory,
     };
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir()?;
     let mut spec = common::options();
     let clock = &mut spec.schema.fields[1];

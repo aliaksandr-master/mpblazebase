@@ -87,7 +87,7 @@ test-unit: ## Unit tests, optionally FILTER=substring
 	cargo test $(WORKSPACE) --lib -- "$$FILTER"
 
 test-integration: ## API, storage, CLI and I/O integration tests
-	cargo test $(WORKSPACE) --test api --test durable --test cli --test io_path -- "$$FILTER"
+	cargo test $(WORKSPACE) --test api --test durable --test cli --test process --test io_path -- "$$FILTER"
 
 test-doc: ## Rust documentation tests
 	cargo test $(WORKSPACE) --doc
