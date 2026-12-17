@@ -112,7 +112,14 @@ fn scoped_watermarks_and_visibility_survive_restart() -> Result<()> {
     let coverage = file.mutation_coverage(&after, &interval(7, 8))?;
     assert_eq!(coverage.through, 5);
     assert_eq!(coverage.watermark, Some(3));
-    assert_eq!(coverage.groups.len(), 3);
+    let commits = |summary: &mpblaze_base::engine::MutationCoverage| {
+        summary.groups.iter().map(|g| g.commit).collect::<Vec<_>>()
+    };
+    assert_eq!(commits(&coverage), [1, 2, 3]);
+    assert_eq!(
+        commits(&file.mutation_coverage(&after, &interval(8, 9))?),
+        [1, 3, 5]
+    );
     assert_eq!(coverage.groups[1].patches, 1);
     assert_eq!(coverage.groups[1].fields, [2, 3]);
     assert_eq!(coverage.groups[2].ranges, 1);
