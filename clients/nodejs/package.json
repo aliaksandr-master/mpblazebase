@@ -1,0 +1,16 @@
+{
+  "name": "mpblaze",
+  "version": "1.0.0",
+  "description": "Asynchronous Trade client for the local MPBlazeBase worker",
+  "license": "MIT",
+  "author": "Aliaksandr Master",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "engines": { "node": ">=24" },
+  "files": ["src", "example.mjs", "README.md", "LICENSE"]
+}
