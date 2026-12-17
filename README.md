@@ -2,9 +2,9 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.17.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.18.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
-The [Python adapter](clients/python/README.md) uses the local Rust executable for two fixed Trade profiles. Run `make example-python` with a prepared runtime.
+The [Python](clients/python/README.md) and [Node.js](clients/nodejs/README.md) adapters use the same local Rust executable for two fixed Trade profiles. Run `make example-python` or `make example-node` with a prepared runtime. Use `make conformance` to compare all three clients.
 
 ## Try it locally
 
@@ -76,7 +76,7 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Schema evolution](docs/stages/1.15.0.md) | Add compatible fields online and rebuild incompatible tables explicitly. | 1.15.0 | 🟡 Experimental |
 | [Coordinated writers](docs/stages/1.16.0.md) | Submit writes from multiple processes through one fenced partition owner. | 1.16.0 | 🟡 Experimental |
 | [Python client](docs/stages/1.17.0.md) | Use the shared storage and query contracts from Python in this repository. | 1.17.0 | 🟡 Experimental |
-| [Node.js client](docs/stages/1.18.0.md) | Read and write the same partition from Node.js without numeric precision loss. | 1.18.0 | ⚪ Planned |
+| [Node.js client](docs/stages/1.18.0.md) | Read and write the same partition from Node.js without numeric precision loss. | 1.18.0 | 🟡 Experimental |
 
 ## Features
 

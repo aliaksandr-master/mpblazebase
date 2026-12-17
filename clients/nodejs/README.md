@@ -1,19 +1,46 @@
 # Node.js client
 
-**Planned** · [First workflow](../../docs/stages/1.18.0.md) · [Client matrix](../README.md)
+**Experimental 1.0.0** · [Core 1.18.0](../../docs/stages/1.18.0.md) · [Client matrix](../README.md)
 
-The package, native binding, type declarations and examples will live here. Keep blocking I/O off the event loop.
+## Getting started
 
-## Planned behavior
+Use an existing Node.js 24.21.0 executable and the local Rust worker. Set `NODE` to the executable if necessary. From the repository root run `make example-node`. The [example](example.mjs) creates a disposable mutable file, inserts a trade, patches it and reopens it read-only.
 
-Open a partition, issue a named view with typed parameters and consume an asynchronous batch stream. Use BigInt for wide IDs, explicit decimal coefficients and scales, and exact nanosecond timestamps. A buffer must own its bytes or keep a native snapshot pin.
+Run `make package-node` for a standalone source archive at `target/mpblaze-node-1.0.0.tar.gz`. Extract into a fresh `mpblaze` directory in your application and import `./mpblaze/src/index.mjs`. Supply the trusted worker built by `make client-core`. This ESM package has [type declarations](src/index.d.mts) and no package dependencies.
 
-## Acceptance checks
+```js
+import { Client } from './mpblaze/src/index.mjs'
 
-Reject an unsafe Number before admission. Verify cancellation, delayed garbage collection, typed errors and precision against the same Rust and Python fixture. Run the [shared cases](../conformance/README.md) on every supported version.
+const db = await Client.open('new.mpart', {
+  binary: 'target/dist/mpblaze', create: true, mutable: true
+})
+try {
+  const id = 9007199254740993n
+  const price = { coefficient: 123400n, scale: 4 }
+  const timestampNs = 1700000000000000001n
+  const first = await db.insert([{ id, price, timestampNs, revision: 4n }])
+  await db.barrier(first)
+  const { token } = await db.get(id)
+  const ticket = await db.patch(id, token, 5n, { coefficient: 123500n, scale: 4 })
+  await db.barrier(ticket)
+  console.log(db.capabilities, await db.total())
+} finally {
+  await db.close()
+}
+```
 
 ## Implemented behavior
 
-None yet.
+[Client](src/index.mjs) owns a local worker with asynchronous pipes. Use `create: true` only on a fresh path. Reopen with the same `mutable` flag. Set `readOnly: true` for a reader. Check `capabilities` for the core version, registry, operations, functions and profile. Close the client explicitly, including on failure. Worker I/O is asynchronous. Batch encoding and page conversion use the event loop.
 
-Verified: design scope only | Assumptions: planned client | Check before sharing: implementation evidence.
+The [codec](src/codec.mjs) requires BigInt for u64 IDs, revisions, commit sequences, signed i64 nanoseconds and signed i128 decimal coefficients. Use Number for scale 4 and the u32 operation index. Keep a null price distinct from zero. Floats, unsafe integers, wrong scales and out-of-range values fail before submission. `insert` takes 1 to 200,000 trades subject to engine limits. `sync` and `barrier(ticket)` report the durable prefix. `get` returns null for a missing ID. Append-only preserves duplicates, reports `Conflict` on ambiguous lookup and rejects `patch` with `Unsupported`. For mutable files, use a fresh complete token after every successful patch.
+
+`scan()` returns an array. Iterate `for await (const batch of db.batches(1024))` for owned batches from one snapshot. The worker materializes the bounded result first and sends up to 8192 rows per page. Breaking the loop releases an unfinished cursor. If driving the iterator manually, call `return()` before starting another scan. Previously returned values remain valid after GC or shutdown. `above(price)` selects rows, `idsAbove(price)` projects IDs, and `total()` returns `{ count, sum }`. Thresholds require decimal(38,4). The shared [Trade profiles](../conformance/README.md#trade-exchange) and these fixed plans define the adapter scope.
+
+Use `barrier(ticket, { signal })` to abort waiting. The accepted write remains in effect. Recheck with the same ticket. Handle `BridgeError.code` for typed failures. A lost response means `UnknownOutcome`. Reopen and reconcile before considering replay. The [transport](src/transport.mjs) never retries a write. The queue allows 64 ordinary requests (including the active one) and 32 MiB of request payloads, with a reserved cursor slot. Handle `Backpressure` by reducing concurrency. A pending filesystem operation may delay shutdown.
+
+## Release notes
+
+1.0.0 introduces [the typed API](index.test.mjs), [checked conversions](codec.test.mjs), [transport tests](transport.test.mjs), [three-client matrix](conformance.mjs) and [benchmarks](bench.mjs). See [development commands](../../docs/development.md#nodejs-workflow).
+
+Verified: local Node.js and Rust worker | Assumptions: trusted worker and supported filesystem | Check before sharing: runtime and negotiated capabilities.

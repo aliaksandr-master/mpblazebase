@@ -53,6 +53,10 @@ The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original r
 
 [1.16.0 coordination](stages/1.16.0.md) uses the existing MPQ1 profile. Its socket frames, session and fencing tokens are transient. Earlier journal inspectors can check the same file after the owner exits. Use the same retry window across restarts. A new endpoint cannot extend expired retry protection.
 
+[Core 1.17.0](stages/1.17.0.md) adds an experimental local bridge for the exact append-only and mutable Trade profiles. Registry 1 and the operation list are negotiated before opening a file. The adapter version is independent. No disk feature is added. A host without a matching worker cannot use this API.
+
+[Core 1.18.0](stages/1.18.0.md) retains the 1.17 worker protocol and storage profiles. The [Node.js 1.0.0 client](../clients/nodejs/README.md) requires compatible 1.x capabilities from 1.17 onward. A host must preserve all integer bits, scale and nulls. Shared users transfer ownership by closing the previous worker.
+
 ## Which properties may be ignored?
 
 | Input | Older application or core | Required outcome |
@@ -91,6 +95,4 @@ Every stage must provide all of the following before it can be marked Ready.
 - Ship matching CLI diagnostics, documentation and benchmarks. Record CPU, memory, I/O, latency and any regression against a comparable baseline. Document the qualified OS, filesystem and device combinations.
 - Build the Rust core on its own. Run client conformance separately. Only the stage introducing a given adapter requires its first release.
 
-Verified: design scope only | Assumptions: target compatibility policy | Check before sharing: release evidence.
-
-[Core 1.17.0](stages/1.17.0.md) adds an experimental local bridge for the exact append-only and mutable Trade profiles. Registry 1 and the operation list are negotiated before opening a file. The adapter version is independent. No disk feature is added. A host without a matching worker cannot use this API.
+Verified: local release checks for experimental profiles | Assumptions: cooperative clients | Check before sharing: target storage and client versions.

@@ -6,7 +6,7 @@
 
 ## Implemented behavior
 
-Use [TradeBridge::options](../../src/engine/host.rs) with [the native fixture](examples/conformance.rs) to exchange append-only and mutable Trade files with the [Python client](../python/README.md). Run `make test-python` for both directions.
+Use [TradeBridge::options](../../src/engine/host.rs) with [the native fixture](examples/conformance.rs) to exchange append-only and mutable Trade files with [Python](../python/README.md) and [Node.js](../nodejs/README.md). Run `make test-python` for Python alone or `make conformance` for all three clients.
 
 Select [local coordination](../../docs/user-guide.md#coordinate-local-processes) for a shared journal. Run the [producer example](examples/coordinated.rs) with `make example-coordinated ROOT=writers` or exercise the [multi-process test](../../tests/coordinated.rs).
 

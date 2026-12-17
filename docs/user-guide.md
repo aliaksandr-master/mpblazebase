@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.17.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.18.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.17.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.18.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -672,3 +672,7 @@ For a new process, call `shutdown()` then drop the authority before reopening. A
 ## Use Python
 
 The [Python 1.0.0 guide](../clients/python/README.md) covers creation, reopening, typed errors, conditional updates and cancellation. This adapter uses [two exact Trade profiles](../clients/conformance/README.md#trade-exchange) and a private local worker. Close a writer before transferring ownership. Use `ids_above` for projected reads and `total` for the built-in aggregate to avoid constructing every row in Python. Use [the native API](../clients/rust/README.md) for custom schemas or other plans. See [measurements and limits](stages/1.17.0.md).
+
+## Use Node.js
+
+The [Node.js 1.0.0 guide](../clients/nodejs/README.md) demonstrates exact BigInt fields, decimal coefficients, tokens and errors on the same Trade files. Read `client.capabilities` before issuing a request. Keep the token from `get` for a conditional price patch. Use `for await` over `batches()` for owned rows. Cancelling `barrier(ticket, { signal })` stops the wait. Call `barrier(ticket)` again to check the durable prefix. Always await `close()` when done. Use `make conformance` to compare the [three adapters](../clients/conformance/README.md#trade-exchange) and [the stage report](stages/1.18.0.md) to assess conversion and event-loop costs.

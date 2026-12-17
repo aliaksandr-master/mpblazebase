@@ -23,6 +23,7 @@ The larger targets include their prerequisites. Pick the last stage you need. Ru
 - Use GNU Make 3.81 or later, Bash, Git, a native C compiler and a local APFS or ext4 directory for the checkout, build output and temporary files.
 - Keep the [pinned Rust toolchain](https://github.com/aliaksandr-master/mpblazebase/blob/main/rust-toolchain.toml) with rustfmt, Clippy and LLVM tools available locally. The minimum-version check also uses Rust 1.100.0. Use the native host target.
 - Populate the Cargo cache for [Cargo.lock](../Cargo.lock) and the local RustSec database before offline work. Have cargo-nextest, cargo-llvm-cov, cargo-deny, cargo-audit and cargo-mutants available on PATH.
+- For a full release, prepare the [Python runtime](#python-workflow) and [Node.js runtime](#nodejs-workflow) separately. Neither is required for Rust-only CI.
 - The workflow uses ShellCheck, shfmt, Perl, jq, curl, shasum tar and standard Unix utilities. `make doctor` checks tool discovery and locked metadata. It does not install tools, refresh advisories or test registry credentials.
 
 Normal builds and checks run offline with frozen dependencies. Missing tools, cache entries or advisory data require separate provisioning. Only publication, its online rehearsal and registry verification need network access.
@@ -118,3 +119,19 @@ The optional [Python package](../clients/python/README.md) requires a project `.
 | Distribute locally | `make package-python` | Import and test the source zip against the dist worker |
 
 `make coverage-python` traces executable lines in the package, including worker threads, using CPython line events and code objects. `make client-core` builds only the optimized Rust executable and fixture under `target/dist`. `make check` and `make ci` keep the Rust workflow independent. `make release-check` and `make publish` require `make client-check` and include adapter sources in the Cargo archive. Publication goes to crates.io only.
+
+## Node.js workflow
+
+Use an existing Node.js 24.21.0 executable. Set the environment variable `NODE` to its absolute path before running Make if the default `node` differs. The [ESM client](../clients/nodejs/README.md) uses built-in modules only. No package manager, installation step or TypeScript compiler is required to run it.
+
+| When | Command | Result |
+| --- | --- | --- |
+| Edit JavaScript | `make lint-node` | Verify Node version and syntax |
+| Edit codec or transport | `make test-node` | Test with GC enabled and enforce 95% lines, functions and branches in the client |
+| Try a complete update | `make example-node` | Insert an exact value, patch with a token and reopen |
+| Compare runtime costs | `make bench-node` | Native work, transport, conversion, retained buffers and event-loop delay |
+| Distribute locally | `make package-node` | Compare extracted sources and run the example from the archive |
+| Change any shared contract | `make conformance` | Reopen files across Rust, Python and Node.js and verify writes and rejected retries |
+| Validate all adapters | `make client-check` | Both language suites, archives, examples, benchmarks and cross-reader matrix |
+
+`make coverage-node` is the test target behind `make test-node`. Run `make conformance` with both runtimes available. These checks are included in `make release-check`. Rust-only and Python-only targets do not invoke Node.js. The Node archive is a local source distribution. No upload to a JavaScript registry is part of `make publish`.

@@ -2,11 +2,7 @@
 
 [Rust contract](../../src/bindings.rs) | [Roadmap](../../README.md)
 
-## Planned behavior
-
-| Target | Status | Observable behavior |
-| --- | --- | --- |
-| [1.18.0](../stages/1.18.0.md) | Planned | Expose the same operations in Node.js with lossless wide integers. |
+## Design and usage
 
 ### Pass a record between hosts
 
@@ -36,11 +32,13 @@ TSDB is an independent consumer of these primitives. It may add partition calend
 
 ## Implemented behavior
 
+The [Node.js example](../../clients/nodejs/example.mjs) and [three-client matrix](../../clients/nodejs/conformance.mjs) reuse the 1.17 protocol with BigInt fields and asynchronous delivery.
+
 The [Python example](../../clients/python/example.py) and [cross-reader tests](../../clients/python/conformance.py) exercise the local [Rust bridge](../../src/engine/host.rs).
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
 | [1.17.0](../stages/1.17.0.md) | Experimental | Exchange fixed Trade files between Python and Rust with owned batches. |
+| [1.18.0](../stages/1.18.0.md) | Experimental | Exchange exact Trade values, tokens and barriers from Node.js. |
 
-
-Verified: local generation tests | Assumptions: cooperative local access | Check before sharing: storage qualification.
+Verified: local cross-reader tests | Assumptions: cooperative local access | Check before sharing: storage qualification.
