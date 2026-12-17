@@ -425,3 +425,6 @@ fn codegen_emits_only_valid_selections_and_preserves_input() -> Result<()> {
     assert_eq!(std::fs::read(path)?, golden);
     Ok(())
 }
+
+#[path = "evolution/cli.rs"]
+mod evolution;

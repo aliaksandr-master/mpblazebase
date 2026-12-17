@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.14.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.15.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.14.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.15.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -624,3 +624,35 @@ Read with `saved.read(&guard)`. Compare `report.through` with `guard.visible_thr
 Choose one saved view and parameter set per file. Group by non-null integer fields or a time bucket. Select count, sum, min, max, high, low or mean. Filters, explicit ordering, open and close require dynamic execution. Changing parameters or definitions selects a fresh dynamic result until another refresh. See the [storage and fallback rules](stages/1.14.0.md#optional-records).
 
 The optional area can contain a sort projection or saved aggregates. Building one over the other fails. Defragmentation may release the area. A reported checksum does not certify coverage. Treat a failed refresh separately from a failed source operation. Compaction may already have completed. Reopen after `UnknownOutcome`, check the file and inspect the visible state before retrying.
+
+## Change a day schema
+
+Use [EvolvingDay](../src/engine/table/evolution.rs) for a dedicated single UTC day on qualified local storage. All readers and writers use one owner. Reserve space for a full new file per attempt. Keep the directory private and stable. Never edit the head, link generations or open them for direct writes.
+
+Run the [example](../clients/rust/examples/evolution.rs) with a new directory name. It stores trade 42, adds a nullable fee with ID 8, then stores trade 43 with fee 7. A pinned query still sees the first trade alone. The new reader gets NULL and 7. The example leaves two alternative proposals in that directory.
+
+```sh
+make example-evolution ROOT=fees
+make schema-diff ROOT=fees NEXT=next.toml
+make migrate ROOT=fees NEXT=next.toml
+make migrate ROOT=fees NEXT=next.toml APPLY=1
+```
+
+The diff validates the contract and lists table IDs, keys, ordering, row limits and ignored hints. The preview scans the committed input without creating a target. Compare `through`, physical and visible counts, control sum and digest against the applied report. Stop writers across preview and application if both must capture the same input. A successful command prints `applied=true`. Run CLI commands with the embedded owner and its handles closed.
+
+To change key order instead, start with another new directory. The explicit rebuild uses a different table ID and retains both copies. Only append-only files support a key or sort change.
+
+```sh
+make example-evolution ROOT=rekey
+make schema-diff ROOT=rekey NEXT=rebuild.toml
+make rebuild ROOT=rekey NEXT=rebuild.toml
+make rebuild ROOT=rekey NEXT=rebuild.toml APPLY=1
+```
+
+In Rust, create the initial settings with `Settings::daily` or `Settings::daily_versioned`. Call `EvolvingDay::create(settings, 19700101)` for 1970-01-01 or `EvolvingDay::open(root)` for an existing catalog. Obtain both objects together with `owner.current()`. The return value contains a settings copy and an `Arc<Partition>`. Keep the handle alive as long as its snapshots are needed.
+
+For a new contract, generate fresh settings from the complete new schema with empty input hashes. Increase the schema version and the top-level TOML generation. Preserve all prior fields in order. Append nullable fields with fresh IDs. Supply a single filename inside the owner directory to `owner.proposed(path, false)`, or pass the new TOML to `owner.candidate(text, false)`. Call `owner.preview(&plan)` then `owner.execute(&plan)`. For a rebuild set the flag to true and use a new table ID. The [migration traits](../src/migration.rs) are available through the owner and `owner.migration(&plan)`.
+
+Refresh the configuration and file together after cutover. Bind an earlier view catalog once with `views.projected(&file)`. Bind individual views to fresh guards on that file. This also works for strict generated plans over the original fields. A changed key, sort or column type fails validation. Writers must supply the entire current row. A retired writer returns `StaleOwner`.
+
+On `Conflict`, release competing owners or let an active rewrite finish. A concurrent append during the copy also causes a conflict. Reload the current configuration before retrying. On `UnknownOutcome` drop all handles, reopen and inspect the selected generation first. A damaged root pair blocks migration even when an older reader can recover one valid prefix. Keep the files for recovery and reconcile with a verified backup before resuming. Earlier files and incomplete candidates remain on disk. Keep them until all readers finish and the new generation has been independently verified. See the [limits and recovery checks](stages/1.15.0.md#day-catalog).

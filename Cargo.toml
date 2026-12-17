@@ -120,6 +120,10 @@ path = "clients/rust/examples/codegen.rs"
 name = "materialized"
 path = "clients/rust/examples/materialized.rs"
 
+[[example]]
+name = "evolution"
+path = "clients/rust/examples/evolution.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"

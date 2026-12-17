@@ -75,6 +75,7 @@ cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/agg.mpart"
 bash scripts/compiled.sh smoke
 cargo run "${flags[@]}" --example materialized -- create "$scratch/saved.mpart" "$scratch/saved.toml"
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/saved.mpart"
+cargo run "${flags[@]}" --example evolution -- smoke
 cargo run "${flags[@]}" --example views -- create "$scratch/views.mpart" "$scratch/views.toml"
 cargo run "${flags[@]}" --bin mpblaze -- explain-view "$scratch/views.mpart" "$scratch/views.toml" above_price
 cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/views.mpart"

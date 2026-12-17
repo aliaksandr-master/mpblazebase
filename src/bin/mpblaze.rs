@@ -1,7 +1,7 @@
 //! Local file diagnostics, maintenance and synchronization through a live owner.
 use mpblaze_base::{
     codegen::EntryPoint,
-    engine::{ControlSocket, DailyTable, Inspector, Partition},
+    engine::{ControlSocket, DailyTable, EvolvingDay, Inspector, Partition},
     maintenance::{Command, CommandControl, Mode},
 };
 use std::{
@@ -18,6 +18,65 @@ fn report(events: &[mpblaze_base::maintenance::Diagnostic]) -> io::Result<()> {
     out.flush()
 }
 
+fn evolution(
+    action: &str,
+    root: &Path,
+    candidate: &Path,
+    dry_run: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let owner = EvolvingDay::open(root)?;
+    let plan = match action {
+        "schema-diff" => owner
+            .proposed(candidate, false)
+            .or_else(|_| owner.proposed(candidate, true))?,
+        _ => owner.proposed(candidate, action == "rebuild")?,
+    };
+    let from = &plan.schema.from;
+    let to = &plan.schema.to;
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "generation={} next={} schema={} next_schema={} rebuild={} keys={:?}->{:?} sort={:?}->{:?}",
+        plan.from.version,
+        plan.to.version,
+        from.version,
+        to.version,
+        plan.schema.rebuild,
+        from.key_fields,
+        to.key_fields,
+        from.sort_key,
+        to.sort_key
+    )?;
+    writeln!(out, "{}", owner.explain(&plan)?)?;
+    for field in &to.fields[from.fields.len()..] {
+        writeln!(
+            out,
+            "add id={} name={:?} type={:?} default=NULL",
+            field.id, field.name, field.data_type
+        )?;
+    }
+    if action != "schema-diff" {
+        let report = if dry_run {
+            owner.preview(&plan)?
+        } else {
+            owner.execute(&plan)?
+        };
+        writeln!(
+            out,
+            "applied={} through={} rows={} visible={} payload_bytes={} control={} digest={:02x?}",
+            !dry_run,
+            report.through,
+            report.rows,
+            report.visible,
+            report.payload_bytes,
+            report.control,
+            report.digest
+        )?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let operation = args.next();
@@ -27,6 +86,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.next(),
             args.next(),
         ) {
+            (Some(action @ ("schema-diff"|"migrate"|"rebuild")),Some(root),Some(candidate)) => {
+                let dry_run = match args.next() {
+                    None => false,
+                    Some(flag) if flag=="--dry-run" && action!="schema-diff" && args.next().is_none() => true,
+                    _ => return Err("invalid migration arguments".into()),
+                };
+                return evolution(action, Path::new(&root), Path::new(&candidate),dry_run);
+            }
             (Some("codegen"), Some(path), Some(views)) if args.len() > 0 => {
                 let names = args.collect::<Vec<_>>();
                 let names = names.iter().map(|name| name.to_str().ok_or("invalid view name")).collect::<Result<Vec<_>, _>>()?;
@@ -71,7 +138,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check|analyze|verify> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
+                "usage: mpblaze <inspect|check|analyze|verify> FILE | codegen FILE VIEWS NAME... | explain-view FILE VIEWS NAME | schema-diff ROOT NEXT | <migrate|rebuild> ROOT NEXT [--dry-run] | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
                     .into(),
             ),
         };

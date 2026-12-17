@@ -84,6 +84,8 @@ For [compiled views](stages/1.13.0.md) run `make test-unit FILTER=named`, `make 
 
 For [materialized results](stages/1.14.0.md) run `make test-unit FILTER=saved`, `make test-unit FILTER=ledger` and `make test-integration FILTER=materialized`. Check the [example](../clients/rust/examples/materialized.rs) with `make example-materialized FILE=saved.mpart VIEWS=saved.toml`. Use `make bench-materialized` to compare the same warmed snapshots and measure extra write traffic.
 
+For [schema transfers](stages/1.15.0.md), run `make test-unit FILTER=transfer`, `make test-unit FILTER=evolution`, `make test-unit FILTER=projected` and `make test-integration FILTER=evolution`. Compare `make bench-evolution` before and after changes to frame copying or sync. Use `make example-evolution ROOT=fees` and the [schema commands](user-guide.md#change-a-day-schema) to exercise preview and publication in an isolated new directory.
+
 After queue, journal or shutdown changes run `make test-integration FILTER=ingestion` and `make example-ingestion FILE=queued.mpart` on a new file. Use `make force-sync SOCKET=/absolute/private/control.sock` only with a running owner that enabled the socket. Compare the final durable interval in `make bench-ingestion` against the [reference workload](stages/1.4.0.md#measurements).
 
 Run `make example-compression FILE=grouped.mpart` on a new path and `make check-file FILE=grouped.mpart` to inspect the actual codecs. Run `make bench-compression` after changing page layout, compression or decoding. Compare sizes and timings only after both logical hashes match. See the [benchmark protocol](stages/1.3.0.md#measurements).
