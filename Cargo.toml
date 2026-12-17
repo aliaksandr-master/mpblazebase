@@ -104,6 +104,10 @@ path = "clients/rust/examples/paths.rs"
 name = "parallel"
 path = "clients/rust/examples/parallel.rs"
 
+[[example]]
+name = "views"
+path = "clients/rust/examples/views.rs"
+
 [profile.dist]
 inherits = "release"
 lto = "thin"

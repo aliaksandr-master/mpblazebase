@@ -26,6 +26,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.next(),
             args.next(),
         ) {
+            (Some("explain-view"), Some(path), Some(views)) if args.len() == 1 => {
+                let name = args.next().ok_or("missing view name")?;
+                let name = name.to_str().ok_or("invalid view name")?;
+                let message = Inspector::open(Path::new(&path))?.explain_view(Path::new(&views), name)?;
+                writeln!(io::stdout().lock(), "{message}")?;
+                return Ok(());
+            }
             (Some("analyze"), Some(path), None) => (Command::Analyze, path),
             (Some(operation @ ("compact" | "optimize" | "defragment" | "seal")), Some(path), flag)
                 if flag.as_ref().is_none_or(|f| f == "--dry-run") && args.next().is_none() => {
@@ -54,7 +61,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             _ => return Err(
-                "usage: mpblaze <inspect|check|analyze|verify> FILE | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
+                "usage: mpblaze <inspect|check|analyze|verify> FILE | explain-view FILE VIEWS NAME | route ROOT TIMESTAMP_NS | force-sync SOCKET | <compact|optimize|defragment|seal> FILE [--dry-run]"
                     .into(),
             ),
         };

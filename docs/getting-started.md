@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.10.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.11.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -100,7 +100,7 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.10.0"
+mpblaze-base = "=1.11.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
@@ -174,6 +174,7 @@ For later runs, replace `Local.create_file(path, &options)?` with `Local.open_fi
 - [Seal a new partition](user-guide.md#seal-a-partition) using `make example-sealing FILE=archive.mpart`. Run `make verify-file FILE=archive.mpart` and look for `visible_rows=2` and `verified=true`.
 - [Rank trades by price](user-guide.md#rank-rows-and-reuse-a-filter) using `make example-paths FILE=quotes.mpart`. Check for `[2, 1]`, then `[3, 2]` both before and after rebuilding the index.
 - [Filter prices and venues](user-guide.md#parallel-scans) with `make example-parallel FILE=parallel.mpart`. Expect 16,384 venue matches and 27,778 price matches. Verify the file with `make check-file FILE=parallel.mpart`.
+- [Reload a price filter](user-guide.md#named-views) with `make example-views FILE=prices.mpart VIEWS=views.toml`. Expect `[43]` and then `[42,43]`. Use fresh paths for both files.
 - [Diagnose an error](user-guide.md#troubleshooting) before retrying a failed write.
 
 Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.

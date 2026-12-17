@@ -350,3 +350,40 @@ fn seal_cli_previews_a_closed_file_and_verifies_the_digest() -> Result<()> {
     assert!(!run("compact", &[])?.status.success());
     Ok(())
 }
+
+#[test]
+fn explain_view_validates_all_definitions_without_changing_the_file() -> Result<()> {
+    let _serial = CLI
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("day");
+    let config = temp.path().join("views.toml");
+    let golden = include_bytes!("../clients/conformance/raw-v2.golden");
+    std::fs::write(&path, golden)?;
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mpblaze"))
+            .arg("explain-view")
+            .arg(&path)
+            .arg(&config)
+            .args(args)
+            .output()
+    };
+    std::fs::write(
+        &config,
+        "generation=1\n[views.prices]\nselect=['price_ticks']\n",
+    )?;
+    let report = call(&["prices"])?;
+    assert!(report.status.success(), "{:?}", report.stderr);
+    assert!(String::from_utf8_lossy(&report.stdout).contains("required=1,2\n"));
+    for args in [&[][..], &["unknown"][..], &["prices", "extra"][..]] {
+        assert!(!call(args)?.status.success());
+    }
+    std::fs::write(
+        &config,
+        "generation=2\n[views.prices]\nselect=['missing']\n",
+    )?;
+    assert!(!call(&["prices"])?.status.success());
+    assert_eq!(std::fs::read(path)?, golden);
+    Ok(())
+}

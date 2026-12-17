@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.10.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.11.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.10.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.11.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. There is no in-place conversion or schema migration. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -438,6 +438,49 @@ On an existing fixed-width partition pass `ScanHint::Parallel { max_workers }` a
 Read `next_batch()?` until `None`. Process each borrowed batch before advancing. Check `cursor.diagnostics()` for ignored hints and kernel counts. `cursor.metrics()` returns `None` for serial fallback. If any physical group spans more than eight jobs, the serial projector takes over and reports `serial=page_reuse`. Inspect the final byte counters after EOF or `cursor.cancel()`. Cancellation waits for current reads, drops queued results and releases the cursor's pin. Drop independent snapshot guards when done. A read error ends the scan and must be handled.
 
 For a new MPG2 file, set `field.codecs = vec!["dictionary".into()]` on a `u64` field before `options.enable_page_codecs()?`. All consumers need [MPD1](stages/1.10.0.md#dictionary-format). Request `ScanHint::CompressedExecution` for equality against a literal. For signed `i64` prices, a single `gt` comparison can use the vector loop automatically in worker scans. Nulls never match either predicate. See [measurements and memory limits](stages/1.10.0.md#measurements).
+
+## Named views
+
+Run the following commands with two new local paths. The [example](../clients/rust/examples/views.rs) creates the configuration first and leaves both files for inspection. Use an application-controlled directory.
+
+```sh
+make example-views FILE=prices.mpart VIEWS=views.toml
+make explain-view FILE=prices.mpart VIEWS=views.toml NAME=above_price
+make check-file FILE=prices.mpart
+```
+
+Keep the view document separate from daily routing settings. The saved definition compares the signed 128-bit price at scale 8 with a parameter that permits up to 20 decimal digits at that same scale.
+
+```toml
+generation = 1
+
+[views.above_price]
+parameters = { minimum = "decimal(20,8)" }
+select = ["trade_id", "price"]
+filter = "price > :minimum"
+```
+
+Load the definitions once, then bind a name and a snapshot. A price of 100 at scale 8 has an unscaled value of 10,000,000,000. The example returns ID 43 with price 101.50000000. ID 42 is exactly at the threshold. ID 44 has no price.
+
+```rust
+use mpblaze_base::{
+    concurrency::Snapshots,
+    engine::{ViewCatalog, ViewValue},
+    views::Executor,
+};
+
+let catalog = ViewCatalog::load(&file, std::path::Path::new("views.toml"))?;
+let guard = file.snapshot()?;
+let view = catalog.bind("above_price", &file, &guard)?;
+let args = [ViewValue::decimal(10_000_000_000, 8)];
+let rows = view.execute(&guard, view.plan(), &args)?;
+```
+
+Pass values in the order of the TOML parameter declarations. Use `ViewValue::signed` for `i64` and `ViewValue::unsigned` for `u64`. Missing, null, extra, wrong-scale and out-of-precision arguments fail before the scan. Use `view.read(&args)` for repeated calls on the same guard or `view.query(&args)` to build an ordinary query. An explicit `Executor::execute` call checks the guard address, partition, generation and visible prefix, then runs the matching plan on the original pinned guard. The `required` list in `explain-view` includes the projection, filter, explicit order, physical sort keys, identity fields and revision field.
+
+The [grammar and limits](stages/1.11.0.md#definition-contract) allow comparisons joined by uppercase `AND`. An optional `order = ["price", "trade_id"]` selects ascending sort keys. Omitting `filter` intentionally selects all visible rows. An invalid expression fails the whole document.
+
+To change the definition, edit a candidate string, increment `generation` and call `catalog.reload(&candidate)?`. This updates only the current catalog in memory. An invalid edit or stale generation preserves the active definitions. The example changes `>` to `>=` in generation 2 and returns IDs 42 and 43. The original binding still returns ID 43. The command-line inspector reads generation 1 from disk. Persist your chosen document separately for the next process start.
 
 ## Inspect and check
 
