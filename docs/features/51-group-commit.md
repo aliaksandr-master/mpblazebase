@@ -1,6 +1,6 @@
 # Bounded adaptive batching
 
-[Roadmap](../../README.md) · [1.27.0 · Adaptive group commit](../stages/1.27.0.md) · [Underlying contract](06-write.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](06-write.md)
 
 ## Planned behavior
 

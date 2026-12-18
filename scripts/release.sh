@@ -67,11 +67,17 @@ archive_cargo() {
     CARGO_TARGET_DIR="$target" CARGO_BUILD_BUILD_DIR="$target" cargo "$@"
 }
 
+check_license() {
+    jq -e '[.packages[] | select(.name == "mpblaze-base") | .license] == ["Apache-2.0"]' <<<"$1" >/dev/null ||
+        fail "Expected Apache-2.0 for mpblaze-base."
+    [[ -s LICENSE && -s NOTICE ]] || fail "Expected nonempty LICENSE and NOTICE."
+}
+
 package() {
     archive_cargo package --locked --offline --frozen --allow-dirty
     local dir=${archive%.crate}
     local file
-    for file in Cargo.toml.orig Cargo.lock LICENSE README.md docs/getting-started.md docs/user-guide.md \
+    for file in Cargo.toml.orig Cargo.lock LICENSE NOTICE README.md docs/getting-started.md docs/user-guide.md \
         docs/development.md docs/performance-plan.md \
         clients/conformance/previous.mjs clients/conformance/previous.py \
         clients/rust/examples/shards.rs clients/rust/examples/shard_queries.rs \
@@ -126,8 +132,8 @@ verify() {
     local expected=$1
     registry | jq -er --arg version "$version" --arg sha "$expected" '
         .version | select(.crate == "mpblaze-base" and .num == $version and
-        .license == "MIT" and .yanked == false and .checksum == $sha) |
-        "Verified \(.crate) \(.num) on crates.io (MIT), SHA-256 \(.checksum)"' ||
+        .license == "Apache-2.0" and .yanked == false and .checksum == $sha) |
+        "Verified \(.crate) \(.num) on crates.io (\(.license)), SHA-256 \(.checksum)"' ||
         fail "Registry verification failed. Check crates.io before attempting another upload."
 }
 
@@ -162,6 +168,7 @@ bump() {
     stable "${VERSION:-}"
     stable "$version"
     clean
+    [[ $(git symbolic-ref --quiet --short HEAD) == dev ]] || fail "Prepare release versions only on dev."
     jq -en --arg old "$version" --arg new "$VERSION" \
         'def parts: split(".") | map(tonumber); ($new|parts) > ($old|parts)' >/dev/null ||
         fail "VERSION must be higher than $version."
@@ -187,6 +194,9 @@ main() {
     local metadata version archive head
     if [[ $1 == publish ]]; then head=$(git rev-parse HEAD); fi
     metadata=$(cargo metadata --format-version 1 --no-deps --locked --offline --frozen)
+    case $1 in
+        package | dry-run | publish | verify) check_license "$metadata" ;;
+    esac
     version=$(jq -er '.packages[] | select(.name == "mpblaze-base") | .version' <<<"$metadata")
     archive="$(jq -er '.target_directory' <<<"$metadata")/registry/target/package/mpblaze-base-$version.crate"
     case $1 in

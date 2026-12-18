@@ -1,6 +1,6 @@
 # Persisted index hints
 
-[Roadmap](../../README.md) · [1.30.0 · Cold index startup](../stages/1.30.0.md) · [Underlying contract](34-page-index.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](34-page-index.md)
 
 ## Planned behavior
 

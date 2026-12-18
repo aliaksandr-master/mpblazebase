@@ -1,10 +1,10 @@
 # Parallel partial aggregates
 
-[Roadmap](../../README.md) · [1.22.0 · Shard aggregates](../stages/1.22.0.md) · [Underlying contract](16-aggregates.md)
+[Roadmap](../../README.md) · [1.21.0 · Shard aggregates](../stages/1.21.0.md#shard-ohlcv) · [Underlying contract](16-aggregates.md)
 
 ## Implemented behavior
 
-**Experimental in 1.22.0**
+**Experimental in 1.21.0**
 
 The [Rust reduction](../../src/engine/table/shards/read/totals.rs) returns one candle over the [selected files](45-shard-reads.md). It accepts integer and decimal field IDs. Unknown IDs return `InvalidSchema` and unsupported types return `Unsupported` even on empty input. Each output uses the corresponding input scale. Values must fit i128.
 

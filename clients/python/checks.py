@@ -67,6 +67,7 @@ def package():
 
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert project["version"] == mpblaze.__version__
+    assert project["license"] == "Apache-2.0"
     archive = Path(os.environ["MPB_PY_ZIP"])
     assert archive.name == f'mpblaze-{project["version"]}.zip'
     archive.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +75,10 @@ def package():
         for path in [*SOURCES, ROOT / "README.md", ROOT / "pyproject.toml"]:
             out.write(path, str(path.relative_to(ROOT)))
         out.write("LICENSE")
+        out.write("NOTICE")
+    with zipfile.ZipFile(archive) as package_zip:
+        for name in ("LICENSE", "NOTICE"):
+            assert package_zip.read(name) == Path(name).read_bytes()
     print(archive)
 
 

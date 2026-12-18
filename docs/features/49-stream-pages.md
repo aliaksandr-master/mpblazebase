@@ -1,6 +1,6 @@
 # Snapshot-bound cursors
 
-[Roadmap](../../README.md) · [1.25.0 · Streaming client pages](../stages/1.25.0.md) · [Underlying contract](32-batch-reader.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](32-batch-reader.md)
 
 ## Planned behavior
 

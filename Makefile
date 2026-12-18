@@ -412,5 +412,5 @@ publish: ## Publish the exact VERSION from clean, pushed main after every gate
 verify-publish: ## Check crates.io metadata and archive checksum for VERSION
 	bash scripts/release.sh verify
 
-bump: ## Prepare a higher stable VERSION locally on a clean checkout
+bump: ## Prepare one higher VERSION for a release batch on clean dev
 	@bash scripts/release.sh bump

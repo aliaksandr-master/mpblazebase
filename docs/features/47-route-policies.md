@@ -1,6 +1,6 @@
 # Versioned route policies
 
-[Roadmap](../../README.md) · [1.23.0 · Route policies and ownership](../stages/1.23.0.md) · [Underlying contract](02-partition.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](02-partition.md)
 
 ## Planned behavior
 

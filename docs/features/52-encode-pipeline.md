@@ -1,6 +1,6 @@
 # Parallel codec preparation
 
-[Roadmap](../../README.md) · [1.28.0 · Pipelined encoding](../stages/1.28.0.md) · [Underlying contract](04-layout.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](04-layout.md)
 
 ## Planned behavior
 

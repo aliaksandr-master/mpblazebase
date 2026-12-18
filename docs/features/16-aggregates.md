@@ -2,7 +2,7 @@
 
 [Rust contract](../../src/aggregate.rs) | [Roadmap](../../README.md)
 
-For the local sharded profile see [1.22.0 · partial OHLCV](46-shard-aggregates.md).
+For the local sharded profile see [1.21.0 · partial OHLCV](46-shard-aggregates.md).
 
 ## Design and usage
 

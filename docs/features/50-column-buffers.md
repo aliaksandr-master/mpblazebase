@@ -1,6 +1,6 @@
 # Borrowed and owned columns
 
-[Roadmap](../../README.md) · [1.26.0 · Column buffers](../stages/1.26.0.md) · [Underlying contract](22-columnar-insert.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](22-columnar-insert.md)
 
 ## Planned behavior
 

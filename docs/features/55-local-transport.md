@@ -1,6 +1,6 @@
 # Negotiated buffer transport
 
-[Roadmap](../../README.md) · [1.31.0 · Optional local transport](../stages/1.31.0.md) · [Underlying contract](21-bindings.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](21-bindings.md)
 
 ## Planned behavior
 

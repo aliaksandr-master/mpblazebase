@@ -1,6 +1,6 @@
 # Generation-aware indexes
 
-[Roadmap](../../README.md) · [1.24.0 · Reusable indexes](../stages/1.24.0.md) · [Underlying contract](34-page-index.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](34-page-index.md)
 
 ## Planned behavior
 

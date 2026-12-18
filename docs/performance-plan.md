@@ -18,23 +18,29 @@ One local 1.18.0 release run on Apple M5 Max, macOS APFS, Rust 1.100.1, dist pro
 
 The last comparison changes acknowledgment and grouping. It cannot establish an improvement for strict writes. Client cost components were measured independently.
 
-## Sequence
+## Release batches
 
 | Target | Question to resolve |
 | --- | --- |
 | [1.19.0](stages/1.19.0.md) | Client MultiGet · Can one RPC and one snapshot replace repeated point reads? |
 | [1.20.0](stages/1.20.0.md) | Sharded writes · Can independent UTC files progress in parallel at equal durability? |
-| [1.21.0](stages/1.21.0.md) | Parallel shard queries · How many file opens and page reads can complete predicates avoid? |
-| [1.22.0](stages/1.22.0.md) | Shard aggregates · Can local partials reduce merge traffic without changing numeric results? |
-| [1.23.0](stages/1.23.0.md) | Route policies and ownership · Can a hot route move between owners without moving data? |
-| [1.24.0](stages/1.24.0.md) | Reusable indexes · How much verified work survives a new guard or append? |
-| [1.25.0](stages/1.25.0.md) | Streaming client pages · How much data is read before a caller can stop? |
-| [1.26.0](stages/1.26.0.md) | Column buffers · How much time and memory go to object conversion? |
-| [1.27.0](stages/1.27.0.md) | Adaptive group commit · What grouping meets the measured tail-latency budget? |
-| [1.28.0](stages/1.28.0.md) | Pipelined encoding · Can encoding overlap sync within the same CPU and byte limits? |
-| [1.29.0](stages/1.29.0.md) | Page pruning · Which predicates benefit on first use and under skew? |
-| [1.30.0](stages/1.30.0.md) | Cold index startup · Does faster first lookup justify metadata write cost? |
-| [1.31.0](stages/1.31.0.md) | Optional local transport · Is pipe transfer still dominant after column delivery? |
+| [1.21.0](stages/1.21.0.md) (development) | Parallel shard reads and OHLCV · Measure file pruning and partial-state traffic against the ordered reference. |
+
+## Backlog
+
+These experiments share a [release process](development.md#release-procedure). Develop them on `dev` and group verified work by user benefit. A row is a measurement question, with its example and acceptance checks in the linked feature. Assign a version only when a release batch is selected. Apply the [shared release checks](compatibility.md#release-checks) before promotion.
+
+| Planned work | Question to resolve |
+| --- | --- |
+| [Route policies and ownership](features/47-route-policies.md) | Can a hot route move between owners without moving data? |
+| [Reusable indexes](features/48-index-reuse.md) | How much verified work survives a new guard or append? |
+| [Streaming client pages](features/49-stream-pages.md) | How much data is read before a caller can stop? |
+| [Column buffers](features/50-column-buffers.md) | How much time and memory go to object conversion? |
+| [Adaptive group commit](features/51-group-commit.md) | What grouping meets the measured tail-latency budget? |
+| [Pipelined encoding](features/52-encode-pipeline.md) | Can encoding overlap sync within the same CPU and byte limits? |
+| [Page pruning](features/53-page-pruning.md) | Which predicates benefit on first use and under skew? |
+| [Cold index startup](features/54-cold-index.md) | Does faster first lookup justify metadata write cost? |
+| [Optional local transport](features/55-local-transport.md) | Is pipe transfer still dominant after column delivery? |
 
 ## Local placement and ownership
 

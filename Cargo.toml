@@ -5,10 +5,10 @@ edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/aliaksandr-master/mpblazebase"
 authors = ["Aliaksandr Master"]
-license = "MIT"
+license = "Apache-2.0"
 publish = ["crates-io"]
 include = [
-    "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE",
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/NOTICE",
     "/src/**/*.rs", "/tests/**/*.rs", "/clients/rust/examples/**/*.rs",
     "/clients/python/mpblaze/__init__.py", "/clients/python/mpblaze/_wire.py",
     "/clients/python/pyproject.toml", "/clients/python/test_client.py",

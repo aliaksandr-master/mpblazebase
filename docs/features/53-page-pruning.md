@@ -1,6 +1,6 @@
 # Page bounds and Bloom filters
 
-[Roadmap](../../README.md) · [1.29.0 · Page pruning](../stages/1.29.0.md) · [Underlying contract](37-condition-cache.md)
+[Roadmap](../../README.md) · [Performance backlog](../performance-plan.md#backlog) · [Underlying contract](37-condition-cache.md)
 
 ## Planned behavior
 

@@ -2,7 +2,7 @@
   "name": "mpblaze",
   "version": "1.0.0",
   "description": "Asynchronous Trade client for the local MPBlazeBase worker",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "author": "Aliaksandr Master",
   "type": "module",
   "exports": {
@@ -12,5 +12,5 @@
     }
   },
   "engines": { "node": ">=24" },
-  "files": ["src", "example.mjs", "README.md", "LICENSE"]
+  "files": ["src", "example.mjs", "README.md", "LICENSE", "NOTICE"]
 }
