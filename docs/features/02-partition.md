@@ -4,7 +4,7 @@
 
 ## Extensions
 
-See [1.20 local hash shards](44-shard-writes.md) for parallel strict writes across pinned roots and [1.23 policies](47-route-policies.md) for further route types.
+See [1.20 local hash shards](44-shard-writes.md) for parallel strict writes across pinned roots and [v2 routing policies](47-route-policies.md) for explicit placement and owner handoff.
 
 ## Design and usage
 

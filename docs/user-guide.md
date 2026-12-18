@@ -347,6 +347,12 @@ On Unix, call `owner.serve_control(path)` on an `Arc<Buffered>` and retain the r
 
 Signals are opt-in and process-wide. Import `maintenance::Control` and call `owner.install_signals()` for a five-second drain or `owner.install_signals_timeout(duration)`. The first SIGINT or SIGTERM requests shutdown. Check `signal_result()` for the one-time outcome and have the host decide when to exit. Dropping the owner closes the iterator. Default signal dispositions are not restored. Abrupt termination bypasses this path.
 
+### Tune a buffered owner
+
+Pass `QueueTuning` after the queue options to `Buffered::create_tuned` or `Buffered::open_tuned`. Start with one worker and set a positive `idle_delay` no greater than `max_delay`. A quiet queue closes the current group early. A busy one stops waiting at the oldest request's deadline. A sync in progress can still delay acknowledgment. Tuned mode preserves FIFO admission order across groups and reserves more bytes per request. Watch backpressure and `pipeline_metrics()` before raising the worker count (1 to 64).
+
+Use [the ingestion example](../clients/rust/examples/ingestion.rs) to compare [group delays](features/51-group-commit.md) and [parallel column preparation](features/52-encode-pipeline.md) on the same input. Confirm the final durable ticket in both runs.
+
 ## Choose a read path
 
 Pin a `Guard` with `file.snapshot()?`. Its `partition()`, `generation()` and `visible_through()` methods come from `concurrency::Snapshot`. Reuse it for a repeatable read. Obtain a fresh guard to see later commits. A guard belongs to the exact handle that created it.
@@ -389,6 +395,12 @@ fn count_rows(file: &mpblaze_base::engine::Partition) -> mpblaze_base::Result<us
 Order must hold across frame boundaries. For example, `[7, 7]` followed by `[9, 3]` requires a default scan. Preparation can read the entire snapshot once. Empty snapshots and schemas with no sort key require no order pass. A default fixed-width scan can also establish physical order for the same guard.
 
 A streaming error is terminal and can occur after earlier data has been consumed. Treat the whole result as verified only after `Ok(None)`. When downstream actions cannot be undone, use the default scan or stage results until the stream ends. Copy borrowed values before advancing if they must outlive the batch.
+
+### Reuse a verified index
+
+For repeated selective reads, call `file.indexed_snapshot(0, None)?` and pass the returned guard to the query. Inspect [the returned statistics](features/48-index-reuse.md) to distinguish verified reuse from a rebuild. A new indexed guard verifies frames eagerly. Keep the ordinary snapshot for lazy access. Set a positive byte budget for [bounds and Bloom filters](features/53-page-pruning.md) if many pages can be excluded. Release older guards to free their retained indexes.
+
+For append-only data, save `file.index_hint(&guard)?` to a separate file. On reopen pass a reader as the second argument to `indexed_snapshot`. Check `hint_used` before attributing a speedup to the [saved order](features/54-cold-index.md). A stale hint triggers a rebuild. A storage error still fails the query.
 
 ### Select rows and fields
 
@@ -595,6 +607,12 @@ Use one `ShardedTable` writer for the set. Direct writes through the underlying 
 
 To read a specific file, open the settings at `route.shard` with `Local.open` and select `route.partition`. Release the handle before writing to that file. For multiple files use the read-only path below.
 
+## Assign shard owners
+
+For new roots, choose a [versioned policy](features/47-route-policies.md) with `ShardLayout::with_policy`. Call `provision()` on dedicated directories, then `claim()`. Reconcile any pending writes against the application log. Call `resume_after_recovery(&lanes)` with one lane number per slot. Pass its lease to `append`. Save each route's result separately.
+
+Use `handoff(&lease, &new_lanes)` to change scheduling. Replace the old lease with the returned one. The assignment leaves each key in its original file. A single hot key remains serial. An uncertain result requires reconciliation before resuming. Never use a second writer through a daily API. Changing the placement policy requires a new layout and a verified migration.
+
 ## Read selected shards
 
 Run `make example-shard-queries`. The [example](../clients/rust/examples/shard_queries.rs) creates three roots and writes rows across two UTC days. With its schema, field 1 is the symbol, 2 the nanosecond timestamp and 3 the venue. The hash uses venue then symbol.
@@ -725,3 +743,9 @@ The [Python 1.0.0 guide](../clients/python/README.md) covers creation, reopening
 ## Use Node.js
 
 The [Node.js 1.0.0 guide](../clients/nodejs/README.md) demonstrates exact BigInt fields, decimal coefficients, tokens and errors on the same Trade files. Read `client.capabilities` before issuing a request. Keep the token from `get` for a conditional price patch. Use `for await` over `batches()` for owned rows. Cancelling `barrier(ticket, { signal })` stops the wait. Call `barrier(ticket)` again to check the durable prefix. Always await `close()` when done. Use `make conformance` to compare the [three adapters](../clients/conformance/README.md#trade-exchange) and [the stage report](stages/1.18.0.md) to assess conversion and event-loop costs.
+
+## Stream ordered Trade data
+
+Check the negotiated operations for `stream`, `resume` and `cancel`. On an append-only file ordered by ID, use `stream(1024)` for rows, Python `column_batches(1024, timestamps=False)` or Node.js `columnBatches(1024, false)` for IDs and prices. [Typed pages](features/50-column-buffers.md) retain their own storage. Use a page cap from 1,024 to 8,192. Close a Python generator with `contextlib.closing` or use `for await` in Node.js for prompt cancellation on early exit.
+
+Only successful exhaustion confirms the [whole scan](features/49-stream-pages.md). Later corruption or out-of-order IDs can fail after delivery. Use `scan()` when sorting or validation before the first result is required.

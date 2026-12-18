@@ -11,6 +11,9 @@ Run Make from the root of a Git checkout. The registry archive contains the libr
 | Running a focused test | `make test-integration FILTER=reopen` | Run matching integration tests and inspect the count |
 | Before committing | `make fmt`, then `make check` | Apply formatting, run local checks and review the diff |
 | Before merging or in CI | `make ci` | Run the full offline suite including coverage |
+| Changing shard placement or scheduling | `make bench-scale SCALE_ROWS=1000000` | Repeat with 10000000 and 100000000 for [scale qualification](performance-plan.md#shard-scale-run) outside the default suite |
+| Changing index reuse or queue scheduling | `make bench-selective bench-ingestion` | Compare first use, repeated reads and the durable barrier |
+| Changing client cursors or columns | `make conformance bench-python bench-node` | Check old peer support, cancellation, first page and full iteration |
 | Changing the read or write path | `make bench-all` | Compare workloads on the same host |
 | Preparing a release | `make release-check` | Run CI, benchmarks, archive tests and `make client-check` |
 | Rehearsing with crates.io | `make publish-dry-run` | Repeat release checks and run Cargo's online dry run |

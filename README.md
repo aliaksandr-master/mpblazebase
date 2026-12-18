@@ -7,8 +7,8 @@ Created by [Aliaksandr Master](https://github.com/aliaksandr-master) · [Getting
 | Where | What to use |
 | --- | --- |
 | [crates.io](https://crates.io/crates/mpblaze-base/1.20.0) | `mpblaze-base = "=1.20.0"` for the published Rust library with sharded writes (MIT). |
-| [Development batch](docs/stages/1.21.0.md) | `dev` targets **1.21.0** with parallel shard reads, exact OHLCV and Apache-2.0. Use the [local dependency](docs/getting-started.md#use-the-library-in-your-own-application) until publication. |
-| [Performance backlog](docs/performance-plan.md#backlog) | Planned experiments have no assigned version. |
+| [Development batch](docs/stages/1.21.0.md) | `dev` targets **1.21.0** with shard policies, parallel reads and OHLCV, reusable indexes, adaptive writes, streaming columns and Apache-2.0. Use the [local dependency](docs/getting-started.md#use-the-library-in-your-own-application) until publication. |
+| [Performance results](docs/performance-plan.md#shard-scale-run) | Compare strict writes and candle aggregation across eight slots on 1, 10 and 100 million rows. |
 
 **Experimental.** Check [storage limits and verification](docs/stages/1.0.0.md) before relying on a deployment. Each file has its own commit point. Multi-file operations provide neither a global transaction nor a single snapshot across files.
 
@@ -37,6 +37,17 @@ The [example](clients/rust/examples/shard_queries.rs) compares ordered reads and
 - [Calculate OHLCV](docs/user-guide.md#calculate-shard-ohlcv) with `ShardedTable::ohlcv`. Workers merge partial states for open, high, low, close and volume. A paginated request folds the ordered page instead.
 
 On the [32,768-row local fixture](docs/stages/1.21.0.md#measurement-conditions), adding the symbol to the venue filter reduced file opens from six to two for the same 4,096 results. The unpaginated candle used six partial states instead of merging 24,576 rows. Results depend on placement, skew and workload.
+
+## Tune a workload on dev
+
+| Workload | Start here | Measurement |
+| --- | --- | --- |
+| A busy UTC day | [Choose a routing policy and reassign lanes](docs/features/47-route-policies.md) without moving files | `make bench-scale` |
+| Repeated selective reads | [Reuse verified orders](docs/features/48-index-reuse.md), [skip pages](docs/features/53-page-pruning.md) or [save an index hint](docs/features/54-cold-index.md) | `make bench-selective` |
+| Many small writes | [Close a burst on idle](docs/features/51-group-commit.md) and [prepare the next group during sync](docs/features/52-encode-pipeline.md) | `make bench-ingestion` |
+| Python or Node.js scans | [Read a page at a time](docs/features/49-stream-pages.md) or [keep typed buffers](docs/features/50-column-buffers.md) | `make bench-python bench-node` |
+
+These paths are opt-in. The [transport experiment](docs/features/55-local-transport.md) retains pipes. Measurements did not isolate copying as the main cost. Shared memory is deferred.
 
 ## Choose a workflow
 
@@ -78,7 +89,7 @@ Work accumulates on `dev`. A [release](docs/development.md#release-procedure) gr
 | [Node.js client](docs/stages/1.18.0.md) | Read and write the same partition from Node.js without numeric precision loss. | 1.18.0 | 🟡 Experimental |
 | [Client MultiGet](docs/stages/1.19.0.md) | Read many Trade keys through one client request and one Rust snapshot. | 1.19.0 | 🟡 Experimental |
 | [Sharded writes](docs/stages/1.20.0.md) | Route a day by immutable key attributes and publish independent files in parallel. | 1.20.0 | 🟡 Experimental |
-| [Shard reads and OHLCV](docs/stages/1.21.0.md) | Prune routes, merge ordered results and compute exact candles. | 1.21.0 (dev) | 🟡 Experimental |
+| [Local performance and sharding](docs/stages/1.21.0.md) | Schedule shards, compute candles, reuse indexes, batch writes and stream columns. | 1.21.0 (dev) | 🟡 Experimental |
 
 ## Features
 
@@ -132,15 +143,15 @@ Each feature links to its contract, examples and [implementation evidence](docs/
 | [Local hash shards](docs/features/44-shard-writes.md) | Route a day by immutable key attributes and publish independent files in parallel. | 1.20.0 | 🟡 Experimental |
 | [Shard pruning and merge](docs/features/45-shard-reads.md) | Prune routes and merge ordered reads under one worker budget. | 1.21.0 (dev) | 🟡 Experimental |
 | [Parallel partial aggregates](docs/features/46-shard-aggregates.md) | Reduce local aggregates across selected shards with deterministic results. | 1.21.0 (dev) | 🟡 Experimental |
-| [Versioned route policies](docs/features/47-route-policies.md) | Extend route policies and rebalance local work without changing data placement. | Unassigned | ⚪ Planned |
-| [Generation-aware indexes](docs/features/48-index-reuse.md) | Reuse verified index work across snapshots and extend safe append prefixes. | Unassigned | ⚪ Planned |
-| [Snapshot-bound cursors](docs/features/49-stream-pages.md) | Deliver the first client page without materializing the full result. | Unassigned | ⚪ Planned |
-| [Borrowed and owned columns](docs/features/50-column-buffers.md) | Expose typed column batches without allocating an object for every row. | Unassigned | ⚪ Planned |
-| [Bounded adaptive batching](docs/features/51-group-commit.md) | Coalesce small buffered writes within explicit latency and memory limits. | Unassigned | ⚪ Planned |
-| [Parallel codec preparation](docs/features/52-encode-pipeline.md) | Reuse bounded buffers and overlap column preparation with prior durable I/O. | Unassigned | ⚪ Planned |
-| [Page bounds and Bloom filters](docs/features/53-page-pruning.md) | Skip impossible page reads using verified bounds and optional membership filters. | Unassigned | ⚪ Planned |
-| [Persisted index hints](docs/features/54-cold-index.md) | Load an optional verified index on reopen and rebuild stale acceleration data. | Unassigned | ⚪ Planned |
-| [Negotiated buffer transport](docs/features/55-local-transport.md) | Evaluate shared memory only where transfer dominates measured client cost. | Unassigned | ⚪ Planned |
+| [Versioned route policies](docs/features/47-route-policies.md) | Extend route policies and rebalance local work without changing data placement. | 1.21.0 (dev) | 🟡 Experimental |
+| [Generation-aware indexes](docs/features/48-index-reuse.md) | Reuse verified index work across snapshots and extend safe append prefixes. | 1.21.0 (dev) | 🟡 Experimental |
+| [Snapshot-bound cursors](docs/features/49-stream-pages.md) | Deliver the first client page without materializing the full result. | 1.21.0 (dev) | 🟡 Experimental |
+| [Borrowed and owned columns](docs/features/50-column-buffers.md) | Expose typed column batches without allocating an object for every row. | 1.21.0 (dev) | 🟡 Experimental |
+| [Bounded adaptive batching](docs/features/51-group-commit.md) | Coalesce small buffered writes within explicit latency and memory limits. | 1.21.0 (dev) | 🟡 Experimental |
+| [Parallel codec preparation](docs/features/52-encode-pipeline.md) | Reuse bounded buffers and overlap column preparation with prior durable I/O. | 1.21.0 (dev) | 🟡 Experimental |
+| [Page bounds and Bloom filters](docs/features/53-page-pruning.md) | Skip impossible page reads using verified bounds and optional membership filters. | 1.21.0 (dev) | 🟡 Experimental |
+| [Persisted index hints](docs/features/54-cold-index.md) | Load an optional verified index on reopen and rebuild stale acceleration data. | 1.21.0 (dev) | 🟡 Experimental |
+| [Negotiated buffer transport](docs/features/55-local-transport.md) | Shared memory deferred after measuring column delivery over pipes. | Unassigned | ⚪ Planned |
 
 **Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable
 

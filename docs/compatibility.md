@@ -76,6 +76,10 @@ The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original r
 
 [Parallel shard reads](stages/1.21.0.md) and [shard OHLCV](stages/1.21.0.md#shard-ohlcv) are local Rust operations on that same layout. They add no file features or bridge operations. Missing paths are treated as empty under the dedicated-root contract. Selected files must open read-only and pass validation through the end of their pinned prefixes.
 
+[Versioned routing](features/47-route-policies.md) uses new root configuration. A legacy daily opener rejects those roots. Existing hash layouts retain their original mapping. [Tuned ingestion](features/51-group-commit.md) keeps the buffered storage profile. [Saved orders](features/54-cold-index.md) are disposable application files outside the partition.
+
+[Client cursors](features/49-stream-pages.md) add optional registry 1 operations. Require all three names before use. Old peers keep their existing scan semantics. [Column replies](features/50-column-buffers.md) travel over the same private pipes.
+
 ## Recording progress
 
 | Status | Meaning | Evidence required |

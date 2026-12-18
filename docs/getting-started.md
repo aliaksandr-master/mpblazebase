@@ -188,6 +188,10 @@ Run `make conformance` for [batched lookups](user-guide.md#look-up-many-trades) 
 
 Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.
 
+## Try the development optimizations
+
+Run `make bench-selective` to compare a fresh index with [reuse and page filters](user-guide.md#reuse-a-verified-index). Run `make bench-ingestion` to compare the [buffered owner settings](user-guide.md#tune-a-buffered-owner) through a durable barrier. For a larger test, `make bench-scale SCALE_ROWS=1000000` provisions eight [range shards](user-guide.md#assign-shard-owners), changes the lane assignment and checks results against an ordered scan. These commands create their own fixtures.
+
 ## Try the Python client
 
 With a [prepared interpreter](development.md#python-workflow), run `make example-python`. The [program](../clients/python/example.py) writes an exact decimal, waits for durability, then reopens read-only. See the [Python guide](../clients/python/README.md) for conditional updates.
