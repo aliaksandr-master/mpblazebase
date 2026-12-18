@@ -37,7 +37,7 @@ $(error Run publish, bump, fmt or mutants as a single goal)
 endif
 endif
 
-.PHONY: help doctor version dev build dist fmt fmt-check clippy lint scripts links example-table route bench-routing example-shards bench-shards example-selective bench-selective \
+.PHONY: help doctor version dev build dist fmt fmt-check clippy lint scripts links example-table route bench-routing example-shards bench-shards example-shard-queries bench-shard-queries example-selective bench-selective \
 	check test test-unit test-integration test-doc test-dist nextest coverage \
 	deny audit docs msrv smoke example inspect check-file ci bench bench-stream \
 	bench-catalog bench-io bench-all example-compression bench-compression mutants package release-check publish-dry-run \
@@ -175,6 +175,12 @@ bench-selective: ## Measure cold and warm projection and batched lookups
 example-shards: ## Create four independent daily shard roots under a new ROOT
 	cargo run $(LOCKED) --example shards -- create "$$ROOT"
 
+example-shard-queries: ## Query daily shards and verify global pagination
+	cargo run $(LOCKED) --example shard_queries -- smoke
+
+bench-shard-queries: ## Measure route pruning, ordered merge and pagination
+	cargo run $(LOCKED) --profile dist --example shard_queries -- bench
+
 bench-shards: ## Compare strict serial and parallel writes to the same layout
 	cargo run $(LOCKED) --profile dist --example shards -- bench
 
@@ -301,7 +307,7 @@ compact optimize defragment seal:
 	@case "$$APPLY" in 1) set -- ;; ''|0) set -- --dry-run ;; *) echo "Use APPLY=0 or APPLY=1" >&2; exit 2 ;; esac; \
 	cargo run $(LOCKED) --bin mpblaze -- $@ "$$FILE" "$$@"
 
-bench-all: bench bench-stream bench-catalog bench-routing bench-shards bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-views bench-aggregates bench-codegen bench-materialized bench-evolution bench-coordinated bench-io ## Run measurements serially
+bench-all: bench bench-stream bench-catalog bench-routing bench-shards bench-shard-queries bench-selective bench-compression bench-ingestion bench-replacement bench-mutations bench-compaction bench-sealing bench-paths bench-parallel bench-views bench-aggregates bench-codegen bench-materialized bench-evolution bench-coordinated bench-io ## Run measurements serially
 
 mutants: ## Run mutations in place on a clean checkout, optionally FILTER=regex MUTANT_FILE=glob
 	@bash scripts/release.sh clean && \

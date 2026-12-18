@@ -78,7 +78,13 @@ impl Partition {
         self.stream(guard)
     }
 
-    fn stream(&self, guard: &Guard<'_>) -> Result<StreamCursor<'_>> {
+    // Internal physical order only. Shard scans establish their own global
+    // order and validate all frames before returning any result.
+    pub(super) fn stream(&self, guard: &Guard<'_>) -> Result<StreamCursor<'_>> {
+        self.check_guard(guard)?;
+        if self.header.compactable() || self.schema().revision_field.is_some() {
+            return Err(Error::Unsupported);
+        }
         Ok(StreamCursor {
             header: &self.header,
             page_start: 0,

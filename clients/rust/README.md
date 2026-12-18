@@ -86,6 +86,8 @@ Use `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` with two new p
 
 Run `make example-shards ROOT=venues` with a new directory. The [example](examples/shards.rs) matches each reopened row to a [logical shard](../../docs/features/44-shard-writes.md).
 
+Use `make example-shard-queries` to [compare serial and parallel reads](examples/shard_queries.rs) across those routes. The example creates a separate fixture.
+
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.
 
 ### Compiled views

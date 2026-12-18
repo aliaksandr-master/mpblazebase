@@ -109,6 +109,7 @@ cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/compact.mpart"
 cargo run "${flags[@]}" --example selective
 cargo run "${flags[@]}" --example compression -- create "$scratch/grouped.mpart"
 cargo run "${flags[@]}" --example daily -- smoke
+cargo run "${flags[@]}" --example shard_queries -- smoke
 cargo run "${flags[@]}" --example shards -- create "$scratch/shards"
 for shard in "$scratch"/shards/*/1970/01/01.mpart; do
     cargo run "${flags[@]}" --bin mpblaze -- check "$shard"

@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.20.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.21.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.20.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.21.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -590,7 +590,31 @@ Create a `ShardLayout` with ordered root paths, a logical table ID, a schema, a 
 
 Use one `ShardedTable` writer for the set. Direct writes through the underlying daily APIs bypass the hash rule. `route(&row)` resolves the UTC date and logical shard. Submit a `Batch::durable` with a positive worker limit to `append`. Changing that limit leaves placement intact. Results are sorted by day then slot. Record the route with each local ticket. On partial failure preserve successes, reconcile ambiguous outcomes and retry only proven failures. There is no cross-file atomicity or automatic deduplication.
 
-To read a specific file, open the settings at `route.shard` with `Local.open` and select `route.partition`. Release the handle before writing to that file.
+To read a specific file, open the settings at `route.shard` with `Local.open` and select `route.partition`. Release the handle before writing to that file. For multiple files use the read-only path below.
+
+## Read selected shards
+
+Run `make example-shard-queries`. The [example](../clients/rust/examples/shard_queries.rs) creates three roots and writes rows across two UTC days. With its schema, field 1 is the symbol, 2 the nanosecond timestamp and 3 the venue. The hash uses venue then symbol.
+
+```rust
+pub fn recent_trades(
+    table: &mpblaze_base::engine::ShardedTable,
+    workers: std::num::NonZeroUsize,
+) -> mpblaze_base::Result<mpblaze_base::engine::ShardRows> {
+    use mpblaze_base::{engine::ShardQuery, schema::Direction};
+    let mut query = ShardQuery::new(vec![19_691_231, 19_700_101], workers);
+    query.equals = vec![(3, 7), (1, 1)];
+    query.direction = Direction::Descending;
+    query.limit = Some(10);
+    table.read(&query)
+}
+```
+
+Inspect `result.rows` and `result.stats`. A complete equality tuple selects one path per day. Removing the symbol equality searches every slot for venue 7. Both paths test the actual values even when hashes collide. Only equality on distinct hash fields is supported. Give each valid UTC date once. The date list must be nonempty.
+
+Rows contain all fields in schema order. Equal times use ascending shard and physical append position in either direction. A single `offset` and `limit` apply to the merged result. Each call opens new read-only snapshots. Keep the table unchanged between pages when stable pagination matters. There is no global snapshot across files.
+
+An absent candidate contributes zero rows. The daily layout has no manifest of expected files, so it cannot distinguish a lost file from a day without trades. Keep backups and check expected file inventory separately. A conflicting writer, corrupt selected file or exceeded budget fails the entire call. Even a zero limit verifies the selected data. See [limits and cancellation](features/45-shard-reads.md).
 
 ## Compile selected views
 

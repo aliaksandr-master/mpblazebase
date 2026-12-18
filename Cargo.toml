@@ -80,6 +80,10 @@ name = "measure"
 path = "clients/rust/examples/measure.rs"
 
 [[example]]
+name = "shard_queries"
+path = "clients/rust/examples/shard_queries.rs"
+
+[[example]]
 name = "shards"
 path = "clients/rust/examples/shards.rs"
 

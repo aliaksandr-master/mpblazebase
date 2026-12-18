@@ -3,7 +3,9 @@ mod evolution;
 mod settings;
 mod shards;
 pub use evolution::{DayMigration, EvolvingDay};
-pub use shards::{ShardLayout, ShardOutcome, ShardRoute, ShardedTable};
+pub use shards::{
+    ShardLayout, ShardOutcome, ShardQuery, ShardReadStats, ShardRoute, ShardRows, ShardedTable,
+};
 
 use std::{
     collections::BTreeMap,

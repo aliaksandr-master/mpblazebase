@@ -10,6 +10,9 @@ use crate::{
 };
 use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf, sync::Arc, thread};
 
+mod read;
+pub use read::{ShardQuery, ShardReadStats, ShardRows};
+
 #[cfg(test)]
 #[path = "shards.tests.rs"]
 mod tests;
@@ -126,12 +129,16 @@ pub struct ShardedTable {
 
 impl ShardedTable {
     fn slot(&self, row: &Row) -> Result<usize> {
+        self.slot_by(|index| match row.get(index) {
+            Some(Cell::U64(value)) => Ok(*value),
+            _ => Err(Error::ContractMismatch),
+        })
+    }
+
+    fn slot_by(&self, mut value: impl FnMut(usize) -> Result<u64>) -> Result<usize> {
         let mut hash = blake3::Hasher::new();
-        for index in &self.indices {
-            let Some(Cell::U64(value)) = row.get(*index) else {
-                return Err(Error::ContractMismatch);
-            };
-            hash.update(&value.to_le_bytes());
+        for &index in &self.indices {
+            hash.update(&value(index)?.to_le_bytes());
         }
         let mut bytes = [0; 8];
         bytes.copy_from_slice(&hash.finalize().as_bytes()[..8]);

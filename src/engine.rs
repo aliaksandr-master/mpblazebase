@@ -56,7 +56,7 @@ pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;
 pub use table::{
     ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome, ShardLayout, ShardOutcome,
-    ShardRoute, ShardedTable,
+    ShardQuery, ShardReadStats, ShardRoute, ShardRows, ShardedTable,
 };
 pub use transfer::TransferReport;
 pub use vector::PriceFilter;
