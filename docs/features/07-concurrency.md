@@ -45,3 +45,9 @@ An `Arc<Buffered>` shares a single publisher and immutable snapshot prefixes. Po
 Rust `mpblaze-base` 1.4.0 on the experimental local profile. See the [example](../../clients/rust/examples/ingestion.rs), [tests](../../tests/ingestion/mod.rs) and [operating limits](../user-guide.md#share-a-buffered-owner).
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.
+
+## Publish an independent snapshot
+
+For an active strict append-only writer, [publish a snapshot](../user-guide.md#publish-a-file-for-another-process) to a fresh local name. The [implementation](../../src/engine/disk/publish.rs) holds the writer state lock while copying both root slots and the committed extent through a 64 KiB buffer. It releases that lock before verifying the copy and publishing with atomic no-replace semantics. The reader needs no lease on the live file. The writer still holds its exclusive lock. This [development batch](../stages/managed-reads.md) changes no on-disk fields.
+
+The [process test](../../tests/published.rs) reads the old generation while the writer appends and publishes another. [Failure tests](../../src/engine/disk/publish.tests.rs) exercise racing names, aliases, torn slots, interrupted copying and a failed directory sync.

@@ -145,3 +145,9 @@ Use an existing Node.js 24.21.0 executable. Set the environment variable `NODE` 
 | Validate all adapters | `make client-check` | Both language suites, archives, examples, benchmarks and cross-reader matrix |
 
 `make coverage-node` is the test target behind `make test-node`. Run `make conformance` with both runtimes available. These checks are included in `make release-check`. Rust-only and Python-only targets do not invoke Node.js. The Node archive is a local source distribution. No upload to a JavaScript registry is part of `make publish`.
+
+## Compare local engines
+
+Run `make bench-compare ROWS=8192 SAMPLES=101 BASELINE_CRATE=/path/to/mpblaze-base-1.21.0.crate` from the checkout with the [Python runtime](#python-workflow) and its standard sqlite3 module. Keep the matching unpacked directory next to the trusted archive. The default looks in `target/mpb-release-main/target/registry/target/package`. The runner checks the archived SHA-256 against `c2133436f6e117929664f222802460141e59183bb6d1208cd05985a451c48b0c` and compares its members with the extracted sources. Both builds use isolated offline Cargo targets. No SQLite dependency enters the core.
+
+Use 2,048 to 250,000 rows and 1 to 10,000 samples. Use at least 101 for exploratory tails. Leave room under `target` for two builds and scratch files. The [local comparison](performance-plan.md#local-comparison) explains time boundaries, resource accounting and limitations. This optional target needs a separately retained published artifact and runs outside `release-check`. Run `make test-unit FILTER=engine::memory`, `make test-unit FILTER=shards::read` and `make test-integration FILTER=another_process_reads` to isolate failures.

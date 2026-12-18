@@ -63,6 +63,7 @@ fn main() -> mpblaze_base::Result<()> {
     assert_eq!(append_fragments(&writer)?, 2);
     assert_eq!(selected_prices(&writer)?, [110, 111].map(|p| vec![Cell::I64(p)]));
     assert_eq!(count_rows(&writer)?, 5);
+    assert_eq!(managed_count(&writer)?, 5);
     assert_eq!(labels().field, 3);
     let grouped = Local.create_file(Path::new("grouped-guide.mpart"), &grouped_trades()?)?;
     assert_eq!(append_prices(&grouped)?, 1);

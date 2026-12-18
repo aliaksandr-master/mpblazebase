@@ -24,3 +24,7 @@ Validate extents against the pinned [storage directory](03-storage.md). Retain o
 Rust [1.10.0](../stages/1.10.0.md) is experimental. Sequential physical runs grow a window within the worker and byte caps. Scattered positions suppress speculation. Repeated misses shrink the window. Reservations include page scratch and pending rows. `ScanMetrics` counts completed, useful and discarded reads separately. See [stalled consumer and error tests](../../src/engine/pipeline.tests.rs). See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: target hardware.
+
+## Scattered reads
+
+In the [managed batch](../stages/managed-reads.md), the [job planner](../../src/engine/execution.rs) uses one worker if every follower is nonsequential. The pipeline can only submit those jobs on demand. A sequential follower preserves the normal worker cap and adaptive window. See the [scattered cursor test](../../src/engine/memory.tests.rs) and [paired measurements](../performance-plan.md#local-comparison).

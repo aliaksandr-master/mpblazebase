@@ -6,7 +6,7 @@
 
 | Target | Status | Observable behavior |
 | --- | --- | --- |
-| [1.8.0](../stages/1.8.0.md) | Planned | Permit read-only mappings of sealed files on qualified profiles. |
+| [Unassigned](../stages/managed-reads.md) | Planned | Permit read-only mappings of sealed files on qualified profiles. |
 
 ## Design and usage
 
@@ -60,3 +60,7 @@ The [1.8.0 archive](../stages/1.8.0.md) uses positioned reads and a verified dir
 Rust [1.10.0](../stages/1.10.0.md) is experimental. The worker path uses checked positioned reads from a pinned directory. No direct or mapped backend is qualified. See the [example](../../clients/rust/examples/parallel.rs) and [file tests](../../tests/parallel/mod.rs).
 
 Verified: local Rust tests | Assumptions: cooperative local access | Check before sharing: device qualification.
+
+## Sealed access decision
+
+The [managed batch](../stages/managed-reads.md) keeps `Access::Auto` on checked positioned reads. The [workspace](../../Cargo.toml) forbids unsafe code. The pinned [rustix mapping API](https://docs.rs/rustix/1.1.6/rustix/mm/fn.mmap.html) requires an unsafe call and the optional mm feature. Sealing prevents engine rewrites. A cooperative file lock cannot prevent an unrelated descriptor from truncating the mapped extent. Neither the engine nor a safe mapping owner currently enforces that lifetime requirement. Explicit `Mmap` therefore remains unsupported. The [sealed test](../../tests/sealing/mod.rs) compares automatic and positioned opens, exercises page reuse and rejects forced mapping on the same finalized file.

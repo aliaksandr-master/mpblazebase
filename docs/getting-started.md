@@ -190,6 +190,8 @@ Verified: see the [local verification record](stages/1.0.0.md#local-verification
 
 ## Try the performance optimizations
 
+On `dev`, run `make test-unit FILTER=engine::memory` to check a [shared budget](user-guide.md#share-a-memory-budget). Run `make test-integration FILTER=another_process_reads` for a [published snapshot](user-guide.md#publish-a-file-for-another-process). These Rust extensions require the checkout. The [three-engine comparison](development.md#compare-local-engines) also requires the retained 1.21.0 archive.
+
 Run `make bench-selective` to compare a fresh index with [reuse and page filters](user-guide.md#reuse-a-verified-index). Run `make bench-ingestion` to compare the [buffered owner settings](user-guide.md#tune-a-buffered-owner) through a durable barrier. For a larger test, `make bench-scale SCALE_ROWS=1000000` provisions eight [range shards](user-guide.md#assign-shard-owners), changes the lane assignment and checks results against an ordered scan. These commands create their own fixtures.
 
 ## Try the Python client

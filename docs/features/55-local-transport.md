@@ -35,3 +35,7 @@ At 8,192 rows with all fields, column iteration took 504 Âµs in Python and 647 Â
 [Python protocol tests](../../clients/python/test_client.py) and [Node.js transport tests](../../clients/nodejs/transport.test.mjs) exercise short replies from a failed worker and malformed lengths. [Native cursor tests](../../src/engine/host/stream.tests.rs) exercise stale tokens and cancellation. A future mapping must additionally prove stale-lease isolation, safe reclamation across peer crashes and explicit opt-in before deployment.
 
 Verified: local pipes and ordered Trade column measurements | Assumptions: cooperative local peers | Check before sharing: independent target runs and any future mapped transport.
+
+## Managed batch reassessment
+
+The [file experiments](../stages/managed-reads.md) change neither pipe framing nor client ownership. The [comparison](../performance-plan.md#local-comparison) measures native files and SQLite. It supplies no evidence about client copy time. The existing pipe measurements still include scheduling, conversion and validation. Keep private pipes until a paired prototype isolates transfer cost, shows repeatable end-to-end benefit and proves bounded lease reclamation after cancellation, stale handles and either peer crashing. A sealed file mapping would not establish any of these properties.

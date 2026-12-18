@@ -749,3 +749,39 @@ The [Node.js 1.0.0 guide](../clients/nodejs/README.md) demonstrates exact BigInt
 Check the negotiated operations for `stream`, `resume` and `cancel`. On an append-only file ordered by ID, use `stream(1024)` for rows, Python `column_batches(1024, timestamps=False)` or Node.js `columnBatches(1024, false)` for IDs and prices. [Typed pages](features/50-column-buffers.md) retain their own storage. Use a page cap from 1,024 to 8,192. Close a Python generator with `contextlib.closing` or use `for await` in Node.js for prompt cancellation on early exit.
 
 Only successful exhaustion confirms the [whole scan](features/49-stream-pages.md). Later corruption or out-of-order IDs can fail after delivery. Use `scan()` when sorting or validation before the first result is required.
+
+## Share a memory budget
+
+These [development APIs](stages/managed-reads.md) require the current Rust checkout. Create one pool for cooperating owners. Pass it by reference or clone it across threads. Set `query.index` to `pages` for indexed reads. Reuse the same managed snapshot to benefit from the cache.
+
+```rust
+fn managed_count(file: &mpblaze_base::engine::Partition) -> mpblaze_base::Result<usize> {
+    use mpblaze_base::{accelerators::BatchCursor, engine::MemoryBudget, query::Query};
+    let budget = MemoryBudget::new(64 << 20);
+    let mut query = Query::all(file.schema());
+    query.index = Some("pages".into());
+    let mut count = 0;
+    {
+        let pin = file.managed_snapshot(&budget, 1 << 20)?;
+        for _ in 0..2 {
+            count = 0;
+            let mut cursor = pin.cursor(&query, &[])?;
+            while let Some(batch) = cursor.next_batch()? {
+                count += batch.data.rows;
+            }
+        }
+    }
+    assert_eq!(budget.used(), 0);
+    Ok(count)
+}
+```
+
+With a bound catalog, call `pin.aggregate(&views, "candles", &args, workers, 1 << 20)` to allow 1 MiB for group storage. For tuned ingestion pass the pool as the final argument to `Buffered::create_managed` or `Buffered::open_managed`. Drop cursors, snapshots and owners when finished. On `Backpressure`, reduce concurrent work or the requested allowances. Check [accounting limits](features/56-managed-reads.md) before sizing a process.
+
+For fixed-width shards construct `ShardWork { budget: &budget, sort_bytes: 262144, spill_directory: Some(scratch), max_spill_bytes: 268435456 }`. Supply an existing trusted local directory as `scratch: &Path`. Call `table.read_bounded(&query, &work)` or `table.ohlcv_bounded(&query, price_id, volume_id, &work)`. Use a page limit to bound returned rows. Setting the directory to `None` disables [temporary runs](features/45-shard-reads.md#bounded-shard-pages). An OS write failure or exhausted disk allowance fails the operation. Retry with a fresh query after resolving the cause.
+
+## Publish a file for another process
+
+On `dev`, a strict append-only writer can call `writer.publish_snapshot(path)?` with an unused path in a trusted directory outside table roots. Send the published name to a reader only after success. In the other process set `options.storage.read_only = true` and call `Local.open_file(path, &options)?` with the original profile. Each call creates an independent owner-readable file. The writer pauses during the copy. Later updates require a new name. The application owns retention and removal. Do not change permissions or edit the copy.
+
+Direct access to the writer's inode still conflicts. After `UnknownOutcome`, inspect and verify the destination before retrying. Do not replace a prior snapshot. See the [process example](../tests/published.rs) and [publication guarantees](features/07-concurrency.md#publish-an-independent-snapshot).

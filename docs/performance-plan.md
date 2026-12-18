@@ -25,6 +25,7 @@ The last comparison changes acknowledgment and grouping. It cannot establish an 
 | [1.19.0](stages/1.19.0.md) | Client MultiGet · Can one RPC and one snapshot replace repeated point reads? |
 | [1.20.0](stages/1.20.0.md) | Sharded writes · Can independent UTC files progress in parallel at equal durability? |
 | [1.21.0](stages/1.21.0.md) | Parallel reads, OHLCV, routing policies, indexing, ingestion and client column streams. |
+| [Managed reads](stages/managed-reads.md) | Can bounded reads, external sorting and independent snapshots preserve visibility and latency? |
 
 ## Experimental paths in 1.21.0
 
@@ -105,3 +106,44 @@ Validate the complete request before submitting groups. An outcome identifies a 
 - Retain the reference path when gains are workload-dependent. Do not enable a new default based on a single local run. Establish regression budgets on target hardware. Reuse existing crates and measured kernels before adding a dependency, mapping files or specializing SIMD.
 
 Verified: local 1.18.0 baseline and development scale fixture | Assumptions: cooperative local writers | Check before sharing: hardware, variance and release status.
+
+## Local comparison
+
+[Managed batch](stages/managed-reads.md) · [Run instructions](development.md#compare-local-engines)
+
+One local experiment on Apple M5 Max, arm64 Darwin 27.2.0, local APFS, Rust 1.100.1 dist, CPython 3.12.14 and SQLite 3.53.1. The candidate is the managed batch based on `95a4a63`. The reference is the published 1.21.0 archive. Both Rust consumers read and append the other's files. The [driver](../scripts/compare.py) creates 8,192 unique IDs, integer prices, timestamps shuffled within 4,096-row blocks (seed 42) and integer volumes. Input SHA-256 `d281af925f79536e60a71145d07915eb99571e81a870ee443b2f6c1da355c438`. Checks compare complete rows, ordered output and exact OHLCV. No nulls, corrections, competing writers or cache flushes. Device type, background load and physical I/O were uncontrolled.
+
+These are application workflows. [Native Rust](../scripts/compare.rs) materializes typed values. The Python SQLite binding builds tuples. Strict raw append uses the engine's frame and root barriers. SQLite uses one immediate transaction, WAL, synchronous FULL, fullfsync and checkpoint_fullfsync enabled, automatic checkpoints disabled. Ack includes submission through durable return, excluding file and schema creation and final close or checkpoint. Open includes reader initialization and a journal-mode check for SQLite. First read uses that fresh handle, warm reuses the same guard or connection. OHLCV includes opening a single shard or another SQLite reader. No cold-device or pure engine-speed conclusion follows.
+
+Microseconds, median / p95 / p99, 101 samples per cell in two blocks of 51 and 50 with reversed engine order. Nearest-rank tails are sensitive to individual outliers.
+
+| Workflow | 1.21.0 | Candidate | SQLite |
+| --- | ---: | ---: | ---: |
+| Durable batch | 7919 / 8999 / 10362 | 7068 / 8109 / 8919 | 5990 / 6883 / 6998 |
+| Reader open | 73 / 98 / 110 | 75 / 93 / 104 | 393 / 520 / 603 |
+| First read | 1043 / 1127 / 1301 | 1043 / 1073 / 1174 | 1855 / 2181 / 2400 |
+| Repeated read | 595 / 622 / 646 | 595 / 617 / 644 | 1820 / 2162 / 2398 |
+| Timestamp sort | 1370 / 1449 / 1490 | 1360 / 1406 / 1456 | 2627 / 3405 / 3714 |
+| OHLCV | 1026 / 1064 / 1125 | 1018 / 1048 / 1082 | 1322 / 1643 / 1860 |
+
+Separate processes measured four requested workers, 512 rows per frame and a one-byte or 8 MiB speculative cap. Each repetition rotates the four variants after warmup. The sequential variant submitted seven prefetches per enabled scan. The scattered timestamp order submitted zero at either cap, on both versions. The candidate avoids idle workers on this path. This sample supports sequential lookahead, with no demonstrated advantage for scattered queries.
+
+| Access | 1.21.0 | Candidate |
+| --- | ---: | ---: |
+| Sequential, off | 892 / 976 / 1092 | 895 / 992 / 1020 |
+| Sequential, on | 471 / 578 / 637 | 491 / 594 / 712 |
+| Scattered, off | 2572 / 2784 / 2926 | 2540 / 2701 / 2902 |
+| Scattered, on | 2569 / 2693 / 2771 | 2554 / 2680 / 2787 |
+
+A separate candidate run used a 512 MiB pool, 8 MiB cache, 256 KiB sort buffer and 256 MiB temporary quota. First managed scan 1074 / 1148 / 1273, repeated scan 593 / 627 / 677. Four hits and four misses per pair did not establish a latency win over ordinary warm reads. Accounted peak 8,820,320 bytes, cache charge 266,464 bytes, zero after drop. Bounded OHLCV took 1056 / 1093 / 1154. Single-lane external sort took 28185 / 29907 / 31704, including all temporary I/O and output. An earlier unbuffered implementation on the same input took 222660 / 346602 / 405662. Spilling trades latency for a smaller sort buffer.
+
+| Process workload | User / system CPU seconds, both blocks | Largest RSS bytes |
+| --- | ---: | ---: |
+| 1.21.0 common | 0.4505 / 0.0803 | 10076160 |
+| Candidate common | 0.4484 / 0.0774 | 11010048 |
+| SQLite common | 1.0669 / 0.3485 | 28426240 |
+| 1.21.0 prefetch | 0.6867 / 0.1127 | 8142848 |
+| Candidate prefetch | 0.6870 / 0.1011 | 9060352 |
+| Candidate managed | 2.6145 / 0.4975 | 11796480 |
+
+Process counters include setup, validation and runtime. All input and output block counters from wait4 were zero. Physical bytes and sync counts remain unavailable. Prefetch counters reported 23,528,960 logical speculative bytes per version. Repeat on the target device before tuning. This regression fixture does not qualify the larger scale matrix.

@@ -99,7 +99,7 @@ test-unit: ## Unit tests, optionally FILTER=substring
 	cargo test $(WORKSPACE) --lib -- "$$FILTER"
 
 test-integration: ## API, storage, CLI and I/O integration tests
-	cargo test $(WORKSPACE) --test api --test bridge --test durable --test cli --test process --test coordinated --test io_path -- "$$FILTER"
+	cargo test $(WORKSPACE) --test api --test bridge --test durable --test cli --test process --test coordinated --test io_path --test published -- "$$FILTER"
 
 test-doc: ## Rust documentation tests
 	cargo test $(WORKSPACE) --doc
@@ -154,6 +154,12 @@ test-workflow: ## Exercise release safeguards without network access
 check: dev lint test docs deny audit test-workflow ## Full local gate before commit
 
 ci: check msrv nextest coverage dist test-dist smoke ## Full offline verification
+
+.PHONY: bench-compare
+export ROWS ?= 8192
+export SAMPLES ?= 101
+bench-compare: python-runtime ## Compare the published core, this checkout and SQLite
+	bash scripts/compare.sh
 
 bench: ## Measure strict writes, reopen, checks and scans
 	cargo run $(LOCKED) --profile dist --example measure
