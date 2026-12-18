@@ -8,6 +8,7 @@ mod frames;
 mod import;
 mod local;
 pub(super) mod projection;
+mod publish;
 mod rewrite;
 mod roots;
 pub(super) mod saved;

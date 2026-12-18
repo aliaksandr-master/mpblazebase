@@ -46,6 +46,13 @@ fn directory(path: &Path) -> Result<fs::File> {
 }
 
 fn descriptor(dir: &fs::File, path: &Path, access: OFlags) -> Result<fs::File> {
+    let name = leaf(path)?;
+    let flags = access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let fd = openat(dir, name, flags, Mode::RUSR | Mode::WUSR).map_err(io::Error::from)?;
+    Ok(fd.into())
+}
+
+fn leaf(path: &Path) -> Result<&Path> {
     let name = path.file_name().ok_or(Error::Unsupported)?;
     // Path::file_name strips trailing separators and "/.". Never create a
     // regular file when the caller supplied a directory path.
@@ -56,9 +63,7 @@ fn descriptor(dir: &fs::File, path: &Path, access: OFlags) -> Result<fs::File> {
     {
         return Err(Error::Unsupported);
     }
-    let flags = access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let fd = openat(dir, name, flags, Mode::RUSR | Mode::WUSR).map_err(io::Error::from)?;
-    Ok(fd.into())
+    Ok(Path::new(name))
 }
 
 #[cfg(target_os = "macos")]
@@ -136,6 +141,11 @@ fn sync_directory(dir: &fs::File) -> Result<()> {
 }
 
 impl LocalFile {
+    pub(super) fn finish_snapshot(&self) -> Result<()> {
+        rustix::fs::fchmod(&self.file, Mode::RUSR).map_err(io::Error::from)?;
+        self.barrier()
+    }
+
     pub(super) fn create(path: &Path) -> Result<Self> {
         Self::acquire(path, false, OFlags::CREATE | OFlags::EXCL)
     }

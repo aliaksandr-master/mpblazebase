@@ -33,6 +33,16 @@ fn directory_flags() -> OFlags {
 }
 
 impl TableRoot {
+    pub(in crate::engine::disk) fn stage_snapshot<T>(
+        path: &Path,
+        initialize: impl FnOnce(LocalFile) -> Result<T>,
+    ) -> Result<T> {
+        let name = super::leaf(path)?;
+        let parent = super::directory(path)?;
+        require_local(&parent)?;
+        stage(&parent, name, Publication::Create, initialize)
+    }
+
     /// Pin an existing directory. The caller controls the ancestors of `path`.
     ///
     /// # Errors
