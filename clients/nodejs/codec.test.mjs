@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import test from 'node:test'
 import {
-  BridgeError, decodeEmpty, decodePage, decodePoint, decodeTicket, decodeTotal,
+  BridgeError, decodeColumns, decodeEmpty, decodePage, decodePoint, decodeTicket, decodeTotal,
   encodePatch, encodeRows, minimum, u64,
 } from './src/codec.mjs'
 
@@ -30,6 +30,31 @@ function hex(...fields) {
 function page(data, more = 0) {
   return Buffer.concat([Buffer.of(more), data])
 }
+
+test('typed columns check stride, padding, tokens and unaligned replies', () => {
+  const body = encodeRows([{ ...trade, timestampNs: -2n }], false).subarray(4)
+  const header = Buffer.alloc(24)
+  header.writeBigUInt64LE(2n)
+  header.writeUInt32LE(1, 8)
+  header.writeUInt32LE(32, 12)
+  const good = Buffer.concat([header, body])
+  const unaligned = Buffer.concat([Buffer.of(1), good]).subarray(1)
+  const decode = data => decodeColumns(data, 1024, true, 1n)
+  const { batch } = decode(unaligned)
+  assert.equal(batch.timestampsNs[0], -2n)
+  assert.equal(batch.ids[0], trade.id)
+  assert.deepEqual(batch.price(0), trade.price)
+  reject(() => batch.price(-1))
+  reject(() => batch.price(1))
+  malformed(() => decodeColumns(good, 1024, false, 1n))
+  malformed(() => decodeColumns(good, 1024, true, 2n))
+  malformed(() => decodeColumns(good, 0, true, 1n))
+  for (const data of [null, Buffer.alloc(10), good.subarray(0, -1), Buffer.concat([good, Buffer.of(0)]),
+    Buffer.from(good).fill(0, good.length - 1), Buffer.from(good).fill(3, good.length - 1),
+    Buffer.from(header).fill(0, 8, 12)]) {
+    malformed(() => decode(data))
+  }
+})
 
 test('Trade fixture uses little-endian IDs, signed decimals and nanoseconds', () => {
   const expected = hex(

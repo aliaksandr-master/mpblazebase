@@ -46,6 +46,16 @@ export interface Token {
 
 type Point = { row: Trade, token: Token | null } | null
 
+export interface ColumnBatch {
+  readonly ids: BigUint64Array
+  readonly coefficients: Uint8Array
+  readonly validity: Uint8Array
+  readonly timestampsNs: BigInt64Array | null
+  readonly scale: 4
+  readonly workerNs: bigint
+  price(index: number): Price | null
+}
+
 export class Client {
   private constructor()
   static open(path: string, options: OpenOptions): Promise<Client>
@@ -63,6 +73,10 @@ export class Client {
   patch(id: bigint, base: Token, revision: bigint, price: Price): Promise<bigint>
   total(): Promise<{ count: bigint, sum: Price | null }>
   scan(): Promise<Trade[]>
+  /** Physically ordered append-only files. Late errors terminate iteration. */
+  stream(size?: number): AsyncGenerator<Trade[], void, unknown>
+  /** Set timestamps to false to read only IDs and nullable prices. */
+  columnBatches(size?: number, timestamps?: boolean): AsyncGenerator<ColumnBatch, void, unknown>
   above(minimum: Price): Promise<Trade[]>
   idsAbove(minimum: Price): Promise<bigint[]>
   /** Use for-await or call return() on early exit to release the snapshot cursor. */

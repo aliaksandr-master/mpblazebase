@@ -54,6 +54,87 @@ async function retainedPages(transport) {
   return { references, held }
 }
 
+async function retained(operation) {
+  const usage = () => {
+    global.gc()
+    const { heapUsed, arrayBuffers } = process.memoryUsage()
+    return heapUsed + arrayBuffers
+  }
+  await setImmediate()
+  usage()
+  await setImmediate()
+  const baseline = usage()
+  const retained = []
+  for (let i = 0; i < 8; ++i) retained.push(await operation())
+  await setImmediate()
+  const bytes = usage() - baseline
+  assert(retained.every(result => result.length))
+  return Math.round(bytes / retained.length)
+}
+
+async function releasedPages(client, size, timestamps) {
+  const released = []
+  for (let i = 0; i < 16; ++i) {
+    for await (const batch of client.columnBatches(size, timestamps)) {
+      released.push(new WeakRef(batch.coefficients.buffer))
+      break
+    }
+  }
+  return released
+}
+
+async function measurePages(client, rows, size, timestamps) {
+  async function consume(short) {
+    const start = performance.now()
+    let count = 0
+    let worker = 0
+    let first
+    for await (const batch of client.columnBatches(size, timestamps)) {
+      count += batch.ids.length
+      worker += Number(batch.workerNs) / 1000
+      if (short) {
+        first = (performance.now() - start) * 1000
+        break
+      }
+    }
+    const elapsed = (performance.now() - start) * 1000
+    assert.equal(count, short ? size : rows.length)
+    return { first, elapsed, worker }
+  }
+  const sample = await Array.fromAsync(client.columnBatches(size, timestamps))
+  assert.deepEqual(sample.flatMap(batch => [...batch.ids]), rows.map(row => row.id))
+  assert.deepEqual(sample.flatMap(batch => Array.from(batch.ids, (_, i) => batch.price(i))), rows.map(row => row.price))
+  const first = []
+  const full = []
+  const released = await releasedPages(client, size, timestamps)
+  for (let i = 0; i < 101; ++i) {
+    for (const short of [i % 2 === 0, i % 2 !== 0]) {
+      const measurement = await consume(short)
+      if (short) first.push(measurement)
+      else full.push(measurement)
+    }
+  }
+  const median = values => Math.round(values.sort((a, b) => a - b)[50])
+  const totals = full.map(item => item.elapsed).sort((a, b) => a - b)
+  for (let i = 0; i < 3; i++) {
+    await setImmediate()
+    global.gc()
+  }
+  console.log('node pipes', {
+    size, timestamps, samples: full.length,
+    firstUs: median(first.map(item => item.first)),
+    firstCloseUs: median(first.map(item => item.elapsed)),
+    fullUs: Math.round(totals[50]), p95Us: Math.round(totals[95]), p99Us: Math.round(totals[99]),
+    workerUs: median(full.map(item => item.worker)),
+    nonworkerUs: median(full.map(item => item.elapsed - item.worker)),
+    rowsSec: Math.round(rows.length * 1e6 / totals[50]),
+    processPeakBytes: process.resourceUsage().maxRSS * 1024,
+    retained: released.filter(ref => ref.deref() !== undefined).length,
+    sampled: released.length,
+    replyBytes: sample.length * 24 + rows.length * (timestamps ? 32 : 24) + rows.length / 8
+  })
+}
+
 try {
   execFileSync(process.env.MPB_FIXTURE, ['bench', 'append', path], { stdio: 'inherit' })
   const worker = await Transport.open(path, { binary })
@@ -89,6 +170,16 @@ try {
     assert.equal(await client.barrier(ticket), ticket)
     assert.deepEqual(await client.scan(), rows)
     const scanUs = await medianUs(() => client.scan())
+    if (client.capabilities.operations.includes('stream')) {
+      assert.deepEqual((await Array.fromAsync(client.stream())).flat(), rows)
+      console.log('node retained heap and buffers', {
+        rows: await retained(() => client.scan()),
+        columns: await retained(() => Array.fromAsync(client.columnBatches(8192)))
+      })
+      for (const size of [1024, 4096, 8192]) {
+        for (const timestamps of [false, true]) await measurePages(client, rows, size, timestamps)
+      }
+    }
     if (client.capabilities.operations.includes('multi_get')) {
       const ids = Array.from({ length: 256 }, (_, i) => BigInt(i % 128))
       const individual = async () => {

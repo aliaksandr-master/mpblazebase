@@ -248,3 +248,69 @@ test('a successful frame cannot acknowledge zero or a prefix behind the ticket',
     await assert.rejects(db.barrier(ticket), { code: 'UnknownOutcome' })
   }
 })
+
+test('ordered columns retain each reply across resume, collection and close', async t => {
+  const path = await partition(t)
+  const db = await Client.open(path, { binary, create: true })
+  const values = [null, price(0n), price(-(1n << 127n)), price((1n << 127n) - 1n)]
+  const rows = Array.from({ length: 2051 }, (_, i) => ({
+    id: trade.id + BigInt(i >> 1), price: values[i % 4], timestampNs: -(1n << 63n) + BigInt(i)
+  }))
+  let held, projected
+  try {
+    assert.deepEqual(await Array.fromAsync(db.stream()), [])
+    for (const size of [false, null, 1023, 8193, 1223.5]) {
+      await assert.rejects(db.stream(size).next(), invalid)
+    }
+    await assert.rejects(db.columnBatches(1024, 1).next(), invalid)
+    await db.insert(rows)
+    const iter = db.columnBatches()
+    held = (await iter.next()).value
+    assert.equal(held.ids.length, 1024)
+    await assert.rejects(db.stream().next(), conflict)
+    await assert.rejects(db.scan(), conflict)
+    await db.insert([rows.at(-1)])
+    const rest = await Array.fromAsync(iter)
+    assert.deepEqual(rest.map(page => page.ids.length), [1024, 3])
+    assert.equal(rest[1].validity[0], 6)
+    assert.deepEqual((await Array.fromAsync(db.stream())).flat(), await db.scan())
+    projected = (await Array.fromAsync(db.columnBatches(8192, false)))[0]
+    assert.equal(projected.timestampsNs, null)
+    assert.equal(projected.scale, 4)
+    assert.equal(projected.ids.length, 2052)
+    assert.equal(projected.coefficients.length, 16 * projected.ids.length)
+    assert.equal(projected.coefficients.buffer, projected.validity.buffer)
+    assert.equal(projected.coefficients.byteOffset + 16 * projected.ids.length, projected.validity.byteOffset)
+    for (let i = 0; i < values.length; i++) assert.deepEqual(projected.price(i), values[i])
+    for await (const batch of db.stream()) {
+      assert.deepEqual(batch, rows.slice(0, 1024))
+      break
+    }
+    assert.equal((await db.scan()).length, 2052)
+    const pending = db.columnBatches()
+    await pending.next()
+    await db.close()
+    await pending.return()
+  } finally {
+    await db.close()
+  }
+  await setImmediate()
+  global.gc()
+  assert.equal(held.timestampsNs[1023], rows[1023].timestampNs)
+  assert.deepEqual(held.price(2), values[2])
+  assert.equal(projected.ids.at(-1), rows.at(-1).id)
+  await using reader = await Client.open(path, { binary, readOnly: true })
+  assert.equal((await Array.fromAsync(reader.stream())).flat().length, 2052)
+})
+
+test('inversions fail late, collectors retain order, mutable profile stays on the strict API', async t => {
+  await using db = await Client.open(await partition(t), { binary, create: true })
+  await db.insert([trade])
+  await db.insert([{ ...trade, id: 0n }])
+  const pages = db.stream()
+  assert.deepEqual((await pages.next()).value, [trade])
+  await assert.rejects(pages.next(), { code: 'ContractMismatch' })
+  assert.deepEqual((await db.scan()).map(row => row.id), [0n, trade.id])
+  await using mutable = await Client.open(await partition(t), { binary, create: true, mutable: true })
+  await assert.rejects(mutable.columnBatches().next(), unavailable)
+})

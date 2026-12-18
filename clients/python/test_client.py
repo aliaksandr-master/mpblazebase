@@ -6,6 +6,7 @@ import os
 import subprocess
 import unittest
 from decimal import Decimal, localcontext
+from dataclasses import replace
 from functools import partial
 from io import BytesIO
 from pathlib import Path
@@ -50,6 +51,7 @@ class ValueTest(ContractCase):
 _HELLO = (b"1.17.0\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,"
           b"insert,sync,barrier\ngt,count,sum")
 _MULTI = _HELLO.replace(b"get,", b"get,multi_get,")
+_STREAM = _HELLO.replace(b"get,", b"get,stream,resume,cancel,")
 _MUTABLE = _MULTI.replace(b"append", b"mutable").replace(b"insert,", b"patch,insert,")
 
 
@@ -100,6 +102,7 @@ class ProtocolTest(ContractCase):
         process = self.worker(response(_HELLO) + response() + response())
         with Client("unused", binary="mock") as client:
             self.assert_error("Unsupported", client.multi_get, [7])
+            self.assert_error("Unsupported", next, client.column_batches())
             self.assertIsNone(client.get(7))
         self.assert_closed(process)
 
@@ -229,6 +232,39 @@ class ProtocolTest(ContractCase):
             self.assert_error("Io", client.sync)
         self.assert_closed(process)
 
+    def test_stream_malformed_frames_retire_worker(self):
+        body = _wire.encode_rows([Trade(17, Decimal(-1), -5)], False)[4:]
+        head = pack("<QIIQ", 9, 1, 32, 1)
+        for invalid in [b"", head, head + body[:-1], head + body + bytes(1),
+                        head + body[:-1] + b"\x00", head + body[:-1] + b"\x81",
+                        pack("<QIIQ", 1, 0, 32, 0), pack("<QIIQ", 0, 1025, 32, 0),
+                        pack("<QIIQ", 0, 1, 24, 0) + body]:
+            process = self.worker(response(_STREAM) + response() + response(invalid))
+            with Client("unused", binary="mock") as client:
+                self.assert_error("UnknownOutcome", next, client.column_batches())
+            self.assert_closed(process)
+        replies = response(head + body) * 2
+        process = self.worker(response(_STREAM) + response() + replies)
+        with Client("unused", binary="mock") as client:
+            pages = client.column_batches()
+            page = next(pages)
+            self.assertEqual(page.worker_ns, 1)
+            self.assert_error("UnknownOutcome", next, pages)
+        self.assert_closed(process)
+
+    def test_stream_crash_no_replay(self):
+        body = _wire.encode_rows([Trade(17, None, -5)], False)[4:]
+        first = response(pack("<QIIQ", 9, 1, 32, 1) + body)
+        process = self.worker(response(_STREAM) + response() + first + first[:14])
+        with Client("unused", binary="mock") as client:
+            pages = client.column_batches()
+            held = next(pages)
+            self.assert_error("UnknownOutcome", next, pages)
+            self.assert_error("Io", client.scan)
+            self.assertEqual(held.ids[0], 17)
+        self.assert_closed(process)
+        self.assertTrue(process.stdin.sent.endswith(pack("<4sIIQ", b"MPB2", 16, 8, 9)))
+
     def test_typed_status_and_reuse(self):
         statuses = [
             "InvalidSchema", "ContractMismatch", "Unsupported", "Corrupt", "Conflict",
@@ -343,6 +379,87 @@ class FileTest(ContractCase):
             self.assertEqual(client.scan(), [])
             client.insert([first])
             self.assertEqual(client.total(), (1, None))
+
+    def test_stream_ownership_projection_and_order(self):
+        prices = [None, Decimal(0), Decimal(f"{-2**127}e-4"), Decimal(f"{2**127-1}e-4")]
+        rows = [Trade(2**63 + i // 2, prices[i % 4], -2**63 + i) for i in range(2051)]
+        with self.open(create=True) as client:
+            self.assertEqual(list(client.column_batches()), [])
+            for size in (True, None, 1023, 8193, 1024.0):
+                self.assert_error("InvalidSchema", next, client.stream(size))
+            self.assert_error("InvalidSchema", next, client.column_batches(timestamps=1))
+            client.insert(rows)
+            pages = client.column_batches()
+            held = next(pages)
+            self.assertEqual(len(held.ids), 1024)
+            self.assert_error("Conflict", next, client.stream())
+            self.assert_error("Conflict", client.scan)
+            client.insert([rows[-1]])
+            rest = list(pages)
+            self.assertEqual([len(page.ids) for page in rest], [1024, 3])
+            self.assertEqual(rest[-1].validity.tobytes(), b"\x06")
+            self.assertEqual([row for batch in client.stream() for row in batch], client.scan())
+            projected, = client.column_batches(8192, timestamps=False)
+            self.assertIsNone(projected.timestamps_ns)
+            self.assertEqual(projected.ids.tolist(), [row.id for row in rows] + [rows[-1].id])
+            self.assertEqual(projected.ids.strides, (8,))
+            self.assertEqual(projected.coefficients.strides, (1,))
+            self.assertEqual(projected.coefficients.nbytes, 16 * len(projected.ids))
+            self.assertTrue(projected.coefficients.readonly)
+            for bad in (projected.coefficients[::2], projected.coefficients[::-1],
+                        projected.coefficients[:-1], memoryview(bytearray(16 * 2052))):
+                with self.assertRaises(ValueError):
+                    replace(projected, coefficients=bad)
+            self.assertIs(projected.coefficients.obj, projected.validity.obj)
+            self.assertEqual(projected.scale, 4)
+            self.assertEqual(projected.coefficients[:16].tobytes(), bytes(16))
+            for i, price in enumerate(prices):
+                self.assertEqual(projected.price(i), price)
+            for i in (-1, 2052, True):
+                with self.assertRaises(IndexError):
+                    projected.price(i)
+            cursor = client.stream()
+            next(cursor)
+            cursor.close()
+            cursor = client.column_batches()
+            next(cursor)
+            del cursor
+            gc.collect()
+            self.assertEqual(len(client.scan()), 2052)
+            hanging = client.column_batches()
+            next(hanging)
+        hanging.close()
+        gc.collect()
+        self.assertEqual(held.timestamps_ns.tolist(), [row.timestamp_ns for row in rows[:1024]])
+        self.assertEqual(held.price(2), prices[2])
+        self.assertEqual(projected.ids[-1], rows[-1].id)
+        with self.open(read_only=True) as client:
+            self.assertEqual(next(client.stream())[0], rows[0])
+
+    def test_interrupted_resume_before_exchange(self):
+        with self.open(create=True) as client:
+            rows = [Trade(i, None, i) for i in range(1, 1026)]
+            client.insert(rows)
+            pages = client.column_batches()
+            self.assertEqual(len(next(pages).ids), 1024)
+            with client._lock, patch.object(client, "_call", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    next(pages)
+            self.assertEqual(client.scan(), rows)
+            self.assertIsNone(client._finish_pending)
+
+    def test_stream_late_inversion_preserves_collector(self):
+        with self.open(create=True) as client:
+            client.insert([Trade(2, None, 0)])
+            client.insert([Trade(1, None, 0)])
+            pages = client.stream()
+            self.assertEqual(next(pages)[0].id, 2)
+            self.assert_error("ContractMismatch", next, pages)
+            self.assertEqual([row.id for row in client.scan()], [1, 2])
+
+    def test_stream_excludes_mutable(self):
+        with self.open(create=True, mutable=True) as client:
+            self.assert_error("Unsupported", next, client.stream())
 
     def test_cursor_ownership(self):
         rows = [Trade(i, Decimal("1.2"), i) for i in range(8193)]

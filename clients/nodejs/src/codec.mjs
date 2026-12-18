@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { endianness } from 'node:os'
 
 const INSERT_LIMIT = 200_000
 const PAGE_LIMIT = 8_192
@@ -173,6 +174,57 @@ export function decodePage(data, mutable, projected = false) {
   const rows = new Array(count)
   for (let i = 0; i < count; i++) rows[i] = data.readBigUInt64LE(5 + i * 8)
   return { more, rows }
+}
+
+export function streamRequest(size, timestamps) {
+  input(Number.isSafeInteger(size) && size >= 1024 && size <= PAGE_LIMIT && typeof timestamps === 'boolean')
+  const data = Buffer.alloc(5)
+  data.writeUInt32LE(size)
+  data[4] = Number(timestamps)
+  return data
+}
+
+function native64(data, offset, count, Type) {
+  const start = data.byteOffset + offset
+  if (endianness() === 'LE' && start % 8 === 0) return new Type(data.buffer, start, count)
+  const owned = new Type(count)
+  for (let i = 0; i < count; ++i) owned[i] = data.readBigUInt64LE(offset + i * 8)
+  return owned
+}
+
+export function decodeColumns(data, size, timestamps, previous) {
+  response(Buffer.isBuffer(data) && data.length >= 24)
+  const token = data.readBigUInt64LE()
+  const count = data.readUInt32LE(8)
+  const width = data.readUInt32LE(12)
+  const workerNs = data.readBigUInt64LE(16)
+  response(count <= size && (count || (!token && !previous)) && (!token || token > previous))
+  response(width === (timestamps ? 32 : 24))
+  const bitmap = 24 + width * count
+  response(data.length === bitmap + Math.ceil(count / 8))
+  if (count % 8) response((data.at(-1) >> (count % 8)) === 0)
+  const prices = 24 + count * 8
+  const times = prices + count * 16
+  const validity = data.subarray(bitmap)
+  for (let byte = 0; byte < validity.length; byte++) {
+    if (validity[byte] === 255) continue
+    for (let i = byte * 8; i < Math.min(count, byte * 8 + 8); ++i) {
+      if (!(validity[byte] & (1 << (i % 8)))) readPrice(data, prices + i * 16, 0)
+    }
+  }
+  const batch = {
+    ids: native64(data, 24, count, BigUint64Array),
+    coefficients: data.subarray(prices, times),
+    validity,
+    timestampsNs: timestamps ? native64(data, times, count, BigInt64Array) : null,
+    scale: SCALE,
+    workerNs,
+    price(index) {
+      input(Number.isSafeInteger(index) && index >= 0 && index < count)
+      return readPrice(data, prices + index * 16, (validity[index >> 3] >> (index & 7)) & 1)
+    }
+  }
+  return { token, batch }
 }
 
 export function decodePoint(data, mutable, id) {

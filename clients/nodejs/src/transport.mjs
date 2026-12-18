@@ -6,7 +6,9 @@ import { BridgeError, decodeEmpty, errorCodes } from './codec.mjs'
 const operations = {
   hello: 1, insert: 2, sync: 3, scan: 4, get: 5, patch: 6, total: 7,
   above: 8, barrier: 9, open: 10, next: 11, finish: 12, ids_above: 13, multi_get: 14,
+  stream: 15, resume: 16, cancel: 17,
 }
+const optional = new Set(['multi_get', 'stream', 'resume', 'cancel'])
 const maxPayload = 32 * 1024 * 1024
 const maxRequests = 64
 const headerSize = 12
@@ -36,7 +38,7 @@ function negotiate(reply, profile, readOnly) {
     for (const name of ['insert', 'sync', 'barrier']) required.add(name)
     if (profile === 'mutable') required.add('patch')
   }
-  if (Object.keys(operations).some(name => name !== 'multi_get' && advertised.includes(name) !== required.has(name))
+  if (Object.keys(operations).some(name => !optional.has(name) && advertised.includes(name) !== required.has(name))
       || !['gt', 'count', 'sum'].every(name => available.includes(name))) {
     throw new BridgeError('Unsupported')
   }
@@ -176,7 +178,7 @@ export class Transport {
     if (reply.status) {
       // Other application errors preserve framing. A failed cleanup could
       // strand the only cursor with no owner to release it.
-      if (op === operations.finish) this.#abort()
+      if (op === operations.finish || op === operations.cancel) this.#abort()
       throw new BridgeError(errorCodes[reply.status])
     }
     try {
@@ -193,10 +195,10 @@ export class Transport {
       throw new BridgeError('Unsupported')
     }
     if (!Buffer.isBuffer(payload) || payload.length > maxPayload) throw new BridgeError('InvalidSchema')
-    // Count the active request too. Reserve one extra empty request for the
-    // sole cursor owner so a full queue cannot prevent next or finish.
-    const cursor = name === 'next' || name === 'finish'
-    if (this.#requests >= maxRequests + Number(cursor) || this.#bytes + payload.length > maxPayload) {
+    // Reserve one request and up to one token for the sole cursor owner.
+    const token = (name === 'resume' || name === 'cancel') && payload.length === 8
+    const cursor = name === 'next' || name === 'finish' || token
+    if (this.#requests >= maxRequests + Number(cursor) || this.#bytes + payload.length > maxPayload + (token ? 8 : 0)) {
       throw new BridgeError('Backpressure')
     }
     this.#requests++

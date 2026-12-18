@@ -35,6 +35,24 @@ When integrating with asyncio, run blocking calls via `asyncio.to_thread`. Cance
 
 `db.multi_get([7, 8, 7])` returns hits, `None` or per-slot `Error` objects. Check the advertised `multi_get` capability first. One snapshot covers up to 8,192 IDs. An unsupported worker fails the whole request. See the [client contract](../../docs/features/43-client-multiget.md) and [example](conformance.py).
 
+## Ordered streaming on the development worker
+
+On an append-only file in ascending ID order, use [streaming pages](../../docs/features/49-stream-pages.md) for early exit. Equal IDs preserve physical order. Check for all three optional operations before starting. Use the existing `scan()` when the entire result must be verified before returning rows or physical order is unknown.
+
+```python
+from contextlib import closing
+
+if {"stream", "resume", "cancel"} <= db.operations:
+    with closing(db.column_batches(1024, timestamps=False)) as pages:
+        for page in pages:
+            print(page.ids[0], page.price(0))
+            break
+```
+
+`stream(size)` yields lists of trades. `column_batches(size, timestamps=True)` yields [typed views](../../docs/features/50-column-buffers.md) without a trade object per row. Both default to a 1,024-row cap. Supply 1,024 to 8,192. Pages may be shorter at frame boundaries. Each view retains the reply through further reads and shutdown.
+
+An inversion raises `ContractMismatch` and a damaged frame can fail after earlier pages. Only successful exhaustion verifies the scan. Close the generator deterministically on early exit. Finalization during another request defers cancellation until the next exchange or shutdown.
+
 ## Release notes
 
 1.0.0 introduces [the example](example.py), [real-file and transport tests](test_client.py), [cross-reader cases](conformance.py) and [cost measurement](bench.py). See [shared cases](../conformance/README.md).

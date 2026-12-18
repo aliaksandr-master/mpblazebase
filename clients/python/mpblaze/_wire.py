@@ -1,8 +1,11 @@
 """Checked little-endian conversions for Trade bridge v1."""
 
+import sys
+from array import array
 from dataclasses import dataclass
 from decimal import Decimal
 from struct import iter_unpack, pack, unpack, unpack_from
+from typing import ClassVar
 
 _MAX_ROWS = 200_000
 _MAX_KEYS = 8192
@@ -29,6 +32,69 @@ class Token:
     revision: int
     commit_seq: int
     op_index: int
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnBatch:
+    """Owned reply with native 64-bit views and signed little-endian i128 prices."""
+
+    ids: memoryview
+    coefficients: memoryview
+    validity: memoryview
+    timestamps_ns: memoryview | None
+    worker_ns: int
+    scale: ClassVar[int] = 4
+
+    def __post_init__(self):
+        size = len(self.ids)
+        views = [(self.ids, "Q", size), (self.coefficients, "B", 16 * size),
+                 (self.validity, "B", (size + 7) // 8)]
+        if self.timestamps_ns is not None:
+            views.append((self.timestamps_ns, "q", size))
+        for view, kind, length in views:
+            if (not isinstance(view, memoryview) or view.format != kind
+                    or view.ndim != 1 or view.strides != (view.itemsize,)
+                    or not view.readonly or len(view) != length):
+                raise ValueError("Invalid column shape")
+
+    def price(self, index: int) -> Decimal | None:
+        if type(index) is not int or not 0 <= index < len(self.ids):
+            raise IndexError(index)
+        present = self.validity[index >> 3] >> (index & 7) & 1
+        return _price(self.coefficients[16 * index:16 * (index + 1)], present)
+
+
+def _native64(data: memoryview, kind: str) -> memoryview:
+    if sys.byteorder == "little":
+        return data.cast(kind)
+    converted = array(kind)
+    converted.frombytes(data)
+    converted.byteswap()
+    return memoryview(converted).toreadonly()
+
+
+def columns(data: bytes, limit: int, timestamps: bool, previous: int) -> tuple[int, ColumnBatch]:
+    token, count, width, worker = unpack_from("<QIIQ", data)
+    if (count > limit or (not count and (token or previous))
+            or (token and token <= previous) or width != (32 if timestamps else 24)):
+        raise ValueError("Invalid column header")
+    bitmap = 24 + width * count
+    if len(data) != bitmap + (count + 7) // 8 or (count % 8 and data[-1] >> (count % 8)):
+        raise ValueError("Invalid column length or padding")
+    view = memoryview(data)
+    prices = 24 + count * 8
+    times = prices + count * 16
+    validity = view[bitmap:]
+    for offset, byte in enumerate(validity):
+        if byte != 255:
+            for i in range(offset * 8, min(count, offset * 8 + 8)):
+                pos = prices + i * 16
+                if not byte & (1 << (i % 8)) and any(view[pos:pos + 16]):
+                    raise ValueError("Nonzero null price")
+    return token, ColumnBatch(
+        _native64(view[24:prices], "Q"), view[prices:times], validity,
+        _native64(view[times:bitmap], "q") if timestamps else None, worker,
+    )
 
 
 def integer(value: int, width: int = 8, *, signed: bool = False) -> bytes:
@@ -71,7 +137,7 @@ def minimum_price(value: Decimal) -> bytes:
     return integer(raw, 16, signed=True)
 
 
-def _price(raw: bytes, present: int) -> Decimal | None:
+def _price(raw: bytes | memoryview, present: int) -> Decimal | None:
     value = int.from_bytes(raw, "little", signed=True)
     if present == 0:
         if value:

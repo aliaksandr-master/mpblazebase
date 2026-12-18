@@ -1,13 +1,19 @@
 import { addAbortListener } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 import {
-  BridgeError, decodeEmpty, decodeMultiGet, decodePage, decodePoint, decodeTicket, decodeTotal,
-  encodeMultiGet, encodePatch, encodeRows, minimum, u64
+  BridgeError, decodeColumns, decodeEmpty, decodeMultiGet, decodePage, decodePoint, decodeTicket, decodeTotal,
+  encodeMultiGet, encodePatch, encodeRows, minimum, streamRequest, u64
 } from './codec.mjs'
 import { Transport } from './transport.mjs'
 
 export { BridgeError }
 export const version = '1.0.0'
+
+// Explicit iterator return is deterministic. If a caller loses a suspended
+// iterator, its token cannot cancel any later cursor on this transport.
+const abandoned = new FinalizationRegistry(({ transport, token }) => {
+  transport.call('cancel', u64(token), decodeEmpty).catch(() => {})
+})
 
 export class Client {
   #transport
@@ -127,6 +133,38 @@ export class Client {
 
   async scan() {
     return this.#collect('scan')
+  }
+
+  async *columnBatches(size = 1024, timestamps = true) {
+    if (this.#mutable) throw new BridgeError('Unsupported')
+    for (const name of ['stream', 'resume', 'cancel']) this.#require(name)
+    const transport = this.#transport
+    let token = 0n
+    const decode = data => decodeColumns(data, size, timestamps, token)
+    let page = await transport.call('stream', streamRequest(size, timestamps), decode)
+    const owner = {}
+    while (page.token) {
+      token = page.token
+      abandoned.register(owner, { transport, token }, owner)
+      let advanced = false
+      try {
+        yield page.batch
+        advanced = true
+      } finally {
+        abandoned.unregister(owner)
+        if (!advanced && !this.#closing) await transport.call('cancel', u64(token), decodeEmpty)
+      }
+      page = await transport.call('resume', u64(token), decode)
+    }
+    if (page.batch.ids.length) yield page.batch
+  }
+
+  async *stream(size = 1024) {
+    for await (const batch of this.columnBatches(size)) {
+      yield Array.from(batch.ids, (id, i) => ({
+        id, price: batch.price(i), timestampNs: batch.timestampsNs[i]
+      }))
+    }
   }
 
   async above(price) {

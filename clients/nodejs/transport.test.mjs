@@ -17,6 +17,7 @@ const limit = 32 * 1024 * 1024
 const readOps = 'hello,scan,get,total,above,next,finish,ids_above'
 const ops = readOps + ',insert,sync,barrier'
 const hello = '1.17.0\n1\nappend\n' + ops + '\ngt,count,sum'
+const streamHello = hello.replace(ops, ops + ',stream,resume,cancel')
 
 function frame(body = '', status = 0, size = Buffer.byteLength(body)) {
   const header = Buffer.alloc(12)
@@ -334,22 +335,52 @@ test('a failed cursor release closes the session', async t => {
   await transport.close()
 })
 
-test('bounded queue reserves one request for next or finish', async t => {
-  const worker = fake(t)
+test('an incomplete stream capability never issues a request', async t => {
+  const worker = fake(t, { greeting: hello.replace(ops, ops + ',stream,resume') })
+  await using client = await Client.open('file', { binary })
+  await assert.rejects(client.columnBatches().next(), { code: 'Unsupported' })
+  assert.deepEqual(worker.requests, [1, 10])
+})
+
+test('a crashed worker cannot replay a continuation or invalidate the first page', async t => {
+  const page = Buffer.alloc(24 + 32 + 1)
+  page.writeBigUInt64LE(1n)
+  page.writeUInt32LE(1, 8)
+  page.writeUInt32LE(32, 12)
+  page.writeBigUInt64LE(42n, 24)
+  const worker = fake(t, {
+    greeting: streamHello,
+    respond({ stdout }, op) {
+      if (op === 15) stdout.write(frame(page))
+      else stdout.end(frame(page).subarray(0, 14))
+    }
+  })
+  await using client = await Client.open('file', { binary })
+  const pages = client.columnBatches()
+  const first = (await pages.next()).value
+  await assert.rejects(pages.next(), { code: 'UnknownOutcome' })
+  await assert.rejects(client.scan(), { code: 'Io' })
+  assert.deepEqual(worker.requests, [1, 10, 15, 16])
+  assert.equal(first.ids[0], 42n)
+})
+
+test('bounded queue reserves one request for cursor advancement or cleanup', async t => {
+  const worker = fake(t, { greeting: streamHello })
   const transport = await Transport.open('file', { binary })
-  for (const cursor of ['next', 'finish']) {
+  for (const cursor of ['next', 'finish', 'cancel', 'resume']) {
+    const data = cursor === 'next' || cursor === 'finish' ? undefined : u64(1n)
     const calls = Array.from({ length: 64 }, () => transport.call('total'))
     const overflow = assert.rejects(transport.call('sync'), { code: 'Backpressure' })
-    calls.push(transport.call(cursor))
-    calls.push(assert.rejects(transport.call(cursor), { code: 'Backpressure' }))
+    calls.push(transport.call(cursor, data))
+    calls.push(assert.rejects(transport.call(cursor, data), { code: 'Backpressure' }))
     await Promise.all([...calls, overflow])
   }
-  assert.equal(worker.requests.length, 2 + 65 * 2)
+  assert.equal(worker.requests.length, 2 + 65 * 4)
   await transport.close()
 })
 
 test('payload limit bounds the queued bytes independently of request count', async t => {
-  fake(t)
+  fake(t, { greeting: streamHello })
   const transport = await Transport.open('file', { binary })
   const buffer = Buffer.alloc(limit + 1)
   await assert.rejects(transport.call('insert', buffer), { code: 'InvalidSchema' })
@@ -357,7 +388,8 @@ test('payload limit bounds the queued bytes independently of request count', asy
   await Promise.all([
     transport.call('insert', buffer.subarray(0, limit)),
     assert.rejects(transport.call('insert', Buffer.alloc(1)), { code: 'Backpressure' }),
-    transport.call('finish')
+    transport.call('finish'),
+    transport.call('cancel', u64(2n))
   ])
   await transport.call('insert', Buffer.alloc(1))
   await transport.close()

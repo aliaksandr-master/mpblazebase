@@ -12,10 +12,10 @@ from struct import Struct, error as StructError, unpack
 from typing import Self
 
 from . import _wire
-from ._wire import Error, Token, Trade, integer
+from ._wire import ColumnBatch, Error, Token, Trade, integer
 
 __version__ = "1.0.0"
-__all__ = ["Client", "Error", "Token", "Trade", "__version__"]
+__all__ = ["Client", "ColumnBatch", "Error", "Token", "Trade", "__version__"]
 
 _HEADER = Struct("<4sII")
 _MAX_PAYLOAD = 32 * 1024 * 1024
@@ -28,8 +28,10 @@ _OPERATIONS = {
     "hello": 1, "insert": 2, "sync": 3, "scan": 4, "get": 5, "patch": 6,
     "total": 7, "above": 8, "barrier": 9, "open": 10, "next": 11,
     "finish": 12, "ids_above": 13, "multi_get": 14,
+    "stream": 15, "resume": 16, "cancel": 17,
 }
-_PROFILE = _OPERATIONS.keys() - {"multi_get"}
+_STREAM = {"stream", "resume", "cancel"}
+_PROFILE = _OPERATIONS.keys() - _STREAM - {"multi_get"}
 _WRITE = {"insert", "sync", "barrier"}
 
 
@@ -90,7 +92,7 @@ class Client:
             raise Error("InvalidSchema")
         self._mutable = mutable
         self._lock = threading.Lock()
-        self._finish_pending = False
+        self._finish_pending: tuple[str, bytes] | None = None
         mode = "create" if create else "read" if read_only else "open"
         profile = "mutable" if mutable else "append"
         try:
@@ -143,20 +145,21 @@ class Client:
         # Called only between frames under the transport lock.
         if self._finish_pending and self._stop.alive:
             try:
-                status, payload = _exchange(self._process, _OPERATIONS["finish"], b"")
+                name, data = self._finish_pending
+                status, payload = _exchange(self._process, _OPERATIONS[name], data)
                 if status or payload:
                     raise ValueError("Invalid cursor acknowledgement")
-                self._finish_pending = False
+                self._finish_pending = None
             except BaseException as exc:
                 self._stop()
                 if isinstance(exc, (OSError, ValueError, StructError)):
                     raise Error("UnknownOutcome") from exc
                 raise
 
-    def _release_cursor(self) -> None:
+    def _release_cursor(self, token: int = 0) -> None:
         # GC may finalize an abandoned iterator during an unrelated exchange.
         # Never wait on that exchange or interleave frames in its channel.
-        self._finish_pending = True
+        self._finish_pending = ("cancel", integer(token)) if token else ("finish", b"")
         if self._lock.acquire(blocking=False):
             try:
                 self._drain_cursor()
@@ -252,6 +255,45 @@ class Client:
                         pending = []
             if pending:
                 yield pending
+
+    def column_batches(self, size: int = 1024, *, timestamps: bool = True) -> Iterator[ColumnBatch]:
+        """Stream ordered append-only Trade columns. Late failures terminate iteration."""
+        if self._mutable or not _STREAM <= self.operations:
+            raise Error("Unsupported")
+        if type(size) is not int or not 1024 <= size <= 8192 or type(timestamps) is not bool:
+            raise Error("InvalidSchema")
+        operation, request = "stream", integer(size, 4) + bytes([timestamps])
+        token = 0
+
+        def decode(data: bytes) -> ColumnBatch:
+            nonlocal token
+            token, batch = _wire.columns(data, size, timestamps, token)
+            return batch
+
+        try:
+            while True:
+                try:
+                    batch = self._call(operation, request, decode)
+                except Error:
+                    # A failed resume consumes the cursor or retires the worker.
+                    token = 0
+                    raise
+                if batch.ids:
+                    yield batch
+                if not token:
+                    return
+                operation, request = "resume", integer(token)
+        finally:
+            # Also release on interruption while waiting for the transport lock.
+            if token:
+                self._release_cursor(token)
+
+    def stream(self, size: int = 1024) -> Iterator[list[Trade]]:
+        """Yield ordered append-only pages. Consume through EOF to verify the whole scan."""
+        with closing(self.column_batches(size)) as pages:
+            for page in pages:
+                yield [Trade(key, page.price(i), page.timestamps_ns[i])
+                       for i, key in enumerate(page.ids)]
 
     def scan(self) -> list[Trade]:
         return [row for page in self._pages("scan") for row in page]

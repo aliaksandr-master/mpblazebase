@@ -43,6 +43,23 @@ Use `barrier(ticket, { signal })` to abort waiting. The accepted write remains i
 
 `await db.multiGet([7n, 8n, 7n])` returns hits, `null` or per-slot `BridgeError` objects. Check the advertised `multi_get` capability first. One snapshot covers up to 8,192 IDs. An unsupported worker fails the whole request. See the [client contract](../../docs/features/43-client-multiget.md) and [example](conformance.mjs).
 
+## Ordered streaming on the development worker
+
+On an append-only file in ascending ID order, use [streaming pages](../../docs/features/49-stream-pages.md) for early exit. Equal IDs preserve physical order. Check for all three optional operations before starting. Use the existing `scan()` when the entire result must be verified before returning rows or physical order is unknown.
+
+```js
+if (['stream', 'resume', 'cancel'].every(name => db.capabilities.operations.includes(name))) {
+  for await (const page of db.columnBatches(1024, false)) {
+    console.log(page.ids[0], page.price(0))
+    break
+  }
+}
+```
+
+`stream(size)` yields arrays of trades. `columnBatches(size, timestamps)` yields [typed views](../../docs/features/50-column-buffers.md) with no per-row allocation. Both default to a 1,024-row cap. Supply 1,024 to 8,192. Pages may be shorter at frame boundaries. Omit timestamps with `false`. Each page owns a separate reply. Keep its arrays or buffers across advances and shutdown. Treat the views as read-only because they alias their own reply.
+
+An inversion raises `ContractMismatch` and a damaged frame can fail after earlier pages. Only successful exhaustion verifies the scan. Use `for await` or call `return()` when stopping early. Garbage collection offers no prompt cancellation guarantee. One eight-byte continuation token fits the reserved request slot in addition to the ordinary queue budget.
+
 ## Release notes
 
 1.0.0 introduces [the typed API](index.test.mjs), [checked conversions](codec.test.mjs), [transport tests](transport.test.mjs), [three-client matrix](conformance.mjs) and [benchmarks](bench.mjs). See [development commands](../../docs/development.md#nodejs-workflow).
