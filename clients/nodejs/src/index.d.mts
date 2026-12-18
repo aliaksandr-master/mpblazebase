@@ -44,6 +44,8 @@ export interface Token {
   opIndex: number
 }
 
+type Point = { row: Trade, token: Token | null } | null
+
 export class Client {
   private constructor()
   static open(path: string, options: OpenOptions): Promise<Client>
@@ -55,7 +57,9 @@ export class Client {
   sync(): Promise<bigint>
   /** Aborting the wait does not revoke the write. Reuse its ticket to check durability. */
   barrier(ticket: bigint, options?: { signal?: AbortSignal }): Promise<bigint>
-  get(id: bigint): Promise<{ row: Trade, token: Token | null } | null>
+  get(id: bigint): Promise<Point>
+  /** One snapshot, up to 8192 IDs. Each slot contains a hit, null or a per-key error. */
+  multiGet(ids: readonly bigint[]): Promise<(Point | BridgeError)[]>
   patch(id: bigint, base: Token, revision: bigint, price: Price): Promise<bigint>
   total(): Promise<{ count: bigint, sum: Price | null }>
   scan(): Promise<Trade[]>

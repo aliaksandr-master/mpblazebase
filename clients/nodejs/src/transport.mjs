@@ -1,16 +1,12 @@
 import { Buffer } from 'node:buffer'
 import childProcess from 'node:child_process'
 import { once } from 'node:events'
-import { BridgeError, decodeEmpty } from './codec.mjs'
+import { BridgeError, decodeEmpty, errorCodes } from './codec.mjs'
 
 const operations = {
   hello: 1, insert: 2, sync: 3, scan: 4, get: 5, patch: 6, total: 7,
-  above: 8, barrier: 9, open: 10, next: 11, finish: 12, ids_above: 13,
+  above: 8, barrier: 9, open: 10, next: 11, finish: 12, ids_above: 13, multi_get: 14,
 }
-const errors = [
-  null, 'InvalidSchema', 'ContractMismatch', 'Unsupported', 'Corrupt', 'Conflict',
-  'Backpressure', 'OutOfSpace', 'Sealed', 'StaleOwner', 'InvalidSnapshot', 'UnknownOutcome', 'Io',
-]
 const maxPayload = 32 * 1024 * 1024
 const maxRequests = 64
 const headerSize = 12
@@ -40,7 +36,7 @@ function negotiate(reply, profile, readOnly) {
     for (const name of ['insert', 'sync', 'barrier']) required.add(name)
     if (profile === 'mutable') required.add('patch')
   }
-  if (Object.keys(operations).some(name => advertised.includes(name) !== required.has(name))
+  if (Object.keys(operations).some(name => name !== 'multi_get' && advertised.includes(name) !== required.has(name))
       || !['gt', 'count', 'sum'].every(name => available.includes(name))) {
     throw new BridgeError('Unsupported')
   }
@@ -66,7 +62,7 @@ class Reply {
       if (this.#offset < headerSize) return false
       this.status = this.#header.readUInt32LE(4)
       const length = this.#header.readUInt32LE(8)
-      if (!this.#header.subarray(0, 4).equals(replyMagic) || this.status >= errors.length
+      if (!this.#header.subarray(0, 4).equals(replyMagic) || this.status >= errorCodes.length
           || length > maxPayload || (this.status && length)) {
         throw new BridgeError('UnknownOutcome')
       }
@@ -181,7 +177,7 @@ export class Transport {
       // Other application errors preserve framing. A failed cleanup could
       // strand the only cursor with no owner to release it.
       if (op === operations.finish) this.#abort()
-      throw new BridgeError(errors[reply.status])
+      throw new BridgeError(errorCodes[reply.status])
     }
     try {
       return decode(reply.body)

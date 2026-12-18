@@ -124,6 +124,8 @@ The [first release](../stages/1.0.0.md) must deliver a usable Rust round trip wi
 
 Each capability must satisfy its [observable behavior](../behavior/BS-001-storage-contracts.md) and [acceptance tests](../test-plan/TP-001-acceptance.md) before it can be marked implemented.
 
+Support [batched reads and local sharding](../performance-plan.md) with stable placement across worker counts, bounded resource use and observable per-file outcomes. Preserve legacy access and equal durability.
+
 <!-- codeit-doc:section open-questions -->
 ## Open questions
 

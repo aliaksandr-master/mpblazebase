@@ -31,6 +31,16 @@ with TemporaryDirectory() as root:
         rows = _wire.decode_rows(data, False)
         assert len(rows) == 8192 and _wire.encode_rows(rows, False) == data
         assert rows == client.scan()
+        if "multi_get" in client.operations:
+            ids = list(range(128)) * 2
+
+            def individual():
+                return [client.get(key) for key in ids]
+
+            assert client.multi_get(ids) == individual()
+            print(f"python keys={len(ids)} unique=128 "
+                  f"individual_us={micros(individual, 7)} "
+                  f"multi_get_us={micros(lambda: client.multi_get(ids), 7)}")
         print(f"python rows={len(rows)} bytes={len(data)} "
               f"finish_us={micros(lambda: client._call('finish'), 101)} "
               f"scan_wire_us={micros(lambda: client._call('scan'))} "

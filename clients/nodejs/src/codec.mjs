@@ -2,8 +2,15 @@ import { Buffer } from 'node:buffer'
 
 const INSERT_LIMIT = 200_000
 const PAGE_LIMIT = 8_192
+const LOOKUP_LIMIT = 8_192
+const TOKEN_BYTES = 12
 const SCALE = 4
 const DECIMAL_LIMIT = 10n ** 38n
+
+export const errorCodes = Object.freeze([
+  null, 'InvalidSchema', 'ContractMismatch', 'Unsupported', 'Corrupt', 'Conflict',
+  'Backpressure', 'OutOfSpace', 'Sealed', 'StaleOwner', 'InvalidSnapshot', 'UnknownOutcome', 'Io',
+])
 
 export class BridgeError extends Error {
   constructor(code) {
@@ -46,6 +53,26 @@ export function u64(value) {
   const data = Buffer.alloc(8)
   data.writeBigUInt64LE(unsigned(value))
   return data
+}
+
+const idCount = encoder(ids => {
+  input(Array.isArray(ids))
+  const count = ids.length
+  input(Number.isSafeInteger(count) && count >= 0)
+  return count
+})
+
+const encodeIds = encoder((ids, count) => {
+  const data = Buffer.alloc(4 + count * 8)
+  data.writeUInt32LE(count)
+  for (let i = 0; i < count; i++) data.writeBigUInt64LE(unsigned(ids[i]), 4 + i * 8)
+  return data
+})
+
+export function encodeMultiGet(ids) {
+  const count = idCount(ids)
+  if (count > LOOKUP_LIMIT) throw new BridgeError('Backpressure')
+  return encodeIds(ids, count)
 }
 
 function coefficient(price) {
@@ -152,14 +179,43 @@ export function decodePoint(data, mutable, id) {
   response(Buffer.isBuffer(data))
   if (data.length === 0) return null
   response(data.length >= 4 && data.readUInt32LE() === 1)
-  const [row] = decodeRows(mutable ? data.subarray(0, -12) : data, 1, mutable)
+  const [row] = decodeRows(mutable ? data.subarray(0, -TOKEN_BYTES) : data, 1, mutable)
   response(row.id === id)
   const token = mutable ? {
     revision: row.revision,
-    commitSeq: data.readBigUInt64LE(data.length - 12),
+    commitSeq: data.readBigUInt64LE(data.length - TOKEN_BYTES),
     opIndex: data.readUInt32LE(data.length - 4),
   } : null
   return { row, token }
+}
+
+export function decodeMultiGet(data, mutable, request) {
+  const count = request.readUInt32LE()
+  response(data.length >= 4 && data.readUInt32LE() === count)
+  const size = layout(1, mutable).size + (mutable ? TOKEN_BYTES : 0)
+  const results = new Array(count)
+  const seen = new Map()
+  let offset = 4
+  for (let i = 0; i < count; i++) {
+    const id = request.readBigUInt64LE(4 + i * 8)
+    const start = offset
+    const tag = data[offset++]
+    if (tag === 255) {
+      response(offset + size <= data.length)
+      const point = decodePoint(data.subarray(offset, offset + size), mutable, id)
+      if (mutable) response(point.token.commitSeq > 0n)
+      results[i] = point
+      offset += size
+    } else {
+      response(tag < errorCodes.length)
+      results[i] = tag === 0 ? null : new BridgeError(errorCodes[tag])
+    }
+    const first = seen.get(id)
+    if (first === undefined) seen.set(id, start)
+    else response(data.subarray(start, offset).equals(data.subarray(first, first + offset - start)))
+  }
+  response(offset === data.length)
+  return results
 }
 
 export function decodeTotal(data) {

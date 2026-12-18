@@ -84,6 +84,7 @@ fn operation(op: u32) -> Result<&'static str> {
         11 => Ok("next"),
         12 => Ok("finish"),
         13 => Ok("ids_above"),
+        14 => Ok("multi_get"),
         _ => Err(Error::Unsupported),
     }
 }
@@ -121,7 +122,7 @@ fn frame(input: &mut impl Read) -> Result<Option<(u32, Vec<u8>)>> {
 fn reply(output: &mut impl Write, result: Result<Vec<u8>>) -> Result<()> {
     let (code, payload) = match result {
         Ok(bytes) => (0, bytes),
-        Err(error) => (status(&error), Vec::new()),
+        Err(error) => (u32::from(TradeBridge::status(&error)), Vec::new()),
     };
     let len = u32::try_from(payload.len()).map_err(|_| Error::Corrupt)?;
     if len > MAX_PAYLOAD {
@@ -133,24 +134,6 @@ fn reply(output: &mut impl Write, result: Result<Vec<u8>>) -> Result<()> {
     output.write_all(&payload)?;
     output.flush()?;
     Ok(())
-}
-
-fn status(error: &Error) -> u32 {
-    match error {
-        Error::InvalidSchema => 1,
-        Error::ContractMismatch => 2,
-        Error::Unsupported => 3,
-        Error::Corrupt => 4,
-        Error::Conflict => 5,
-        Error::Backpressure => 6,
-        Error::OutOfSpace => 7,
-        Error::Sealed => 8,
-        Error::StaleOwner => 9,
-        Error::InvalidSnapshot => 10,
-        Error::Io(_) => 12,
-        // UnknownOutcome and future errors must never imply a safe retry.
-        _ => 11,
-    }
 }
 
 #[cfg(test)]

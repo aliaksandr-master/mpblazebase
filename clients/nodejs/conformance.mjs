@@ -51,6 +51,14 @@ async function node(action, profile, path) {
     assert.deepEqual(await db.total(), { count: 3n, sum: expected[0].price })
     const found = await db.get(id)
     assert.deepEqual(found, { row: expected[0], token: mutable ? (patched ? latest : base) : null })
+    if (db.capabilities.operations.includes('multi_get')) {
+      const slots = await db.multiGet([id, id + 3n, id, id + 1n])
+      assert.deepEqual(slots.slice(0, 3), [found, null, found])
+      if (mutable) assert.deepEqual(slots[3], await db.get(id + 1n))
+      else assert.equal(slots[3].code, 'Conflict')
+    } else {
+      await assert.rejects(db.multiGet([id]), { code: 'Unsupported' })
+    }
     if (!mutable) {
       await assert.rejects(db.patch(id, found.token, 5n, changed), { code: 'Unsupported' })
     } else if (action === 'patch') {

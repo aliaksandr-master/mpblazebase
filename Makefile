@@ -346,7 +346,7 @@ package-python: python-runtime client-core ## Create and verify an importable so
 	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) clients/python/example.py
 	PYTHONPATH="$$MPB_PY_ZIP" $(PYRUN) clients/python/conformance.py
 
-.PHONY: node-runtime lint-node test-node coverage-node example-node bench-node package-node conformance
+.PHONY: previous-clients node-runtime lint-node test-node coverage-node example-node bench-node package-node conformance
 
 export NODE ?= node
 
@@ -378,6 +378,11 @@ bench-node: node-runtime client-core ## Measure conversions, retained buffers an
 
 package-node: node-runtime client-core ## Build and exercise the standalone Node source archive
 	bash scripts/package-node.sh
+
+previous-clients: python-runtime node-runtime client-core ## Verify trusted prior adapters with this worker
+	@test -f "$$OLD_NODE/src/index.mjs" && test -f "$$OLD_PYTHON" || { echo "Set OLD_NODE to an extracted package and OLD_PYTHON to a source zip"; exit 1; }
+	PYTHONPATH="$$OLD_PYTHON" $(PYRUN) clients/conformance/previous.py
+	"$$NODE" clients/conformance/previous.mjs
 
 conformance: python-runtime node-runtime client-core ## Cross-read and patch real files using all three clients
 	PYTHONPATH="$(CURDIR)/clients/python" "$$NODE" clients/nodejs/conformance.mjs

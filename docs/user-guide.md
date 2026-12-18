@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.18.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.19.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.18.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.19.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -576,7 +576,11 @@ Run `make bench` from the repository on a supported local temporary filesystem. 
 
 For executable edge cases see [durability tests](../tests/durable.rs), [CLI tests](../tests/cli.rs) and [simulated I/O failures](../src/engine/disk.tests.rs). The [roadmap](../README.md) distinguishes the experimental Rust implementation from future features and language adapters.
 
-Verified: [Rust example](../clients/rust/examples/durable.rs) and [local verification](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access and honored storage barriers | Check before sharing: target hardware.
+## Look up many trades
+
+With the 1.19.0 or later client sources and a compatible worker, use `db.multi_get([7, 8, 7])` in Python or `await db.multiGet([7n, 8n, 7n])` in Node.js. Each request uses one snapshot. Results are ordered like the IDs, including repeats. A hit has the same row and token as `get`. A miss is `None` or `null`. Test each other slot for Python `Error` or JavaScript `BridgeError` before unpacking it. For example, a duplicate ID on append-only storage returns a slot with code `Conflict`.
+
+Check for `multi_get` in `db.operations` or `db.capabilities.operations`. A worker without it returns `Unsupported` through the adapter. Send at most 8,192 IDs. Splitting a larger list into separate calls can observe different commits. See the [wire contract and tests](features/43-client-multiget.md).
 
 ## Compile selected views
 

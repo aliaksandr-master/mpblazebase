@@ -27,8 +27,9 @@ _CODES = (
 _OPERATIONS = {
     "hello": 1, "insert": 2, "sync": 3, "scan": 4, "get": 5, "patch": 6,
     "total": 7, "above": 8, "barrier": 9, "open": 10, "next": 11,
-    "finish": 12, "ids_above": 13,
+    "finish": 12, "ids_above": 13, "multi_get": 14,
 }
+_PROFILE = _OPERATIONS.keys() - {"multi_get"}
 _WRITE = {"insert", "sync", "barrier"}
 
 
@@ -119,12 +120,12 @@ class Client:
         self.registry_version = int(registry)
         self.functions = _names(functions)
         self.operations = _names(ops)
-        required = _OPERATIONS.keys() - {"open", "patch"} - _WRITE
+        required = _PROFILE - {"open", "patch"} - _WRITE
         if not read_only:
             required.update(_WRITE)
             if self._mutable:
                 required.add("patch")
-        if (self.operations.intersection(_OPERATIONS) != required
+        if (self.operations.intersection(_PROFILE) != required
                 or not {"gt", "count", "sum"} <= self.functions):
             raise Error("Unsupported")
 
@@ -196,6 +197,15 @@ class Client:
 
     def get(self, id: int) -> tuple[Trade, Token | None] | None:
         return self._call("get", integer(id), lambda data: _wire.point(data, self._mutable, id))
+
+    def multi_get(self, ids: list[int]) -> list[tuple[Trade, Token | None] | None | Error]:
+        """Return ordered get results or per-key errors from one snapshot."""
+        if "multi_get" not in self.operations:
+            raise Error("Unsupported")
+        request = _wire.encode_ids(ids)
+        return self._call(
+            "multi_get", request, lambda data: _wire.points(data, self._mutable, request, _CODES),
+        )
 
     def patch(self, id: int, base: Token, revision: int, price: Decimal) -> int:
         if type(base) is not Token:

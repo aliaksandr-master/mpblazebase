@@ -42,6 +42,20 @@ def run(action, profile, path):
         point = db.get(ID)
         assert point == (expected[0], (NEW if patched else BASE) if mutable else None)
         assert point[0].price.as_tuple().exponent == -4
+        if "multi_get" in db.operations:
+            slots = db.multi_get([ID, ID + 3, ID, ID + 1])
+            assert slots[:3] == [point, None, point]
+            if mutable:
+                assert slots[3] == db.get(ID + 1)
+            else:
+                assert isinstance(slots[3], Error) and slots[3].code == "Conflict"
+        else:
+            try:
+                db.multi_get([ID])
+            except Error as exc:
+                assert exc.code == "Unsupported"
+            else:
+                raise AssertionError("Unexpected batch support")
         if action == "patch":
             assert mutable
             assert db.patch(ID, BASE, 5, Decimal("12.3500")) == 2

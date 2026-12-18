@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from decimal import Decimal
-from struct import pack, unpack, unpack_from
+from struct import iter_unpack, pack, unpack, unpack_from
 
 _MAX_ROWS = 200_000
+_MAX_KEYS = 8192
 
 
 class Error(Exception):
@@ -151,6 +152,50 @@ def point(data: bytes, mutable: bool, key: int) -> tuple[Trade, Token | None] | 
         raise ValueError("Invalid point key")
     token = Token(row.revision, *unpack("<QI", data[-12:])) if mutable else None
     return row, token
+
+
+def encode_ids(ids: list[int]) -> bytes:
+    if type(ids) is not list:
+        raise Error("InvalidSchema")
+    snapshot = ids[:_MAX_KEYS + 1]
+    if len(snapshot) > _MAX_KEYS:
+        raise Error("Backpressure")
+    return pack("<I", len(snapshot)) + b"".join(map(integer, snapshot))
+
+
+def points(
+    data: bytes, mutable: bool, request: bytes, codes: tuple[str, ...],
+) -> list[tuple[Trade, Token | None] | None | Error]:
+    # Match the count and keys against the bytes sent, even if the caller changed the list.
+    if data[:4] != request[:4]:
+        raise ValueError("Invalid result count")
+    size = 57 if mutable else 37
+    offset = 4
+    results = []
+    seen = {}
+    for key, in iter_unpack("<Q", memoryview(request)[4:]):
+        tag, = unpack_from("<B", data, offset)
+        first = seen.setdefault(key, offset)
+        if first != offset:
+            length = 1 + (size if tag == 255 else 0)
+            if data[first:first + length] != data[offset:offset + length]:
+                raise ValueError("Inconsistent repeated key")
+        offset += 1
+        if tag == 0:
+            results.append(None)
+        elif tag < len(codes):
+            results.append(Error(codes[tag]))
+        elif tag == 255:
+            hit = point(data[offset:offset + size], mutable, key)
+            if hit is None or (hit[1] is not None and not hit[1].commit_seq):
+                raise ValueError("Invalid point result")
+            results.append(hit)
+            offset += size
+        else:
+            raise ValueError("Unknown result tag")
+    if offset != len(data):
+        raise ValueError("Unexpected trailing results")
+    return results
 
 
 def total(data: bytes) -> tuple[int, Decimal | None]:

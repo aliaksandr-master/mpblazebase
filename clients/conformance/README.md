@@ -27,4 +27,10 @@ Run `make test-python`. The [Rust reference](../rust/examples/conformance.rs) an
 
 The [three-client matrix](../nodejs/conformance.mjs) uses `make conformance` to run all producers and consumers with Python 1.0.0, Node.js 1.0.0 and the local Rust build. Each producer writes one append-only file and three fresh mutable files, one per editor. Every client verifies the initial values and the patched files. Readers compare the bytes before and after each verification, including stale updates and unsupported patches. The Node.js producer cancels an outstanding barrier after insertion and waits again before transferring ownership. Each fixture passes the native `check` command.
 
+## Previous adapters
+
+Before rebuilding, retain trusted 1.18 client packages and worker separately. Run `make previous-clients OLD_PYTHON=/absolute/path/old.zip OLD_NODE=/absolute/path/extracted-node-package`. The [Python](previous.py) and [Node](previous.mjs) probes execute those local adapters against the current worker in both access modes and both Trade profiles. They require adapters without the batch method, check the original point API with the extra advertised operation, insert a new key, wait for its barrier and verify it after read-only reopen. Use only trusted artifacts.
+
+Use `make conformance MPB_BIN=/absolute/path/old-worker` for the reverse direction. Both current adapters check that a missing `multi_get` capability returns `Unsupported` while `get` still works. With the new worker, the matrix compares repeated IDs, missing IDs, conflicts and mutable winners across clients.
+
 Verified: Rust, Python and Node.js Trade profiles | Assumptions: trusted local executable | Check before sharing: compatible registry.

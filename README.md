@@ -2,7 +2,7 @@
 
 [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Development and releases](docs/development.md) · [Rust example](clients/rust/examples/durable.rs) · [MIT license](LICENSE)
 
-MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.18.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
+MPBlazeBase is an embedded Rust column store designed for one file per partition, concurrent appends and optional key-based replacement. The [Rust implementation](src/engine.rs) provides strict and buffered writes with append-only or versioned reads. Version 1.19.0 is experimental. See the [limits and verification record](docs/stages/1.0.0.md) before storing data.
 
 The [Python](clients/python/README.md) and [Node.js](clients/nodejs/README.md) adapters use the same local Rust executable for two fixed Trade profiles. Run `make example-python` or `make example-node` with a prepared runtime. Use `make conformance` to compare all three clients.
 
@@ -52,7 +52,11 @@ Run `make example-evolution ROOT=fees` in a new directory to [add a nullable fie
 
 Use `make example-coordinated ROOT=writers` to [share one local journal](docs/user-guide.md#coordinate-local-processes), revoke old tickets and retry a batch.
 
+Use [client MultiGet](docs/user-guide.md#look-up-many-trades) to query multiple trade IDs in one snapshot.
+
 ## Release stages
+
+The [performance plan](docs/performance-plan.md) maps the 1.18 measurements to the next targets and defines how to compare them.
 
 Each target adds a usable workflow and retains earlier ones under the [1.x compatibility contract](docs/compatibility.md). The [Rust core](clients/rust/README.md) reaches 1.0.0 independently of [other clients](clients/README.md).
 
@@ -77,6 +81,19 @@ Each target adds a usable workflow and retains earlier ones under the [1.x compa
 | [Coordinated writers](docs/stages/1.16.0.md) | Submit writes from multiple processes through one fenced partition owner. | 1.16.0 | 🟡 Experimental |
 | [Python client](docs/stages/1.17.0.md) | Use the shared storage and query contracts from Python in this repository. | 1.17.0 | 🟡 Experimental |
 | [Node.js client](docs/stages/1.18.0.md) | Read and write the same partition from Node.js without numeric precision loss. | 1.18.0 | 🟡 Experimental |
+| [Client MultiGet](docs/stages/1.19.0.md) | Read many Trade keys through one client request and one Rust snapshot. | 1.19.0 | 🟡 Experimental |
+| [Sharded writes](docs/stages/1.20.0.md) | Route a day by immutable key attributes and publish independent files in parallel. | 1.20.0 | ⚪ Planned |
+| [Parallel shard queries](docs/stages/1.21.0.md) | Prune routes and merge ordered reads under one worker budget. | 1.21.0 | ⚪ Planned |
+| [Shard aggregates](docs/stages/1.22.0.md) | Reduce local aggregates across selected shards with deterministic results. | 1.22.0 | ⚪ Planned |
+| [Route policies and ownership](docs/stages/1.23.0.md) | Extend route policies and rebalance local work without changing data placement. | 1.23.0 | ⚪ Planned |
+| [Reusable indexes](docs/stages/1.24.0.md) | Reuse verified index work across snapshots and extend safe append prefixes. | 1.24.0 | ⚪ Planned |
+| [Streaming client pages](docs/stages/1.25.0.md) | Deliver the first client page without materializing the full result. | 1.25.0 | ⚪ Planned |
+| [Column buffers](docs/stages/1.26.0.md) | Expose typed column batches without allocating an object for every row. | 1.26.0 | ⚪ Planned |
+| [Adaptive group commit](docs/stages/1.27.0.md) | Coalesce small buffered writes within explicit latency and memory limits. | 1.27.0 | ⚪ Planned |
+| [Pipelined encoding](docs/stages/1.28.0.md) | Reuse bounded buffers and overlap column preparation with prior durable I/O. | 1.28.0 | ⚪ Planned |
+| [Page pruning](docs/stages/1.29.0.md) | Skip impossible page reads using verified bounds and optional membership filters. | 1.29.0 | ⚪ Planned |
+| [Cold index startup](docs/stages/1.30.0.md) | Load an optional verified index on reopen and rebuild stale acceleration data. | 1.30.0 | ⚪ Planned |
+| [Optional local transport](docs/stages/1.31.0.md) | Evaluate shared memory only where transfer dominates measured client cost. | 1.31.0 | ⚪ Planned |
 
 ## Features
 
@@ -126,5 +143,18 @@ The first target introduces the capability. Each feature page tracks later exten
 | [Schema evolution](docs/features/13-migration.md) | Keep compatible readers running across additive changes and plan explicit rebuilds. | 1.15.0 | 🟡 Experimental |
 | [Multi-process coordination](docs/features/20-processes.md) | Enable coordinated writers only on explicitly qualified storage profiles. | 1.16.0 | 🟡 Experimental |
 | [Language bindings](docs/features/21-bindings.md) | Expose the same Rust plans to Python and Node.js without losing numeric precision. | 1.17.0 | 🟡 Experimental |
+| [Ordered client lookups](docs/features/43-client-multiget.md) | Read many Trade keys through one client request and one Rust snapshot. | 1.19.0 | 🟡 Experimental |
+| [Local hash shards](docs/features/44-shard-writes.md) | Route a day by immutable key attributes and publish independent files in parallel. | 1.20.0 | ⚪ Planned |
+| [Shard pruning and merge](docs/features/45-shard-reads.md) | Prune routes and merge ordered reads under one worker budget. | 1.21.0 | ⚪ Planned |
+| [Parallel partial aggregates](docs/features/46-shard-aggregates.md) | Reduce local aggregates across selected shards with deterministic results. | 1.22.0 | ⚪ Planned |
+| [Versioned route policies](docs/features/47-route-policies.md) | Extend route policies and rebalance local work without changing data placement. | 1.23.0 | ⚪ Planned |
+| [Generation-aware indexes](docs/features/48-index-reuse.md) | Reuse verified index work across snapshots and extend safe append prefixes. | 1.24.0 | ⚪ Planned |
+| [Snapshot-bound cursors](docs/features/49-stream-pages.md) | Deliver the first client page without materializing the full result. | 1.25.0 | ⚪ Planned |
+| [Borrowed and owned columns](docs/features/50-column-buffers.md) | Expose typed column batches without allocating an object for every row. | 1.26.0 | ⚪ Planned |
+| [Bounded adaptive batching](docs/features/51-group-commit.md) | Coalesce small buffered writes within explicit latency and memory limits. | 1.27.0 | ⚪ Planned |
+| [Parallel codec preparation](docs/features/52-encode-pipeline.md) | Reuse bounded buffers and overlap column preparation with prior durable I/O. | 1.28.0 | ⚪ Planned |
+| [Page bounds and Bloom filters](docs/features/53-page-pruning.md) | Skip impossible page reads using verified bounds and optional membership filters. | 1.29.0 | ⚪ Planned |
+| [Persisted index hints](docs/features/54-cold-index.md) | Load an optional verified index on reopen and rebuild stale acceleration data. | 1.30.0 | ⚪ Planned |
+| [Negotiated buffer transport](docs/features/55-local-transport.md) | Evaluate shared memory only where transfer dominates measured client cost. | 1.31.0 | ⚪ Planned |
 
 **Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable

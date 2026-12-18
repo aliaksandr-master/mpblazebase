@@ -70,6 +70,10 @@ The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original r
 
 **Example.** A 1.10.0 writer targeting a 1.0.0 reader can prefetch, vectorize and build optional indexes while retaining raw authoritative pages in the original profile. If the requested encoding would require a decoder that reader lacks, an adaptive policy chooses raw pages. An explicit requirement for that encoding fails. A 1.0.0 reader must not read a replacing table as an append-only log.
 
+## Experimental extensions
+
+[Client MultiGet](stages/1.19.0.md) uses an optional operation under registry 1. Both sides retain the previous handshake. Capability negotiation determines availability even when package versions match.
+
 ## Recording progress
 
 | Status | Meaning | Evidence required |

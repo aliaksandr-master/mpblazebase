@@ -23,6 +23,15 @@ fn trade(price: Option<i128>, revision: Option<u64>) -> Vec<u8> {
     row
 }
 
+fn keys(ids: &[u64]) -> Vec<u8> {
+    let mut payload = u32::try_from(ids.len()).unwrap().to_le_bytes().to_vec();
+    payload.extend(ids.iter().copied().flat_map(u64::to_le_bytes));
+    payload
+}
+
+#[path = "host/multi_get.tests.rs"]
+mod multi_get;
+
 #[test]
 fn append_only_reads_keep_exact_values_and_duplicates() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -123,6 +132,10 @@ fn mutable_patch_requires_the_complete_base_across_reopen() -> Result<()> {
     expected.extend(0u32.to_le_bytes());
     assert_eq!(call(&host, "get", &ID.to_le_bytes())?, expected);
     assert_eq!(
+        call(&host, "multi_get", &keys(&[0, ID]))?,
+        [&[2, 0, 0, 0, 0, 255][..], &expected].concat()
+    );
+    assert_eq!(
         call(&host, "above", &(-123_501i128).to_le_bytes())?,
         [&[0][..], &row].concat()
     );
@@ -205,7 +218,7 @@ fn handshake_and_profile_checks_precede_any_writes() -> Result<()> {
                 (false, false) => ",insert,sync,barrier",
             };
             assert_eq!(TradeBridge::hello(mutable, read_only),
-                format!("{}\n1\n{profile}\nhello,scan,get,total,above,next,finish,ids_above{writes}\ngt,count,sum",
+                format!("{}\n1\n{profile}\nhello,scan,get,total,above,next,finish,ids_above,multi_get{writes}\ngt,count,sum",
                     env!("CARGO_PKG_VERSION")).as_bytes());
         }
     }
@@ -251,6 +264,7 @@ fn corrupt_last_page_cannot_install_a_partial_cursor() -> Result<()> {
     for (name, data) in [
         ("scan", &[][..]),
         ("get", &ID.to_le_bytes()),
+        ("multi_get", &keys(&[ID])),
         ("total", &[]),
         ("above", &[0; 16]),
     ] {

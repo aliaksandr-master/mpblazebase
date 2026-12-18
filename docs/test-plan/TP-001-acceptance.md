@@ -116,6 +116,8 @@ For each stage, run the stage page's release checks and the acceptance cases of 
 
 Require zero lost acknowledged durable batches, zero phantom rows, no reused pinned bytes and matching reference results. Publish the exact profiles tested. Compare performance only on matched workloads and report variance.
 
+Use the [performance comparison matrix](../performance-plan.md) for all post-1.18 targets. Compare exact lookup slots with older peers, check serial and parallel file contents, and exercise skew, partial failure, cancellation, stale identities and restart.
+
 <!-- codeit-doc:section open-questions -->
 ## Open questions
 

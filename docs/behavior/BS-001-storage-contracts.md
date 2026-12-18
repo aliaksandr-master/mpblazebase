@@ -85,6 +85,8 @@ Each area uses a stable letter and three digits. Insert new cases between their 
 - A second default writer fails. In coordinated mode, an owner takeover fences the previous publisher. An old owner cannot modify even a reserved extent after takeover.
 - Unverified profiles reject unsupported guarantees. Every adapter preserves supported logical values.
 
+- [Batched lookups and routed operations](../performance-plan.md) preserve request slots and per-route row order. A missing routing predicate cannot eliminate a possible match. Successful routes are never replayed implicitly.
+
 <!-- codeit-doc:section open -->
 ## Open questions
 

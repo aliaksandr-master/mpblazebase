@@ -1,8 +1,8 @@
 import { addAbortListener } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 import {
-  BridgeError, decodeEmpty, decodePage, decodePoint, decodeTicket, decodeTotal,
-  encodePatch, encodeRows, minimum, u64
+  BridgeError, decodeEmpty, decodeMultiGet, decodePage, decodePoint, decodeTicket, decodeTotal,
+  encodeMultiGet, encodePatch, encodeRows, minimum, u64
 } from './codec.mjs'
 import { Transport } from './transport.mjs'
 
@@ -75,6 +75,12 @@ export class Client {
 
   async get(id) {
     return this.#transport.call('get', u64(id), data => decodePoint(data, this.#mutable, id))
+  }
+
+  async multiGet(ids) {
+    this.#require('multi_get')
+    const request = encodeMultiGet(ids)
+    return this.#transport.call('multi_get', request, data => decodeMultiGet(data, this.#mutable, request))
   }
 
   async patch(id, base, revision, price) {

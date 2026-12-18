@@ -25,7 +25,7 @@ include = [
     "/clients/nodejs/index.test.mjs",
     "/clients/nodejs/transport.test.mjs",
     "/clients/nodejs/codec.test.mjs",
-    "/clients/conformance/*.golden", "/clients/**/README.md", "/docs/**/*.md",
+    "/clients/conformance/*.golden", "/clients/conformance/previous.py", "/clients/conformance/previous.mjs", "/clients/**/README.md", "/docs/**/*.md",
 ]
 description = "Embedded columnar storage with durable append-only partitions"
 readme = "README.md"

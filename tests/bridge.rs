@@ -64,7 +64,7 @@ fn owner_requires_negotiation_and_preserves_binary_rows_across_reopen() -> io::R
     let open = || request(10, &[]);
     let caps = |suffix: &str| {
         ok(format!(
-            "{}\n1\nmutable\nhello,scan,get,total,above,next,finish,ids_above{suffix}\ngt,count,sum",
+            "{}\n1\nmutable\nhello,scan,get,total,above,next,finish,ids_above,multi_get{suffix}\ngt,count,sum",
             env!("CARGO_PKG_VERSION")
         ).as_bytes())
     };
@@ -117,6 +117,7 @@ fn owner_requires_negotiation_and_preserves_binary_rows_across_reopen() -> io::R
             hello(),
             open(),
             request(5, id),
+            request(14, &[&[2, 0, 0, 0][..], id, &[0; 8]].concat()),
             request(6, &[]),
             request(7, &[]),
             request(8, &[0; 16]),
@@ -129,6 +130,7 @@ fn owner_requires_negotiation_and_preserves_binary_rows_across_reopen() -> io::R
             writable(),
             ok(&[]),
             ok(&point),
+            ok(&[&[2, 0, 0, 0, 255][..], &point, &[0]].concat()),
             frame(b"MPR2", 2, &[]),
             ok(&total),
             ok(&[&[0][..], &row].concat()),
@@ -185,7 +187,7 @@ fn bridge_requires_text_mode_and_profile_but_accepts_native_paths() -> io::Resul
         assert!(!file.exists());
     }
     let hello = format!(
-        "{}\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,insert,sync,barrier\ngt,count,sum",
+        "{}\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,multi_get,insert,sync,barrier\ngt,count,sum",
         env!("CARGO_PKG_VERSION")
     );
     exchange(

@@ -49,6 +49,8 @@ class ValueTest(ContractCase):
 
 _HELLO = (b"1.17.0\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,"
           b"insert,sync,barrier\ngt,count,sum")
+_MULTI = _HELLO.replace(b"get,", b"get,multi_get,")
+_MUTABLE = _MULTI.replace(b"append", b"mutable").replace(b"insert,", b"patch,insert,")
 
 
 def response(payload=b"", code=0):
@@ -93,6 +95,72 @@ class ProtocolTest(ContractCase):
             process = self.worker(response(_HELLO) + reply)
             self.assert_error(code, Client, "unused", binary="mock")
             self.assert_closed(process)
+
+    def test_multi_get_optional_and_checked_before_send(self):
+        process = self.worker(response(_HELLO) + response() + response())
+        with Client("unused", binary="mock") as client:
+            self.assert_error("Unsupported", client.multi_get, [7])
+            self.assertIsNone(client.get(7))
+        self.assert_closed(process)
+
+        process = self.worker(response(_MULTI) + response() + response(code=4) + response(bytes(4)))
+        with Client("unused", binary="mock") as client:
+            sent = process.stdin.tell()
+            for bad in [None, (1,), [1, False], [-1], [2**64], [1.0], ["1"]]:
+                self.assert_error("InvalidSchema", client.multi_get, bad)
+            self.assert_error("Backpressure", client.multi_get, [0] * 8193)
+            self.assertEqual(process.stdin.tell(), sent)
+            self.assert_error("Corrupt", client.multi_get, [1])
+            self.assertEqual(client.multi_get([]), [])
+        self.assert_closed(process)
+
+    def test_multi_get_uses_sent_ids_and_preserves_slot_errors(self):
+        row = Trade(2**64 - 1, None, -1, 0)
+        point = _wire.encode_rows([row], True) + pack("<QI", 2**64 - 1, 2**32 - 1)
+        reply = pack("<IB", 4, 255) + point + bytes([0, 5, 12])
+        process = self.worker(response(_MUTABLE) + response() + response(reply))
+        ids = [row.id, 0, 7, 8]
+        request = pack("<I4Q", 4, *ids)
+        with Client("unused", binary="mock", mutable=True) as client:
+            sent = process.stdin.tell()
+            with patch.object(process.stdin, "flush", side_effect=ids.clear):
+                hit, miss, conflict, io = client.multi_get(ids)
+            frame = pack("<4sII", b"MPB2", 14, len(request)) + request
+            self.assertEqual(process.stdin.getvalue()[sent:], frame)
+            self.assertEqual(hit, (row, Token(0, 2**64 - 1, 2**32 - 1)))
+            self.assertIsNone(miss)
+            self.assertIsInstance(conflict, Error)
+            self.assertEqual((conflict.code, io.code), ("Conflict", "Io"))
+        self.assert_closed(process)
+
+    def test_multi_get_rejects_inconsistent_repeated_ids(self):
+        hit = bytes([255]) + _wire.encode_rows([Trade(1, None, 2, 0)], True)
+        reply = pack("<I", 2) + hit + pack("<QI", 1, 0)
+        for second in [bytes([0]), hit + pack("<QI", 2, 0)]:
+            process = self.worker(response(_MUTABLE) + response() + response(reply + second))
+            with Client("unused", binary="mock", mutable=True) as client:
+                self.assert_error("UnknownOutcome", client.multi_get, [1, 1])
+                self.assert_error("Io", client.get, 1)
+            self.assert_closed(process)
+
+    def test_multi_get_malformed_slot_retires_worker(self):
+        one = pack("<I", 1)
+        hit = one + b"\xff"
+        row = _wire.encode_rows([Trade(1, None, 2)], False)
+        mutable = _wire.encode_rows([Trade(1, None, 2, 0)], True)
+        for hello, payload in [
+            (_MULTI, b""), (_MULTI, bytes(4)), (_MULTI, one), (_MULTI, one + b"\x0d"),
+            (_MULTI, one + b"\x00x"), (_MULTI, hit), (_MULTI, hit + row[:-1]),
+            (_MULTI, hit + row + b"x"), (_MULTI, hit + bytes(4) + row[4:]),
+            (_MULTI, hit + pack("<IQ", 1, 2) + row[12:]), (_MULTI, hit + row[:-1] + b"\x02"),
+            (_MUTABLE, hit + mutable + bytes(11)), (_MUTABLE, hit + mutable + bytes(12)),
+        ]:
+            with self.subTest(payload=payload):
+                process = self.worker(response(hello) + response() + response(payload))
+                with Client("unused", binary="mock", mutable=hello == _MUTABLE) as client:
+                    self.assert_error("UnknownOutcome", client.multi_get, [1])
+                    self.assert_error("Io", client.get, 1)
+                self.assert_closed(process)
 
     def test_invalid_framing_stops_session(self):
         for reply in [
@@ -224,6 +292,7 @@ class FileTest(ContractCase):
             ticket = client.insert([row])
             token = Token(4, ticket, 0)
             self.assertEqual(client.get(row.id), (row, token))
+            self.assertEqual(client.multi_get([row.id]), [(row, token)])
             price = Decimal("-12.3456")
             updated = client.patch(row.id, token, 5, price)
             self.assertGreater(updated, ticket)
@@ -233,8 +302,22 @@ class FileTest(ContractCase):
             self.assertNotIn("patch", client.operations)
             current = Trade(row.id, price, row.timestamp_ns, 5)
             self.assertEqual(client.get(row.id), (current, Token(5, updated, 0)))
+            hit = (current, Token(5, updated, 0))
+            self.assertEqual(client.multi_get([row.id, 0, row.id]), [hit, None, hit])
             self.assertEqual(client.scan(), [current])
             self.assertEqual(client.total(), (1, price))
+
+    def test_multi_get_append_order_duplicates_and_limit(self):
+        row = Trade(2**64 - 1, None, -1)
+        duplicate = Trade(9, Decimal("1.2345"), 0)
+        with self.open(create=True) as client:
+            self.assertEqual(client.multi_get([]), [])
+            client.insert([duplicate, duplicate, row])
+            self.assertEqual(client.multi_get([0] * 8192), [None] * 8192)
+        with self.open(read_only=True) as client:
+            first, miss, again, conflict = client.multi_get([row.id, 8, row.id, 9])
+            self.assertEqual((first, miss, again), ((row, None), None, (row, None)))
+            self.assertEqual(conflict.code, "Conflict")
 
     def test_validate_before_admission(self):
         self.assert_error("InvalidSchema", self.open, create=True, read_only=True)

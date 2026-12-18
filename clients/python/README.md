@@ -31,6 +31,10 @@ Check `db.core_version`, `db.registry_version`, `db.operations` and `db.function
 
 When integrating with asyncio, run blocking calls via `asyncio.to_thread`. Cancelling an await leaves admitted writes in effect. Recheck a known ticket with `barrier`. On `UnknownOutcome`, reconcile by reopening and inspecting data before considering a retry. The bridge has no automatic replay or timeout on a stalled filesystem.
 
+## Batch lookups with core 1.19.0 or later
+
+`db.multi_get([7, 8, 7])` returns hits, `None` or per-slot `Error` objects. Check the advertised `multi_get` capability first. One snapshot covers up to 8,192 IDs. An unsupported worker fails the whole request. See the [client contract](../../docs/features/43-client-multiget.md) and [example](conformance.py).
+
 ## Release notes
 
 1.0.0 introduces [the example](example.py), [real-file and transport tests](test_client.py), [cross-reader cases](conformance.py) and [cost measurement](bench.py). See [shared cases](../conformance/README.md).

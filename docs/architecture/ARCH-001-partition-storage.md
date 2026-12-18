@@ -142,6 +142,8 @@ Measure logical rows per second, encoded bytes, CPU per row, scanned pages, sync
 
 Long pins can prevent recycling. Heavy mutation can eliminate pruning opportunities. With no safe free space, a transactional rewrite must defer, grow the file or apply backpressure. Checksums cannot repair damaged media. Hardware and filesystem qualification are prerequisites for any durability claim.
 
+The [local performance plan](../performance-plan.md) separates persistent logical shard identity from scheduling. The Rust owner controls snapshots and publication. Client transport and optional conversion stay outside the storage contract.
+
 <!-- codeit-doc:section open-questions -->
 ## Open questions
 

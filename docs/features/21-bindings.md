@@ -2,6 +2,10 @@
 
 [Rust contract](../../src/bindings.rs) | [Roadmap](../../README.md)
 
+## Extensions
+
+See [1.19 ordered lookups](43-client-multiget.md) for the optional client operation.
+
 ## Design and usage
 
 ### Pass a record between hosts

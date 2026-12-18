@@ -1,15 +1,16 @@
 //! A bounded, runtime-independent Trade adapter. The transport negotiates
 //! capabilities before opening the file and owns the handle until shutdown.
-use super::{Cell, Local, Partition, ViewCatalog, ViewValue};
+use super::{Cell, Local, Partition, Row, ViewCatalog, ViewValue};
 use crate::{
     Error, Result,
     accelerators::{
         Capabilities, ColumnarReader, ColumnarWriter, FileFactory, FileOptions, InsertOptions,
+        MultiGet,
     },
     bindings::{Bridge, Request, Response},
     concurrency::Snapshots,
     mutation::Version,
-    query::{Query, Reader},
+    query::{Query, Reader, Versioned},
     schema::{DataType, Direction, Field, Record, SortKey},
     write::{Batch, Operation, Patch, Writer},
 };
@@ -21,6 +22,8 @@ use columns::{Columns, PageCursor};
 #[cfg(test)]
 #[path = "host.tests.rs"]
 mod tests;
+
+const MULTI_GET_LIMIT: u32 = 8192;
 
 const VIEWS: &str = r#"generation = 1
 [views.total]
@@ -95,7 +98,8 @@ impl TradeBridge {
     #[must_use]
     pub fn hello(mutable: bool, read_only: bool) -> Vec<u8> {
         let profile = if mutable { "mutable" } else { "append" };
-        let mut operations = String::from("hello,scan,get,total,above,next,finish,ids_above");
+        let mut operations =
+            String::from("hello,scan,get,total,above,next,finish,ids_above,multi_get");
         if !read_only {
             operations.push_str(",insert,sync,barrier");
             if mutable {
@@ -107,6 +111,25 @@ impl TradeBridge {
             env!("CARGO_PKG_VERSION")
         )
         .into_bytes()
+    }
+
+    /// MPR2 failure code for a reply or an individual lookup slot.
+    #[must_use]
+    pub const fn status(error: &Error) -> u8 {
+        match error {
+            Error::InvalidSchema => 1,
+            Error::ContractMismatch => 2,
+            Error::Unsupported => 3,
+            Error::Corrupt => 4,
+            Error::Conflict => 5,
+            Error::Backpressure => 6,
+            Error::OutOfSpace => 7,
+            Error::Sealed => 8,
+            Error::StaleOwner => 9,
+            Error::InvalidSnapshot => 10,
+            Error::UnknownOutcome => 11,
+            Error::Io(_) => 12,
+        }
     }
 
     /// Create a new partition exclusively or open an existing compatible one.
@@ -176,10 +199,50 @@ impl TradeBridge {
         let Some(hit) = self.file.get(&self.file.snapshot()?, &key)? else {
             return Ok(vec![]);
         };
+        let mut out = Vec::with_capacity(self.hit_size());
+        self.encode_hit(&mut out, &hit)?;
+        Ok(out)
+    }
+
+    fn multi_get(&self, mut payload: &[u8]) -> Result<Vec<u8>> {
+        let count = u32::from_le_bytes(take(&mut payload)?);
+        if count > MULTI_GET_LIMIT {
+            return Err(Error::Backpressure);
+        }
+        if payload.len() != count as usize * 8 {
+            return Err(Error::ContractMismatch);
+        }
+        let keys: Vec<_> = payload
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|key| key.to_vec())
+            .collect();
+        let slots = self.file.multi_get(&self.file.snapshot()?, &keys)?;
+        let mut out = Vec::with_capacity(4 + slots.len() * (1 + self.hit_size()));
+        out.extend(count.to_le_bytes());
+        for slot in slots {
+            match slot {
+                Ok(None) => out.push(0),
+                Err(error) => out.push(Self::status(&error)),
+                Ok(Some(hit)) => {
+                    out.push(255);
+                    self.encode_hit(&mut out, &hit)?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn hit_size(&self) -> usize {
+        if self.mutable() { 57 } else { 37 }
+    }
+
+    fn encode_hit(&self, out: &mut Vec<u8>, hit: &Versioned<Row>) -> Result<()> {
         let [Cell::U64(id), price, Cell::I64(timestamp), ..] = hit.row.as_slice() else {
             return Err(Error::Corrupt);
         };
-        let mut out = 1u32.to_le_bytes().to_vec();
+        out.extend(1u32.to_le_bytes());
         out.extend(id.to_le_bytes());
         let price = decimal(price)?;
         out.extend(price.unwrap_or_default().to_le_bytes());
@@ -192,7 +255,7 @@ impl TradeBridge {
             out.extend(hit.version.commit_seq.to_le_bytes());
             out.extend(hit.version.op_index.to_le_bytes());
         }
-        Ok(out)
+        Ok(())
     }
 
     fn total(&self) -> Result<Vec<u8>> {
@@ -278,6 +341,7 @@ impl Bridge for TradeBridge {
                 self.page(&request.operation, input)?
             }
             "get" => self.get(input)?,
+            "multi_get" => self.multi_get(input)?,
             "total" => {
                 exact::<0>(input)?;
                 self.total()?

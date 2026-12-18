@@ -64,6 +64,32 @@ test('append-only and read-only clients preserve exact values, nulls and zero', 
   await assert.rejects(reader.patch(), unavailable)
 })
 
+test('multiGet preserves order, duplicates, misses and conflicts in one snapshot', async t => {
+  const path = await partition(t)
+  await using writer = await Client.open(path, { binary, create: true })
+  const missingPrice = { ...trade, id: (1n << 64n) - 1n, price: null }
+  const duplicate = { ...trade, id: 9n }
+  await writer.insert([trade, duplicate, missingPrice, duplicate])
+  const ids = [trade.id, 0n, trade.id, 9n, missingPrice.id]
+  const result = await writer.multiGet(ids)
+  assert.equal(result.length, ids.length)
+  assert.equal(result[1], null)
+  assert(result[3] instanceof BridgeError)
+  assert.equal(result[3].code, 'Conflict')
+  assert.deepEqual(result[4], await writer.get(missingPrice.id))
+  assert.deepEqual(result[0], await writer.get(trade.id))
+  assert.deepEqual(result[2], result[0])
+  assert.notEqual(result[2].row, result[0].row)
+  await writer.sync()
+  await writer.close()
+
+  await using reader = await Client.open(path, { binary, readOnly: true })
+  assert.deepEqual(await reader.multiGet([]), [])
+  const full = await reader.multiGet(Array(8192).fill(trade.id))
+  assert.equal(full.length, 8192)
+  assert.deepEqual(full.at(-1), result[0])
+})
+
 test('a mutable patch requires the matching token and survives reopen', async t => {
   const path = await partition(t)
   const options = { binary, mutable: true }
@@ -74,6 +100,7 @@ test('a mutable patch requires the matching token and survives reopen', async t 
   await assert.rejects(writer.insert([trade]), invalid)
   assert.equal(await writer.insert([row]), 1n)
   assert.deepEqual(await writer.get(trade.id), { row, token })
+  assert.deepEqual(await writer.multiGet([trade.id]), [{ row, token }])
   await assert.rejects(writer.patch(trade.id, null, 5n, changed), invalid)
   const patch = () => writer.patch(trade.id, token, 5n, changed)
   const [first, second] = await Promise.allSettled([patch(), patch()])
@@ -87,9 +114,11 @@ test('a mutable patch requires the matching token and survives reopen', async t 
   await using reader = await Client.open(path, { ...options, readOnly: true })
   await assert.rejects(reader.patch(trade.id, null, 6n, changed), unavailable)
   const updated = { ...trade, price: changed, revision: 5n }
-  assert.deepEqual(await reader.get(trade.id), {
+  const latest = await reader.get(trade.id)
+  assert.deepEqual(latest, {
     row: updated, token: { revision: 5n, commitSeq: 2n, opIndex: 0 }
   })
+  assert.deepEqual(await reader.multiGet([trade.id, 0n, trade.id]), [latest, null, latest])
   assert.deepEqual(await reader.scan(), [updated])
   assert.deepEqual(await reader.total(), { count: 1n, sum: changed })
 })

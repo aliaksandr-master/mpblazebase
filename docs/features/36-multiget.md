@@ -2,6 +2,10 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
+## Extensions
+
+Read a batch through the [1.19 client protocol](43-client-multiget.md).
+
 ## Design and usage
 
 `MultiGet::multi_get` uses one snapshot for the request. It groups repeated keys, reads matching rows by physical frame and puts each result back in its original request position. The result vector has the same length as the input. An empty request on a keyed partition produces an empty vector.

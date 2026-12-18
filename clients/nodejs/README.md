@@ -39,6 +39,10 @@ The [codec](src/codec.mjs) requires BigInt for u64 IDs, revisions, commit sequen
 
 Use `barrier(ticket, { signal })` to abort waiting. The accepted write remains in effect. Recheck with the same ticket. Handle `BridgeError.code` for typed failures. A lost response means `UnknownOutcome`. Reopen and reconcile before considering replay. The [transport](src/transport.mjs) never retries a write. The queue allows 64 ordinary requests (including the active one) and 32 MiB of request payloads, with a reserved cursor slot. Handle `Backpressure` by reducing concurrency. A pending filesystem operation may delay shutdown.
 
+## Batch lookups with core 1.19.0 or later
+
+`await db.multiGet([7n, 8n, 7n])` returns hits, `null` or per-slot `BridgeError` objects. Check the advertised `multi_get` capability first. One snapshot covers up to 8,192 IDs. An unsupported worker fails the whole request. See the [client contract](../../docs/features/43-client-multiget.md) and [example](conformance.mjs).
+
 ## Release notes
 
 1.0.0 introduces [the typed API](index.test.mjs), [checked conversions](codec.test.mjs), [transport tests](transport.test.mjs), [three-client matrix](conformance.mjs) and [benchmarks](bench.mjs). See [development commands](../../docs/development.md#nodejs-workflow).

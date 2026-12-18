@@ -2,6 +2,10 @@
 
 [Rust contract](../../src/partition.rs) | [Roadmap](../../README.md)
 
+## Extensions
+
+See [1.20 local hash shards](44-shard-writes.md) for parallel strict writes across pinned roots and [1.23 policies](47-route-policies.md) for further route types.
+
 ## Design and usage
 
 ### Concurrent and sealed partitions

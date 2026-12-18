@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { decodeEmpty } from './src/codec.mjs'
+import { BridgeError, Client } from 'mpblaze'
+import { decodeEmpty, encodeRows, u64 } from './src/codec.mjs'
 import { Transport } from './src/transport.mjs'
 
 const binary = process.env.MPB_BIN
@@ -73,7 +74,7 @@ test('real worker holds the file until queued calls drain and close completes', 
   }
   const reader = await Transport.open(path, { binary, readOnly: true, mutable: true })
   try {
-    assert.deepEqual(reader.capabilities.operations, readOps.split(','))
+    assert.deepEqual(reader.capabilities.operations, [...readOps.split(','), 'multi_get'])
     await assert.rejects(reader.call('patch'), { code: 'Unsupported' })
     assert.equal((await reader.call('total')).length, 25)
   } finally {
@@ -149,6 +150,95 @@ test('capabilities are frozen and additional names never dispatch', async t => {
   }
   assert.deepEqual(worker.requests, [1, 10])
   await transport.close()
+})
+
+const multiHello = hello.replace(ops, ops + ',multi_get')
+
+test('multiGet never falls back to repeated get calls on older workers', async t => {
+  const worker = fake(t)
+  await using db = await Client.open('file', { binary })
+  await assert.rejects(db.multiGet([1n]), { code: 'Unsupported' })
+  await assert.rejects(db.multiGet([]), { code: 'Unsupported' })
+  assert.equal(await db.get(1n), null)
+  assert.deepEqual(worker.requests, [1, 10, 5])
+})
+
+test('multiGet validates the whole request before dispatch', async t => {
+  const worker = fake(t, { greeting: multiHello })
+  await using db = await Client.open('file', { binary })
+  const throwing = new Proxy([1n], { get() { throw new Error('bad getter') } })
+  for (const ids of [null, 1n, [1n, 1], [2 ** 53], [1.5], [-1n], [1n << 64n], Array(1), throwing]) {
+    await assert.rejects(db.multiGet(ids), { code: 'InvalidSchema' })
+  }
+  await assert.rejects(db.multiGet(Array(8193)), { code: 'Backpressure' })
+  assert.deepEqual(worker.requests, [1, 10])
+})
+
+test('multiGet validates hits against transmitted IDs and keeps slot errors local', async t => {
+  const id = (1n << 64n) - 1n
+  const row = { id, price: null, timestampNs: -1n }
+  const body = Buffer.concat([Buffer.of(4, 0, 0, 0, 255), encodeRows([row], false), Buffer.of(0, 5, 11)])
+  const replies = [frame(body), frame('', 4), frame(Buffer.alloc(4))]
+  const worker = fake(t, { greeting: multiHello, respond: ({ stdout }) => stdout.write(replies.shift()) })
+  await using db = await Client.open('file', { binary })
+  const chunks = []
+  worker.stdin.on('data', chunk => chunks.push(chunk))
+  const ids = [id, 0n, 9n, 10n]
+  const pending = db.multiGet(ids)
+  ids.fill(3n)
+  ids.pop()
+  const [hit, miss, conflict, unknown] = await pending
+  assert.deepEqual(chunks[1], Buffer.concat([Buffer.of(4, 0, 0, 0), u64(id), u64(0n), u64(9n), u64(10n)]))
+  assert.deepEqual(hit, { row, token: null })
+  assert.equal(miss, null)
+  assert(conflict instanceof BridgeError && unknown instanceof BridgeError)
+  assert.equal(conflict.code, 'Conflict')
+  assert.equal(unknown.code, 'UnknownOutcome')
+  await assert.rejects(db.multiGet([1n]), { code: 'Corrupt' })
+  assert.deepEqual(await db.multiGet([]), [])
+  assert.deepEqual(worker.requests, [1, 10, 14, 14, 14])
+})
+
+test('multiGet rejects contradictory slots for a repeated key', async t => {
+  const greeting = multiHello.replace('append', 'mutable').replace(ops, ops + ',patch')
+  const rows = encodeRows([{ id: 1n, price: null, timestampNs: 0n, revision: 4n }], true)
+  const hit = seq => Buffer.concat([Buffer.of(255), rows, u64(seq), Buffer.alloc(4)])
+  for (const [name, second] of [['miss', Buffer.of(0)], ['token', hit(2n)]]) {
+    await t.test(name, async t => {
+      const body = Buffer.concat([Buffer.of(2, 0, 0, 0), hit(1n), second])
+      fake(t, { greeting, respond: ({ stdout }) => stdout.write(frame(body)) })
+      await using db = await Client.open('file', { binary, mutable: true })
+      await assert.rejects(db.multiGet([1n, 1n]), { code: 'UnknownOutcome' })
+      await assert.rejects(db.get(1n), { code: 'Io' })
+    })
+  }
+})
+
+test('multiGet closes the session on a malformed slot or batch', async t => {
+  const row = { id: 1n, price: null, timestampNs: 0n, revision: 4n }
+  const greeting = multiHello.replace('append', 'mutable').replace(ops, ops + ',patch')
+  const hit = Buffer.concat([Buffer.of(1, 0, 0, 0, 255), encodeRows([row], true)])
+  const token = Buffer.concat([u64(1n), Buffer.alloc(4)])
+  const cases = {
+    'short count': Buffer.alloc(3),
+    'wrong count': Buffer.alloc(4),
+    'missing tag': hit.subarray(0, 4),
+    'unknown tag': Buffer.of(1, 0, 0, 0, 13),
+    'extra bytes': Buffer.of(1, 0, 0, 0, 0, 5),
+    'missing hit': hit.subarray(0, 5),
+    'wrong key': Buffer.concat([hit, token]).fill(2, 9, 10),
+    'short token': Buffer.concat([hit, token.subarray(0, -1)]),
+    'zero commit': Buffer.concat([hit, Buffer.alloc(12)]),
+  }
+  for (const [name, body] of Object.entries(cases)) {
+    await t.test(name, async t => {
+      const worker = fake(t, { greeting, respond: ({ stdout }) => stdout.write(frame(body)) })
+      await using db = await Client.open('file', { binary, mutable: true })
+      await assert.rejects(db.multiGet([1n]), { code: 'UnknownOutcome' })
+      await assert.rejects(db.get(1n), { code: 'Io' })
+      assert.deepEqual(worker.requests, [1, 10, 14])
+    })
+  }
 })
 
 test('opening failure closes both pipes and preserves framed errors', async t => {

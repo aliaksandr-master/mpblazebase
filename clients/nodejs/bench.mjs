@@ -89,6 +89,18 @@ try {
     assert.equal(await client.barrier(ticket), ticket)
     assert.deepEqual(await client.scan(), rows)
     const scanUs = await medianUs(() => client.scan())
+    if (client.capabilities.operations.includes('multi_get')) {
+      const ids = Array.from({ length: 256 }, (_, i) => BigInt(i % 128))
+      const individual = async () => {
+        const results = []
+        for (const id of ids) results.push(await client.get(id))
+        return results
+      }
+      assert.deepEqual(await client.multiGet(ids), await individual())
+      const individualUs = await medianUs(individual, 7)
+      const multiGetUs = await medianUs(() => client.multiGet(ids), 7)
+      console.log('node lookups', { keys: ids.length, unique: 128, individualUs, multiGetUs })
+    }
     const delay = await timedScans(client, rows.length)
     console.log('node client', { insertUs, scanUs, ...delay })
   } finally {

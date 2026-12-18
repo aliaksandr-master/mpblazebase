@@ -2,6 +2,8 @@
 
 [Rust contract](../../src/accelerators.rs) | [Roadmap](../../README.md)
 
+For the local sharded profile see [1.21.0 · route pruning and ordered merge](45-shard-reads.md).
+
 ## Design and usage
 
 A coordinator pins one snapshot and assigns disjoint output ranges to workers. Every worker reads all contributors needed for its range, including overlapping runs. Append-only scans return each original row exactly once even when several rows share a key. In replacing mode, if a key has versions in multiple tasks, a common resolution step must establish its winner before filtering mutable fields. A serial plan remains available when safe boundaries are unavailable.
