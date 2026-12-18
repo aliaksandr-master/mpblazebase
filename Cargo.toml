@@ -1,6 +1,6 @@
 [package]
 name = "mpblaze-base"
-version = "1.22.0"
+version = "1.21.0"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/aliaksandr-master/mpblazebase"
