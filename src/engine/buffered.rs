@@ -113,6 +113,43 @@ impl QueueOptions {
     }
 }
 
+/// Optional adaptive grouping and MPQ1 preparation limits.
+#[derive(Clone, Copy, Debug)]
+pub struct QueueTuning {
+    /// Maximum idle gap after an admission, capped by the oldest job's deadline.
+    pub idle_delay: Duration,
+    /// Total owner threads including the publisher. One runs serially,
+    /// two overlap preparation and I/O, three or more can split columns.
+    pub workers: usize,
+}
+
+impl QueueTuning {
+    fn validate(self, config: QueueOptions) -> Result<()> {
+        if !(1..=64).contains(&self.workers)
+            || self.idle_delay.is_zero()
+            || self.idle_delay > config.max_delay
+        {
+            return Err(Error::ContractMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// Session counters for the buffered owner. Opening starts a fresh sample.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PipelineMetrics {
+    /// Groups whose pages were prepared, including unpublished work.
+    pub prepared: u64,
+    /// Groups encoded with more than one column worker.
+    pub parallel: u64,
+    /// Groups that reused a previous MPG1 output allocation.
+    pub reused: u64,
+    /// Most reserved bytes, including preparation in the tuned mode.
+    pub peak_bytes: usize,
+    /// Most rows admitted and not yet acknowledged.
+    pub peak_rows: usize,
+}
+
 /// A consistent sample of admission, publication and retry counters.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct QueueMetrics {
@@ -161,7 +198,7 @@ impl Buffered {
     /// Rejects invalid limits, unsupported policies and existing files.
     pub fn create(path: &Path, options: &FileOptions, config: QueueOptions) -> Result<Self> {
         config.validate(options)?;
-        Self::start(journal::create(path, options)?, config, Vec::new())
+        Self::start(journal::create(path, options)?, config, Vec::new(), None)
     }
 
     /// Take ownership and rebuild ticket and retry state from verified publications.
@@ -171,13 +208,57 @@ impl Buffered {
     pub fn open(path: &Path, options: &FileOptions, config: QueueOptions) -> Result<Self> {
         config.validate(options)?;
         let (file, receipts) = journal::open(path, options)?;
-        Self::start(file, config, receipts)
+        Self::start(file, config, receipts, None)
     }
 
-    fn start(file: Partition, config: QueueOptions, receipts: Vec<Receipt>) -> Result<Self> {
+    /// Create an MPQ1 owner with adaptive FIFO grouping. The byte limit
+    /// includes codec reservations. A burst can wait at most `max_delay`
+    /// for grouping, excluding preparation and previous publications.
+    ///
+    /// # Errors
+    /// As for [`Self::create`]. Requires 1..=64 workers and a positive
+    /// idle delay no greater than the queue's maximum delay.
+    pub fn create_tuned(
+        path: &Path,
+        options: &FileOptions,
+        config: QueueOptions,
+        tuning: QueueTuning,
+    ) -> Result<Self> {
+        config.validate(options)?;
+        tuning.validate(config)?;
+        Self::start(
+            journal::create(path, options)?,
+            config,
+            Vec::new(),
+            Some(tuning),
+        )
+    }
+
+    /// Recover any compatible MPQ1 file and enable [`Self::create_tuned`] scheduling.
+    ///
+    /// # Errors
+    /// As for [`Self::open`] and [`Self::create_tuned`].
+    pub fn open_tuned(
+        path: &Path,
+        options: &FileOptions,
+        config: QueueOptions,
+        tuning: QueueTuning,
+    ) -> Result<Self> {
+        config.validate(options)?;
+        tuning.validate(config)?;
+        let (file, receipts) = journal::open_tuned(path, options, config.queue_bytes / 8)?;
+        Self::start(file, config, receipts, Some(tuning))
+    }
+
+    fn start(
+        file: Partition,
+        config: QueueOptions,
+        receipts: Vec<Receipt>,
+        tuning: Option<QueueTuning>,
+    ) -> Result<Self> {
         let file = Arc::new(file);
         Ok(Self {
-            owner: queue::Owner::start(Arc::clone(&file), config, receipts)?,
+            owner: queue::Owner::start(Arc::clone(&file), config, receipts, tuning)?,
             file,
             config,
             signals: Mutex::default(),

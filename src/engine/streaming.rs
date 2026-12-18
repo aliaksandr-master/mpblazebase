@@ -15,6 +15,12 @@ use std::sync::atomic::Ordering;
 /// Consume through EOF before treating the whole scan as verified.
 pub struct StreamCursor<'a> {
     header: &'a super::Header,
+    state: StreamState,
+}
+
+// Frames owns the generation pin and descriptor. A host cursor stores only
+// this state and supplies its partition's immutable header at each step.
+pub(super) struct StreamState {
     page_start: usize,
     frames: Frames,
     frame: FrameBatch,
@@ -81,12 +87,18 @@ impl Partition {
     // Internal physical order only. Shard scans establish their own global
     // order and validate all frames before returning any result.
     pub(super) fn stream(&self, guard: &Guard<'_>) -> Result<StreamCursor<'_>> {
+        Ok(StreamCursor {
+            header: &self.header,
+            state: self.stream_state(guard)?,
+        })
+    }
+
+    pub(super) fn stream_state(&self, guard: &Guard<'_>) -> Result<StreamState> {
         self.check_guard(guard)?;
         if self.header.compactable() || self.schema().revision_field.is_some() {
             return Err(Error::Unsupported);
         }
-        Ok(StreamCursor {
-            header: &self.header,
+        Ok(StreamState {
             page_start: 0,
             frames: self.frames(guard)?,
             frame: FrameBatch::default(),
@@ -108,6 +120,12 @@ impl Partition {
 
 impl BatchCursor for StreamCursor<'_> {
     fn next_batch(&mut self) -> Result<Option<ReadBatch<'_>>> {
+        self.state.next(self.header)
+    }
+}
+
+impl StreamState {
+    pub(super) fn next(&mut self, header: &super::Header) -> Result<Option<ReadBatch<'_>>> {
         match self.status {
             Status::Done => return Ok(None),
             Status::Failed => return Err(Error::Corrupt),
@@ -122,8 +140,8 @@ impl BatchCursor for StreamCursor<'_> {
                 return Ok(None);
             }
             let payload = self.frames.payload();
-            let schema = &self.header.schema;
-            let pages = super::journal::pages(self.header, payload)?;
+            let schema = &header.schema;
+            let pages = super::journal::pages(header, payload)?;
             self.page_start = payload.len() - pages.len();
             self.decoded = None;
             if let std::borrow::Cow::Owned(flat) = super::grouped::flat(schema, pages)? {

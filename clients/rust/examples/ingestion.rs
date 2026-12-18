@@ -4,11 +4,12 @@ use mpblaze_base::{
     Error, Result,
     accelerators::{ColumnarWriter, FileFactory, InsertOptions, RetryPolicy},
     concurrency::{Snapshot, Snapshots},
-    engine::{Buffered, Guard, Local, QueueOptions, Row},
+    engine::{Buffered, Cell, Guard, Local, QueueOptions, QueueTuning, Row},
     query::{Query, Reader},
-    write::{AsyncWriter, Batch, Durability, Ordering, Writer},
+    write::{AsyncWriter, Batch, Durability, Ordering, Status, Writer},
 };
 use std::{
+    collections::VecDeque,
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -109,6 +110,126 @@ fn run(
     file.shutdown()
 }
 
+fn wide_row(id: u64, width: usize) -> Row {
+    let mut row = trade(id, 100);
+    row.resize(width, Cell::I64(100));
+    row
+}
+
+// Poll status without promoting a request or introducing a barrier. Sampling
+// gives an upper bound on the wait observed by a buffered caller.
+fn observe(
+    owner: &Buffered,
+    pending: &mut VecDeque<(u64, Instant)>,
+    waits: &mut Vec<u128>,
+) -> Result<()> {
+    while let Some(&(ticket, start)) = pending.front() {
+        match Writer::status(owner, ticket)? {
+            Status::Durable(_) => waits.push(start.elapsed().as_micros()),
+            Status::Failed(error) => return Err(error),
+            _ => break,
+        }
+        pending.pop_front();
+    }
+    Ok(())
+}
+
+fn compare(
+    path: &Path,
+    name: &str,
+    workers: usize,
+    requests: u64,
+    rows: u64,
+    width: usize,
+) -> Result<()> {
+    let mut opts = options();
+    while opts.schema.fields.len() < width {
+        let mut field = opts.schema.fields[1].clone();
+        field.id =
+            u32::try_from(opts.schema.fields.len() + 1).map_err(|_| Error::ContractMismatch)?;
+        field.name = format!("price_{}", field.id);
+        opts.schema.fields.push(field);
+    }
+    let config = QueueOptions {
+        batch_rows: usize::try_from(rows.max(64)).map_err(|_| Error::ContractMismatch)?,
+        queue_bytes: 128 << 20,
+        max_delay: Duration::from_millis(5),
+        ..QueueOptions::default()
+    };
+    let owner = if workers == 0 {
+        Buffered::create(path, &opts, config)?
+    } else {
+        Buffered::create_tuned(
+            path,
+            &opts,
+            config,
+            QueueTuning {
+                workers,
+                idle_delay: Duration::from_micros(500),
+            },
+        )?
+    };
+    let mut waits = Vec::new();
+    let mut pending = VecDeque::new();
+    let start = Instant::now();
+    for request in 0..requests {
+        let operations = (request * rows..(request + 1) * rows)
+            .map(|id| wide_row(id, width))
+            .collect();
+        let admitted = Instant::now();
+        let ticket = Writer::accept(
+            &owner,
+            Batch {
+                durability: Durability::Buffered,
+                ..Batch::durable(operations)
+            },
+        )?;
+        pending.push_back((ticket, admitted));
+        observe(&owner, &mut pending, &mut waits)?;
+        if name == "sparse" {
+            while !pending.is_empty() {
+                thread::sleep(Duration::from_micros(50));
+                observe(&owner, &mut pending, &mut waits)?;
+            }
+        }
+    }
+    while !pending.is_empty() {
+        thread::sleep(Duration::from_micros(50));
+        observe(&owner, &mut pending, &mut waits)?;
+    }
+    let progress = Writer::barrier(&owner, requests)?;
+    assert_eq!(progress.durable_through, Some(requests));
+    let elapsed = start.elapsed().as_micros();
+    waits.sort_unstable();
+    let metrics = owner.pipeline_metrics()?;
+    let guard = owner.snapshot()?;
+    let count = requests * rows;
+    let actual = owner
+        .read(&guard, &Query::all(owner.schema()))?
+        .collect::<Result<Vec<_>>>()?;
+    assert!(
+        actual
+            .into_iter()
+            .eq((0..count).map(|id| wide_row(id, width)))
+    );
+    println!(
+        "{name} tuned={} workers={} width={width} rows={count} samples={} wait_p99_us={} durable_us={elapsed} rows_per_s={} commits={} publication_syncs={} peak_rows={} peak_reserved_bytes={} parallel={} page_reuses={} page_allocations={} cpu=external rss=external",
+        workers != 0,
+        workers.max(1),
+        waits.len(),
+        waits[(waits.len() * 99).div_ceil(100) - 1],
+        u128::from(count) * 1_000_000 / elapsed.max(1),
+        progress.durable,
+        progress.durable * 2,
+        metrics.peak_rows,
+        metrics.peak_bytes,
+        metrics.parallel,
+        metrics.reused,
+        progress.durable - metrics.reused
+    );
+    owner.shutdown()
+}
+
 fn bench() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let strict = temp.path().join("strict");
@@ -129,7 +250,28 @@ fn bench() -> Result<()> {
         &queue,
         &Buffered::create(&queue, &options(), config)?,
         || Durability::Buffered,
-    )
+    )?;
+    for (name, requests, rows, width) in [
+        ("sparse", 100, 1, 2),
+        ("burst", 512, 1, 2),
+        ("wide", 16, 4096, 16),
+    ] {
+        for &workers in if name == "wide" {
+            &[0, 1, 2, 4, 8][..]
+        } else {
+            &[0, 1, 4][..]
+        } {
+            compare(
+                &temp.path().join(format!("{name}-{workers}")),
+                name,
+                workers,
+                requests,
+                rows,
+                width,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {

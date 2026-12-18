@@ -283,7 +283,11 @@ fn an_invalid_revision_cannot_supply_a_winner_or_alternate_order_token() -> Resu
         assert!(matches!(catalog.resolve(), Err(Error::Corrupt)));
         catalog.by_key = vec![bad];
         catalog.by_sort = vec![bad];
-        guard.cache.index.set(catalog).map_err(|_| Error::Corrupt)?;
+        guard
+            .cache
+            .index
+            .set(catalog.into())
+            .map_err(|_| Error::Corrupt)?;
         assert!(matches!(file.get(&guard, &key(2)), Err(Error::Corrupt)));
         assert!(matches!(
             file.multi_get(&guard, &[key(2)]),

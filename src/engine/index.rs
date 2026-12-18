@@ -6,7 +6,7 @@ use super::{
         pages::index::{describe, gather, page_bytes},
     },
     disk::Frames,
-    expression::{KeyDecoder, decode_key},
+    expression::{KeyDecoder, Predicate, decode_key},
 };
 use crate::{
     Error, Key, Result,
@@ -21,6 +21,12 @@ use std::{
 };
 
 mod barriers;
+mod filters;
+mod reuse;
+
+pub(super) use filters::Probe;
+pub use reuse::IndexStats;
+pub(super) use reuse::Verified;
 
 pub(super) struct Catalog {
     pub(super) pages: Vec<PageOffset>,
@@ -35,16 +41,20 @@ pub(super) struct Catalog {
     by_key: Vec<usize>,
     pub(super) by_sort: Vec<usize>,
     rank: Vec<usize>,
+    pub(super) filters: filters::Filters,
+    hint_used: bool,
+}
+
+fn compare_rows(columns: &[Vec<Cell>], fields: &[usize], a: usize, b: usize) -> Ordering {
+    fields
+        .iter()
+        .map(|&i| data::compare(&columns[i][a], &columns[i][b]))
+        .find(|c| !c.is_eq())
+        .unwrap_or_else(|| a.cmp(&b))
 }
 
 fn permutation(columns: &[Vec<Cell>], fields: &[usize], mut order: Vec<usize>) -> Vec<usize> {
-    let compare = |&a: &usize, &b: &usize| {
-        fields
-            .iter()
-            .map(|&i| data::compare(&columns[i][a], &columns[i][b]))
-            .find(|c| !c.is_eq())
-            .unwrap_or(Ordering::Equal)
-    };
+    let compare = |&a: &usize, &b: &usize| compare_rows(columns, fields, a, b);
     if !order.is_sorted_by(|a, b| !compare(a, b).is_gt()) {
         order.sort_by(compare);
     }
@@ -52,21 +62,40 @@ fn permutation(columns: &[Vec<Cell>], fields: &[usize], mut order: Vec<usize>) -
 }
 
 impl Catalog {
-    pub(super) fn build(header: &Header, expected: Usage, mut frames: Frames) -> Result<Self> {
+    pub(super) fn build(header: &Header, expected: Usage, frames: Frames) -> Result<Self> {
+        Self::assemble(header, expected, frames, reuse::Input::default())
+    }
+
+    fn assemble(
+        header: &Header,
+        expected: Usage,
+        mut frames: Frames,
+        input: reuse::Input<'_>,
+    ) -> Result<Self> {
         let schema = &header.schema;
         let map = data::field_indices(schema);
         let identity: Vec<_> = schema.key_fields.iter().map(|f| map[f]).collect();
         let revision = schema.revision_field.map(|id| map[&id]);
         let sort = data::sort_indices(schema);
         let width = schema.fields.len();
-        let mut columns = vec![Vec::new(); width];
-        let mut pages = Vec::new();
-        let mut usage = Usage::default();
-        let mut starts = Vec::new();
-        let mut operations = Vec::new();
+        let prior = input.prior.map(|v| v.catalog.as_ref());
+        let mut columns = prior.map_or_else(|| vec![Vec::new(); width], |old| old.columns.clone());
+        let mut pages = prior.map_or_else(Vec::new, |old| old.pages.clone());
+        let mut usage = input.prior.map_or(Usage::default(), |v| v.usage);
+        let mut starts = prior.map_or_else(Vec::new, |old| old.starts.clone());
+        let mut operations = prior.map_or_else(Vec::new, |old| old.operations.clone());
+        let mut filters = prior.map_or_else(
+            || filters::Filters::new(input.budget),
+            |old| old.filters.clone(),
+        );
+        filters.start(&frames);
         let mut origins = Vec::new();
         let mut deletions = Vec::new();
         let mut stream = checkpoint::Stream::new(&frames);
+        if let Some(old) = input.prior {
+            stream.commit = old.prefix.generation;
+            stream.groups = starts.len() as u64;
+        }
         while let Some((offset, payload)) = frames.next_payload()? {
             let stored = payload.len();
             let (payload, marks, tokens) = stream.next(header, payload, Some(&mut operations))?;
@@ -100,15 +129,14 @@ impl Catalog {
                         columns[i].extend(gather(&schema.fields[i], &group[i], bytes, &positions)?);
                     }
                 }
+                filters.add_group(schema, group, &columns, &positions, payload, offset)?;
             }
             pages.extend(frame);
         }
         if usage != expected {
             return Err(Error::Corrupt);
         }
-        let points = barriers::points(usage.rows, &deletions);
-        let by_key = permutation(&columns, &identity, points);
-        let mut catalog = Self {
+        Self {
             pages,
             starts,
             operations,
@@ -118,35 +146,64 @@ impl Catalog {
             identity,
             revision,
             barriers: Vec::new(),
-            by_key,
+            by_key: Vec::new(),
             by_sort: Vec::new(),
             rank: vec![0; usage.rows],
-        };
-        if revision.is_some() {
-            catalog.resolve()?;
-            if !deletions.is_empty() {
-                catalog.apply_deletions(deletions)?;
-            }
+            filters,
+            hint_used: false,
         }
-        catalog.by_sort = if catalog.identity == sort {
-            catalog.by_key.clone()
+        .ordered(&sort, deletions, prior, input.hint)
+    }
+
+    fn ordered(
+        mut self,
+        sort: &[usize],
+        deletions: Vec<barriers::Deletion>,
+        prior: Option<&Self>,
+        hint: Option<reuse::Hint>,
+    ) -> Result<Self> {
+        let count = self.rank.len();
+        if let Some((key, order)) =
+            hint.and_then(|h| h.validate(&self.columns, &self.identity, sort))
+        {
+            self.by_key = key;
+            self.by_sort = order;
+            self.hint_used = true;
         } else {
-            // Stable sorting must start in physical order, even for equal sort keys.
-            let mut rows = Vec::with_capacity(catalog.by_key.len());
-            if revision.is_some() {
-                for &row in &catalog.by_key {
-                    catalog.rank[row] = 1;
-                }
-                rows.extend((0..usage.rows).filter(|&row| catalog.rank[row] == 1));
+            let points = if let Some(old) = prior {
+                reuse::extend(&old.by_key, count)
             } else {
-                rows.extend(0..usage.rows);
+                barriers::points(count, &deletions)
+            };
+            self.by_key = permutation(&self.columns, &self.identity, points);
+            if self.revision.is_some() {
+                self.resolve()?;
+                if !deletions.is_empty() {
+                    self.apply_deletions(deletions)?;
+                }
             }
-            permutation(&catalog.columns, &sort, rows)
-        };
-        for (i, &row) in catalog.by_sort.iter().enumerate() {
-            catalog.rank[row] = i;
+            self.by_sort = if self.identity == sort {
+                self.by_key.clone()
+            } else if let Some(old) = prior {
+                permutation(&self.columns, sort, reuse::extend(&old.by_sort, count))
+            } else {
+                // Stable sorting must start in physical order, even for equal sort keys.
+                let mut rows = Vec::with_capacity(self.by_key.len());
+                if self.revision.is_some() {
+                    for &row in &self.by_key {
+                        self.rank[row] = 1;
+                    }
+                    rows.extend((0..count).filter(|&row| self.rank[row] == 1));
+                } else {
+                    rows.extend(0..count);
+                }
+                permutation(&self.columns, sort, rows)
+            };
         }
-        Ok(catalog)
+        for (i, &row) in self.by_sort.iter().enumerate() {
+            self.rank[row] = i;
+        }
+        Ok(self)
     }
 
     // Compact the identity permutation in place. Keep physical offsets unchanged.
@@ -255,6 +312,9 @@ impl Catalog {
         Projector {
             catalog: self,
             schema,
+            prune: self.filters.current(&frames),
+            skipped: 0,
+            false_positives: 0,
             frames,
             touched: HashSet::new(),
             reads: 0,
@@ -270,6 +330,9 @@ pub(super) struct Projector<'a> {
     touched: HashSet<usize>,
     reads: usize,
     pub(super) page_bytes: u64,
+    prune: bool,
+    skipped: usize,
+    false_positives: usize,
 }
 
 // One page failure can affect many requests. Preserve the OS code when
@@ -287,13 +350,36 @@ fn page_failure(error: &Error) -> Error {
 impl Projector<'_> {
     // Group positions for physical I/O, then scatter values back to query order.
     pub(super) fn project(&mut self, positions: &[usize], fields: &[usize]) -> Result<Vec<Row>> {
-        self.read_groups(positions, fields)?.into_iter().collect()
+        self.read_groups(positions, fields, None)?
+            .into_iter()
+            .collect()
     }
 
-    fn read_groups(&mut self, positions: &[usize], fields: &[usize]) -> Result<Vec<Result<Row>>> {
+    pub(super) fn matches(
+        &mut self,
+        positions: &[usize],
+        predicate: &Predicate,
+    ) -> Result<Vec<bool>> {
+        self.read_groups(positions, predicate.fields(), Some(predicate))?
+            .into_iter()
+            .map(|row| row.map(|cells| !cells.is_empty() && predicate.matches(&cells)))
+            .collect()
+    }
+
+    fn read_groups(
+        &mut self,
+        positions: &[usize],
+        fields: &[usize],
+        predicate: Option<&Predicate>,
+    ) -> Result<Vec<Result<Row>>> {
+        let capacity = if self.prune && predicate.is_some() {
+            0
+        } else {
+            fields.len()
+        };
         let mut result: Vec<_> = positions
             .iter()
-            .map(|_| Ok(Vec::with_capacity(fields.len())))
+            .map(|_| Ok(Vec::with_capacity(capacity)))
             .collect();
         let mut order: Vec<_> = (0..positions.len()).collect();
         order.sort_unstable_by_key(|&i| positions[i]);
@@ -305,6 +391,18 @@ impl Projector<'_> {
             let end = start + entry.rows.get() as usize;
             let count = rest.partition_point(|&i| positions[i] < end);
             let (group, tail) = rest.split_at(count);
+            let probe = if self.prune
+                && let Some(predicate) = predicate
+            {
+                self.catalog.filters.probe(base, predicate)
+            } else {
+                Probe::Read
+            };
+            if matches!(probe, Probe::Skip) {
+                self.skipped += fields.len();
+                rest = tail;
+                continue;
+            }
             let offsets: Vec<_> = group.iter().map(|&i| positions[i] - start).collect();
             for &field in fields {
                 let page = &self.catalog.pages[base + field];
@@ -332,6 +430,17 @@ impl Projector<'_> {
                     Err(error) => return Err(error),
                 }
             }
+            // Count a false positive only when a complete physical page
+            // disproves a single equality. A subset may omit real hits.
+            if matches!(probe, Probe::Bloom)
+                && count == entry.rows.get() as usize
+                && let Some(test) = predicate
+                && group
+                    .iter()
+                    .all(|&i| result[i].as_ref().is_ok_and(|row| !test.matches(row)))
+            {
+                self.false_positives += 1;
+            }
             rest = tail;
         }
         Ok(result)
@@ -350,8 +459,19 @@ impl Projector<'_> {
         } else {
             String::new()
         };
+        let filters = if self.catalog.filters.bytes() > 0 {
+            format!(
+                " filter_bytes={} bloom_bytes={} predicate_pages_pruned={} bloom_false_positives={}",
+                self.catalog.filters.bytes(),
+                self.catalog.filters.bloom_bytes(),
+                self.skipped,
+                self.false_positives
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "index_build={cold} candidate_groups={} pages_read={} pages_skipped={skipped} columns_decoded={}{skipped_groups}",
+            "index_build={cold} candidate_groups={} pages_read={} pages_skipped={skipped} columns_decoded={}{skipped_groups}{filters}",
             groups.len(),
             self.reads,
             columns.len()
@@ -374,7 +494,7 @@ impl Partition {
             return Ok(index);
         }
         let index = Catalog::build(&self.header, guard.usage, self.frames(guard)?)?;
-        Ok(guard.cache.index.get_or_init(|| index))
+        Ok(guard.cache.index.get_or_init(|| index.into()))
     }
 
     pub(super) fn point(&self, guard: &Guard<'_>, key: &Key) -> LookupResult<Row> {
@@ -458,7 +578,7 @@ impl Partition {
             })
             .collect();
         let mut reader = catalog.reader(self.schema(), self.frames(guard)?);
-        let rows = reader.read_groups(&found, &(0..width).collect::<Vec<_>>())?;
+        let rows = reader.read_groups(&found, &(0..width).collect::<Vec<_>>(), None)?;
         // Check the entire scatter before allocating duplicate variable-width values.
         for &i in slots.iter().filter_map(|s| s.as_ref().ok()?.as_ref()) {
             if let Ok(row) = &rows[i] {

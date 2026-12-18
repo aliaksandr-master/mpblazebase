@@ -470,11 +470,16 @@ pub(super) struct Buffer {
 
 impl Buffer {
     pub(super) fn new(schema: &Record, rows: &[Row]) -> Result<Self> {
+        Self::range(schema, rows, 0..schema.fields.len())
+    }
+
+    fn range(schema: &Record, rows: &[Row], fields: std::ops::Range<usize>) -> Result<Self> {
         if rows.iter().any(|row| row.len() != schema.fields.len()) {
             return Err(Error::ContractMismatch);
         }
-        let mut columns = Vec::with_capacity(schema.fields.len());
-        for (i, field) in schema.fields.iter().enumerate() {
+        let mut columns = Vec::with_capacity(fields.len());
+        for i in fields {
+            let field = &schema.fields[i];
             let mut values = Kind::parse(field)?.allocate(rows.len());
             let mut validity = vec![0; rows.len().div_ceil(8)];
             for (j, row) in rows.iter().enumerate() {

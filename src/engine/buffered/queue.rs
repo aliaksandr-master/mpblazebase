@@ -2,7 +2,9 @@
 //! The publisher owns the selected rows until the journal returns.
 mod worker;
 
-use super::{Buffered, QueueMetrics, QueueOptions, Receipt, Submission};
+use super::{
+    Buffered, PipelineMetrics, QueueMetrics, QueueOptions, QueueTuning, Receipt, Submission,
+};
 use crate::{
     Error, Result, Ticket,
     commit::Progress,
@@ -27,6 +29,7 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     options: QueueOptions,
+    tuning: Option<QueueTuning>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -42,8 +45,10 @@ enum Phase {
 struct State {
     phase: Phase,
     jobs: VecDeque<Job>,
+    queued_rows: usize,
     cuts: BTreeSet<Ticket>,
     metrics: QueueMetrics,
+    pipeline: PipelineMetrics,
     // All admissions through this ticket are either durable or known
     // missing after recovery. Only durable_through is safe to report.
     settled: Ticket,
@@ -224,6 +229,21 @@ impl State {
 }
 
 impl Shared {
+    fn charge(&self, batch: &Batch<Row>, encoded: usize) -> Result<usize> {
+        let input = reservation(batch);
+        if self.tuning.is_none() {
+            return Ok(input);
+        }
+        // Bound typed columns, lane output, MPG1 and wire assembly up front.
+        // Individual frame sizes cover a merged group's directory and masks.
+        let rows = batch.operations.len();
+        let frame = journal::frame_size(encoded, rows, 1)?;
+        let bytes =
+            input.saturating_add(4 * frame + rows * (size_of::<Row>() + size_of::<usize>()));
+        // Leave one eighth of the budget for an idle recycled allocation.
+        Ok(bytes.saturating_add(bytes.div_ceil(7)))
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, State>> {
         self.state.lock().map_err(|_| Error::UnknownOutcome)
     }
@@ -308,6 +328,14 @@ fn reservation(batch: &Batch<Row>) -> usize {
 }
 
 impl Buffered {
+    /// Sample preparation counts and high water marks, including in-flight groups.
+    ///
+    /// # Errors
+    /// Returns an unknown outcome if the queue lock was poisoned.
+    pub fn pipeline_metrics(&self) -> Result<PipelineMetrics> {
+        Ok(self.owner.shared.lock()?.pipeline)
+    }
+
     /// Read one consistent snapshot, including reservations in publication.
     ///
     /// # Errors
@@ -352,7 +380,7 @@ impl Buffered {
         } else {
             [0; 32]
         };
-        let bytes = reservation(&batch);
+        let bytes = shared.charge(&batch, encoded)?;
         let urgent = !matches!(batch.durability, Durability::Buffered);
         let mut state = shared.lock()?;
         match state.phase {
@@ -419,7 +447,10 @@ impl Buffered {
             });
             state.metrics.accepted = ticket;
             state.metrics.pending_rows += rows;
+            state.queued_rows += rows;
             state.metrics.queue_bytes += bytes;
+            state.pipeline.peak_bytes = state.pipeline.peak_bytes.max(state.metrics.queue_bytes);
+            state.pipeline.peak_rows = state.pipeline.peak_rows.max(state.metrics.pending_rows);
             ticket
         };
         if urgent {
@@ -559,3 +590,7 @@ impl AsyncWriter for Buffered {
 #[cfg(test)]
 #[path = "queue.tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "queue.pipeline.tests.rs"]
+mod pipeline_tests;

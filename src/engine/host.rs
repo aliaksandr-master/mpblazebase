@@ -17,6 +17,7 @@ use crate::{
 use std::{path::Path, sync::Mutex};
 
 mod columns;
+mod stream;
 use columns::{Columns, PageCursor};
 
 #[cfg(test)]
@@ -46,7 +47,7 @@ pub struct TradeBridge {
     file: Partition,
     views: ViewCatalog,
     read_only: bool,
-    cursor: Mutex<Option<PageCursor>>,
+    cursor: Mutex<stream::Session>,
 }
 
 impl TradeBridge {
@@ -100,6 +101,9 @@ impl TradeBridge {
         let profile = if mutable { "mutable" } else { "append" };
         let mut operations =
             String::from("hello,scan,get,total,above,next,finish,ids_above,multi_get");
+        if !mutable {
+            operations.push_str(",stream,resume,cancel");
+        }
         if !read_only {
             operations.push_str(",insert,sync,barrier");
             if mutable {
@@ -157,7 +161,7 @@ impl TradeBridge {
             file,
             views,
             read_only,
-            cursor: Mutex::new(None),
+            cursor: Mutex::default(),
         })
     }
 
@@ -275,7 +279,8 @@ impl TradeBridge {
     }
 
     fn page(&self, operation: &str, payload: &[u8]) -> Result<Vec<u8>> {
-        let mut cursor = self.cursor.lock().map_err(|_| Error::InvalidSnapshot)?;
+        let mut session = self.cursor.lock().map_err(|_| Error::InvalidSnapshot)?;
+        let cursor = session.legacy()?;
         match operation {
             "finish" => {
                 exact::<0>(payload)?;
@@ -340,6 +345,11 @@ impl Bridge for TradeBridge {
             "scan" | "above" | "ids_above" | "next" | "finish" => {
                 self.page(&request.operation, input)?
             }
+            "stream" | "resume" | "cancel" if !self.mutable() => self
+                .cursor
+                .lock()
+                .map_err(|_| Error::InvalidSnapshot)?
+                .invoke(&self.file, &request.operation, input)?,
             "get" => self.get(input)?,
             "multi_get" => self.multi_get(input)?,
             "total" => {

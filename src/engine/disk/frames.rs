@@ -1,6 +1,8 @@
 //! Positioned reads over one pinned immutable prefix. Keep the locked descriptor
 //! alive without retaining a borrow of the publisher.
 
+mod index_evidence;
+
 use std::{ops::Range, sync::Arc};
 
 use super::{

@@ -53,6 +53,16 @@ impl TableRoot {
         &self.directory
     }
 
+    pub(in crate::engine) fn confirm_publication(&self) -> Result<()> {
+        // A previous creator may have lost the directory barrier after rename.
+        sync_directory(self.directory()).map_err(|_| Error::UnknownOutcome)
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine) fn fail_directory_sync(fail: bool) {
+        super::FAIL_DIRECTORY_SYNC.set(fail);
+    }
+
     pub(in crate::engine::disk) fn create_partition<T>(
         &self,
         path: &Path,

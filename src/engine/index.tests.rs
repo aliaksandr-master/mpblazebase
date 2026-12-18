@@ -115,7 +115,7 @@ fn multiple_readers_share_the_same_directory() -> Result<()> {
         for reader in readers {
             assert!(std::ptr::eq(
                 reader.join().unwrap(),
-                guard.cache.index.get().unwrap()
+                guard.cache.index.get().unwrap().as_ref()
             ));
         }
     });

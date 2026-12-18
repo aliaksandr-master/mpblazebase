@@ -7,6 +7,8 @@ use super::{
 use zerocopy::{FromBytes, Immutable, IntoBytes, little_endian::U64};
 
 mod codec;
+mod preparation;
+pub(in crate::engine) use preparation::{Decoder, prepare};
 pub(in crate::engine) mod grouped;
 pub(in crate::engine) mod index;
 pub(in crate::engine) mod pack;
@@ -187,6 +189,15 @@ macro_rules! codecs {
         }
 
         impl Array {
+            fn reset_fixed(&mut self, kind: Kind, rows: usize) -> bool {
+                match (self, kind) {
+                    (Array::Bool(v), Kind::Bool) if v.capacity() >= rows => v.clear(),
+                    $((Array::$variant(v), Kind::$variant) if v.capacity() >= rows => v.clear(),)+
+                    _ => return false,
+                }
+                true
+            }
+
             pub(super) fn extend_fixed(&mut self, data: &[u8]) -> Result<()> {
                 match self {
                     Array::Bool(v) => v.extend(data.iter().map(|&b| b != 0)),
@@ -243,12 +254,16 @@ fn write_column(
 }
 
 pub(super) fn encode(fragments: &[ColumnarBatch<'_>], rows: usize, size: usize) -> Result<Vec<u8>> {
-    let columns = &fragments[0].columns;
     let mut out = Vec::with_capacity(size);
+    encode_into(&mut out, fragments, rows)?;
+    Ok(out)
+}
+
+fn encode_into(out: &mut Vec<u8>, fragments: &[ColumnarBatch<'_>], rows: usize) -> Result<()> {
+    let columns = &fragments[0].columns;
     out.extend_from_slice(&header(rows, columns.len())?);
     out.resize(HEADER + ENTRY * columns.len(), 0);
-    write_pages(&mut out, fragments, rows, 0, 0)?;
-    Ok(out)
+    write_pages(out, fragments, rows, 0, 0)
 }
 
 fn write_pages(
@@ -319,8 +334,24 @@ pub(super) fn visit(
 }
 
 pub(super) fn decode(schema: &Record, payload: &[u8]) -> Result<Buffer> {
+    decode_with(schema, payload, None)
+}
+
+fn decode_with(schema: &Record, payload: &[u8], prior: Option<Buffer>) -> Result<Buffer> {
+    let mut previous = prior.map(|buffer| (buffer.count, buffer.columns.into_iter()));
     let mut columns = Vec::with_capacity(schema.fields.len());
     let count = visit(schema, payload, |kind, rows, validity, page| {
+        if let Some((count, cached)) = &mut previous
+            && *count == rows
+            && let Some(mut column) = cached.next()
+            && let Page::Fixed(bytes) = page
+            && column.values.reset_fixed(kind, rows)
+        {
+            column.values.extend_fixed(bytes)?;
+            column.validity.copy_from_slice(validity);
+            columns.push(column);
+            return Ok(());
+        }
         let values = match page {
             Page::Fixed(bytes) => {
                 let mut values = kind.allocate(rows);

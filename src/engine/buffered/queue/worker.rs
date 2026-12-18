@@ -1,8 +1,9 @@
 use super::{
-    Arc, Channel, Error, MutexGuard, Notice, Owner, Partition, Phase, QueueOptions, Receipt,
-    Result, Row, Shared, State, Submission, data, journal, thread,
+    Arc, Channel, Error, MutexGuard, Notice, Owner, Partition, Phase, QueueOptions, QueueTuning,
+    Receipt, Result, Row, Shared, State, Submission, data, journal, thread,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
+mod pipeline;
 
 struct Publisher {
     file: Arc<Partition>,
@@ -16,6 +17,7 @@ impl Owner {
         file: Arc<Partition>,
         options: QueueOptions,
         receipts: Vec<Receipt>,
+        tuning: Option<QueueTuning>,
     ) -> Result<Self> {
         let mut state = State::default();
         for receipt in receipts {
@@ -33,6 +35,7 @@ impl Owner {
         let shared = Arc::new(Shared {
             state: state.into(),
             options,
+            tuning,
             changed: std::sync::Condvar::new(),
         });
         let mut publisher = Publisher {
@@ -67,19 +70,41 @@ struct Group {
 }
 
 impl State {
-    fn select(&mut self, config: QueueOptions, width: usize) -> Option<Group> {
+    fn wait_left(&self, shared: &Shared) -> Option<std::time::Duration> {
+        let first = self.jobs.front()?;
+        let deadline = shared
+            .options
+            .max_delay
+            .saturating_sub(first.arrived.elapsed());
+        Some(match shared.tuning {
+            None => deadline,
+            Some(tuning) => deadline.min(
+                tuning
+                    .idle_delay
+                    .saturating_sub(self.jobs.back()?.arrived.elapsed()),
+            ),
+        })
+    }
+
+    fn select(&mut self, shared: &Shared, width: usize) -> Option<Group> {
+        let config = shared.options;
         let oldest = self.jobs.front()?;
-        let limit = self.cuts.first().copied().unwrap_or(self.metrics.accepted);
+        // FIFO preparation may be one group ahead of durable_through.
+        // Cutoffs already held by the publisher cannot split the next group.
+        let cut = self.cuts.range(oldest.input.ticket..).next();
+        let limit = cut.copied().unwrap_or(self.metrics.accepted);
         let mut start = 0;
         // A cutoff, deadline or full queue takes priority over bypass. Otherwise
         // an urgent request may pass a run of independent buffered requests.
         if self.phase == Phase::Running
-            && self.cuts.is_empty()
-            && oldest.arrived.elapsed() < config.max_delay
-            && !self.full(config)
+            && cut.is_none()
+            && !self.wait_left(shared)?.is_zero()
+            && self.metrics.queue_bytes < config.queue_bytes
+            && self.queued_rows < config.batch_rows
         {
             let urgent = self.jobs.iter().position(|job| job.urgent)?;
-            if self.jobs.iter().take(urgent + 1).all(|job| !job.ordered) {
+            if shared.tuning.is_none() && self.jobs.iter().take(urgent + 1).all(|job| !job.ordered)
+            {
                 start = urgent;
             }
         }
@@ -102,6 +127,7 @@ impl State {
             end += 1;
         }
         group.inputs = self.jobs.drain(start..end).map(|job| job.input).collect();
+        self.queued_rows -= group.rows;
         Some(group)
     }
 
@@ -148,20 +174,16 @@ impl Shared {
     fn take(&self, width: usize) -> Result<Option<Group>> {
         let mut state = self.lock()?;
         loop {
+            if state.phase == Phase::Failed {
+                return Err(Error::UnknownOutcome);
+            }
             if state.phase == Phase::Draining && state.jobs.is_empty() {
-                state.phase = Phase::Stopped(std::time::Instant::now());
-                drop(state);
-                self.changed.notify_all();
                 return Ok(None);
             }
-            if let Some(group) = state.select(self.options, width) {
+            if let Some(group) = state.select(self, width) {
                 return Ok(Some(group));
             }
-            state = if let Some(first) = state.jobs.front() {
-                let left = self
-                    .options
-                    .max_delay
-                    .saturating_sub(first.arrived.elapsed());
+            state = if let Some(left) = state.wait_left(self) {
                 self.changed
                     .wait_timeout(state, left)
                     .map_err(|_| Error::UnknownOutcome)?
@@ -191,6 +213,8 @@ impl Shared {
         state.phase = Phase::Failed;
         state.metrics.queue_bytes = 0;
         state.metrics.pending_rows = 0;
+        state.queued_rows = 0;
+        state.reserved_disk = 0;
         let abandoned = std::mem::take(&mut state.jobs);
         self.notify(state);
         drop(abandoned);
@@ -209,24 +233,5 @@ impl Publisher {
             self.maximum = self.keys.iter().map(|&i| row[i].clone()).collect();
         }
         order.is_some_and(std::cmp::Ordering::is_lt)
-    }
-
-    fn run(&mut self) -> Result<()> {
-        while let Some(group) = self.shared.take(self.file.schema().fields.len())? {
-            let late = group
-                .inputs
-                .iter()
-                .flat_map(|job| &job.rows)
-                .filter(|row| self.late(row))
-                .count() as u64;
-            let receipts = journal::publish(&self.file, group.inputs, self.shared.options)?;
-            let usage = self.file.state()?.usage;
-            let mut state = self.shared.lock()?;
-            state.usage = usage;
-            state.reserved_disk -= group.reserved_disk;
-            state.complete(receipts, group.rows, group.bytes, late);
-            self.shared.notify(state);
-        }
-        Ok(())
     }
 }

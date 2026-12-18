@@ -113,6 +113,8 @@ impl<F: Backend> Disk<F> {
     pub(in crate::engine) fn read_view(&self) -> Self {
         Self {
             file: Arc::clone(&self.file),
+            #[cfg(test)]
+            before_data_sync: None,
             header: self.header.clone(),
             initial: self.initial,
             root: self.root,
@@ -134,6 +136,15 @@ impl<F: Backend> Disk<F> {
         retired.layout = layout;
         retired.slots[self.layout.index()] = Slot::Empty;
         Some(retired)
+    }
+
+    #[cfg(test)]
+    pub(in crate::engine) fn reader_pins(&self) -> usize {
+        self.leases
+            .readers
+            .iter()
+            .map(|lease| Arc::strong_count(lease) - 1)
+            .sum()
     }
 
     pub(in crate::engine) fn pin(&self) -> Pin {

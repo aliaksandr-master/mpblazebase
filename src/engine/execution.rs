@@ -8,7 +8,7 @@ use super::{
     },
     disk::Frames,
     expression::{FastFilter, Predicate},
-    index::Catalog,
+    index::{Catalog, Probe},
     pipeline::{Job, Pipeline},
     scan::{BATCH_ROWS, SnapshotCache},
     vector,
@@ -44,6 +44,8 @@ pub(super) struct Request {
 
 #[derive(Default)]
 struct Kernels {
+    pruned: AtomicUsize,
+    false_positives: AtomicUsize,
     vector: AtomicUsize,
     dictionary: AtomicUsize,
     scalar: AtomicUsize,
@@ -56,6 +58,7 @@ struct Reader {
     kernels: Arc<Kernels>,
     request: Request,
     stride: usize,
+    prune: bool,
 }
 
 struct Progress<'a> {
@@ -65,7 +68,11 @@ struct Progress<'a> {
 
 impl Reader {
     fn catalog(&self) -> Result<&Catalog> {
-        self.cache.index.get().ok_or(Error::InvalidSnapshot)
+        self.cache
+            .index
+            .get()
+            .map(AsRef::as_ref)
+            .ok_or(Error::InvalidSnapshot)
     }
 
     fn jobs(&self) -> Result<Option<Vec<Job>>> {
@@ -234,9 +241,29 @@ impl Reader {
             let end = start + entry.rows.get() as usize;
             let (group, tail) = rest.split_at(rest.partition_point(|&slot| positions[slot] < end));
             rest = tail;
+            let probe = if self.prune
+                && let Some(predicate) = &self.request.predicate
+            {
+                let probe = catalog.filters.probe(base, predicate);
+                if matches!(probe, Probe::Skip) {
+                    self.kernels
+                        .pruned
+                        .fetch_add(predicate.fields().len(), Ordering::Relaxed);
+                    continue;
+                }
+                probe
+            } else {
+                Probe::Read
+            };
             let mut offsets: Vec<_> = group.iter().map(|&slot| positions[slot] - start).collect();
             let mut cached = None;
             let mask = self.mask(base, &offsets, &mut cached, progress)?;
+            if matches!(probe, Probe::Bloom)
+                && mask.len() == entry.rows.get() as usize
+                && !mask.contains(&true)
+            {
+                self.kernels.false_positives.fetch_add(1, Ordering::Relaxed);
+            }
             let mut keep = mask.iter();
             offsets.retain(|_| keep.next() == Some(&true));
             if !offsets.is_empty() {
@@ -279,9 +306,11 @@ impl Execution {
         let workers = request.config.workers;
         let encoded = request.config.encoded;
         let stride = BATCH_ROWS.min((16_384 / file.schema().fields.len()).max(1));
+        let frames = file.frames(guard)?;
         let reader = Reader {
             cache: Arc::clone(&guard.cache),
-            frames: file.frames(guard)?,
+            prune: file.catalog(guard)?.filters.current(&frames),
+            frames,
             schema: file.schema().clone(),
             kernels: Arc::clone(&kernels),
             request,
@@ -312,8 +341,10 @@ impl Execution {
         let vector = self.kernels.vector.load(Ordering::Relaxed);
         let dict = self.kernels.dictionary.load(Ordering::Relaxed);
         let scalar = self.kernels.scalar.load(Ordering::Relaxed);
+        let pruned = self.kernels.pruned.load(Ordering::Relaxed);
+        let false_positives = self.kernels.false_positives.load(Ordering::Relaxed);
         format!(
-            "workers={} projection={} encoded={} vector_groups={vector} dictionary_groups={dict} scalar_groups={scalar} prefetch_limit={} peak_prefetch_bytes={} hits={}/{} useful_bytes={} wasted_bytes={} cancelled={}",
+            "workers={} projection={} encoded={} vector_groups={vector} dictionary_groups={dict} scalar_groups={scalar} prefetch_limit={} peak_prefetch_bytes={} hits={}/{} useful_bytes={} wasted_bytes={} cancelled={} predicate_pages_pruned={pruned} bloom_false_positives={false_positives}",
             metrics.workers,
             self.path,
             self.encoded,

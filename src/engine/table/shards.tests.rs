@@ -7,6 +7,9 @@ use crate::{
 };
 use std::fs;
 
+#[path = "shards/policy.tests.rs"]
+mod policies;
+
 fn schema() -> Record {
     let mut schema = trades::options().schema;
     let clock = &mut schema.fields[1];

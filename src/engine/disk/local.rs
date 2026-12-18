@@ -121,7 +121,16 @@ fn require_local(file: &fs::File) -> Result<()> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_DIRECTORY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn sync_directory(dir: &fs::File) -> Result<()> {
+    #[cfg(test)]
+    if FAIL_DIRECTORY_SYNC.get() {
+        return Err(io::Error::other("Injected directory sync failure").into());
+    }
     rustix::fs::fsync(dir).map_err(io::Error::from)?;
     Ok(())
 }
@@ -180,6 +189,16 @@ impl LocalFile {
             #[cfg(test)]
             fail_step: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    pub(super) fn index_identity(&self) -> Result<(u64, u64)> {
+        let metadata = self.file.metadata()?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
+    pub(super) fn change_stamp(&self) -> Result<(i64, i64, u64)> {
+        let metadata = self.file.metadata()?;
+        Ok((metadata.ctime(), metadata.ctime_nsec(), metadata.len()))
     }
 
     fn mutation_guard(&self) -> Result<std::sync::MutexGuard<'_, bool>> {

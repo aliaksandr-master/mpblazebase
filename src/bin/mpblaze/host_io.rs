@@ -85,6 +85,9 @@ fn operation(op: u32) -> Result<&'static str> {
         12 => Ok("finish"),
         13 => Ok("ids_above"),
         14 => Ok("multi_get"),
+        15 => Ok("stream"),
+        16 => Ok("resume"),
+        17 => Ok("cancel"),
         _ => Err(Error::Unsupported),
     }
 }

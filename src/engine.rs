@@ -36,7 +36,9 @@ mod transfer;
 mod vector;
 use data::pages::grouped;
 
-pub use buffered::{Buffered, ControlSocket, QueueMetrics, QueueOptions};
+pub use buffered::{
+    Buffered, ControlSocket, PipelineMetrics, QueueMetrics, QueueOptions, QueueTuning,
+};
 pub use coordinated::{
     Epoch, LocalAuthority, OwnerStats, RemoteSnapshot, RemoteTicket, RemoteWriter,
 };
@@ -44,6 +46,7 @@ pub use coverage::{MutationCoverage, MutationGroup};
 pub use data::{Cell, Row};
 pub use disk::{LocalFs, TableRoot};
 pub use host::TradeBridge;
+pub use index::IndexStats;
 pub use maintenance::{CompactionOptions, CompactionReport};
 pub use named::{
     AggregateReport, AggregateStats, ProjectedCatalog, RefreshReport, SavedReport, SavedView,
@@ -55,8 +58,9 @@ pub use scan::{Cursor, Guard, Rows};
 pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;
 pub use table::{
-    ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome, ShardLayout, ShardOhlcv,
-    ShardOutcome, ShardQuery, ShardReadStats, ShardRoute, ShardRows, ShardedTable,
+    ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome, ShardLayout, ShardLease,
+    ShardOhlcv, ShardOutcome, ShardPolicy, ShardQuery, ShardReadStats, ShardRoute, ShardRows,
+    ShardWriter, ShardedTable,
 };
 pub use transfer::TransferReport;
 pub use vector::PriceFilter;
@@ -87,6 +91,7 @@ pub struct Local;
 /// One file and one publication order, including for callers sharing the handle.
 pub struct Partition {
     rewrite: Mutex<()>,
+    index: Mutex<Option<index::Verified>>,
     header: Header,
     route: Option<table::Binding>,
     state: Mutex<State>,
@@ -275,6 +280,7 @@ impl Partition {
         let compactable = header.compactable();
         Self {
             rewrite: Mutex::new(()),
+            index: Mutex::default(),
             header,
             route: None,
             state: Mutex::new(State {

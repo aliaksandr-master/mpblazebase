@@ -193,15 +193,18 @@ impl Source<'_> {
                     return Err(Error::Corrupt);
                 };
                 let mut matches = true;
-                let slot = self.owner.slot_by(|field| {
-                    let Cell::U64(value) = row.cell(field)? else {
-                        return Err(Error::Corrupt);
-                    };
-                    if self.filters[field].is_some_and(|expected| value != expected) {
-                        matches = false;
-                    }
-                    Ok(value)
-                })?;
+                let slot = self
+                    .owner
+                    .slot_by(ns, |field| {
+                        let Cell::U64(value) = row.cell(field)? else {
+                            return Err(Error::Corrupt);
+                        };
+                        if self.filters[field].is_some_and(|expected| value != expected) {
+                            matches = false;
+                        }
+                        Ok(value)
+                    })
+                    .map_err(|_| Error::Corrupt)?;
                 if ns.div_euclid(DAY_NS) != self.day || slot != self.route.shard {
                     return Err(Error::Corrupt);
                 }
@@ -250,8 +253,8 @@ impl ShardedTable {
                 return Err(Error::ContractMismatch);
             }
         }
-        let slots = if query.equals.len() == self.indices.len() {
-            let slot = self.slot_by(|i| filters[i].ok_or(Error::ContractMismatch))?;
+        let slots = if !self.indices.is_empty() && query.equals.len() == self.indices.len() {
+            let slot = self.slot_by(0, |i| filters[i].ok_or(Error::ContractMismatch))?;
             slot..slot + 1
         } else {
             0..self.slots.len()

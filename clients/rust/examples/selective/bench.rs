@@ -2,14 +2,17 @@
 use super::{prices, trades};
 use mpblaze_base::{
     Error, Key, Result,
-    accelerators::{ColumnarWriter, FileFactory, IngestOrder, InsertOptions, MultiGet},
+    accelerators::{
+        Column, ColumnarWriter, FileFactory, IngestOrder, InsertOptions, MultiGet, Values,
+    },
     concurrency::Snapshots,
-    engine::{Cell, Guard, Local, Partition},
+    engine::{Cell, Guard, Inspector, Local, Partition},
+    maintenance::{Command, CommandControl, Mode},
     mutation::Range,
     query::{Query, Reader},
-    write::Batch,
+    write::{Batch, Writer},
 };
-use std::{hint::black_box, time::Instant};
+use std::{fs, hint::black_box, io::Write, path::Path, time::Instant};
 
 const FRAMES: u32 = 32;
 const ROWS: u32 = 512;
@@ -23,8 +26,12 @@ fn median_us<T>(mut op: impl FnMut() -> Result<T>) -> Result<f64> {
         black_box(op()?);
         *sample = start.elapsed().as_secs_f64() * 1e6;
     }
+    Ok(median(samples))
+}
+
+fn median(mut samples: [f64; SAMPLES]) -> f64 {
     samples.sort_unstable_by(f64::total_cmp);
-    Ok(samples[SAMPLES / 2])
+    samples[SAMPLES / 2]
 }
 
 fn key(file: &Partition, id: u32) -> Result<Key> {
@@ -116,5 +123,138 @@ pub(super) fn run() -> Result<()> {
     println!("frames={FRAMES} rows_per_frame={ROWS} median_samples={SAMPLES} warmup=1");
     let guard = file.snapshot()?;
     lookups(&file, &guard)?;
-    projections(&file, &guard)
+    projections(&file, &guard)?;
+    index_benchmark(dir.path())
+}
+
+// Permuted keys, clustered time and duplicate prices. Each physical group
+// has one venue. Every seventh group is cold for the dominant venue.
+fn clustered(file: &Partition) -> Result<()> {
+    for frame in 0..FRAMES {
+        let start = frame * ROWS;
+        let ids = (start..start + ROWS)
+            .map(|id| u64::from((id * 12_347) % (FRAMES * ROWS)))
+            .collect::<Vec<_>>();
+        let times = (start..start + ROWS).map(i64::from).collect::<Vec<_>>();
+        let ticks = times.iter().map(|t| t % 97).collect::<Vec<_>>();
+        let venues = vec![u8::from(frame % 7 != 0); ids.len()];
+        let mut batch = trades::columns(&ids, &ticks);
+        batch.columns.extend([
+            Column {
+                field: 3,
+                values: Values::U8(&venues),
+                validity: None,
+            },
+            Column {
+                field: 4,
+                values: Values::I64(&times),
+                validity: None,
+            },
+        ]);
+        file.insert_columns(Batch::durable(vec![batch]), &InsertOptions::default())?;
+    }
+    Ok(())
+}
+
+fn cold_queries(path: &Path, sidecar: &Path, query: &Query, reference: &[i64]) -> Result<()> {
+    let mut options = super::options();
+    options.storage.read_only = true;
+    let open = || Local.open_file(path, &options);
+    let open_us = median_us(open)?;
+    let inspector = Inspector::open(path)?;
+    let check_us = median_us(|| inspector.execute(Command::Check, Mode::ReadOnly, false))?;
+    let mut samples = [[0.0; SAMPLES]; 3];
+    for round in 0..=SAMPLES {
+        for load in [round % 3, (round + 1) % 3, (round + 2) % 3] {
+            let file = open()?;
+            let start = Instant::now();
+            let guard = if load == 1 {
+                let mut saved = fs::File::open(sidecar)?;
+                let (guard, stats) = file.indexed_snapshot(0, Some(&mut saved))?;
+                assert!(stats.hint_used);
+                guard
+            } else if load == 2 {
+                file.indexed_snapshot(1024 * 1024, None)?.0
+            } else {
+                file.indexed_snapshot(0, None)?.0
+            };
+            let (rows, _) = prices(&file, &guard, query)?;
+            let elapsed = start.elapsed().as_secs_f64() * 1e6;
+            assert_eq!(rows, reference);
+            if round > 0 {
+                samples[load][round - 1] = elapsed;
+            }
+        }
+    }
+    let [rebuild, saved, filtered] = samples.map(median);
+    println!(
+        "metadata_open_close_us={open_us:.2} check_us={check_us:.2} first_query_rebuild_us={rebuild:.2} first_query_with_hint_us={saved:.2} first_query_with_filters_us={filtered:.2}"
+    );
+    Ok(())
+}
+
+fn index_benchmark(dir: &Path) -> Result<()> {
+    let path = dir.join("clustered");
+    let sidecar = dir.join("clustered.idx");
+    let file = Local.create_file(&path, &super::options())?;
+    clustered(&file)?;
+    let query = Query {
+        projection: vec![2],
+        filter: Some(super::time_window(1600, 1616)),
+        ..Query::all(file.schema())
+    };
+    let baseline = file.snapshot()?;
+    let mut full = query.clone();
+    full.index = Some("full".into());
+    let reference = prices(&file, &baseline, &full)?.0;
+    assert_eq!(reference.len(), 16);
+    let fresh_us = median_us(|| prices(&file, &file.snapshot()?, &query))?;
+    let reuse_us = median_us(|| prices(&file, &file.indexed_snapshot(0, None)?.0, &query))?;
+    let (guard, stats) = file.indexed_snapshot(1024 * 1024, None)?;
+    let (rows, report) = prices(&file, &guard, &query)?;
+    assert_eq!(rows, reference);
+    let reuse_pruned_us =
+        median_us(|| prices(&file, &file.indexed_snapshot(1024 * 1024, None)?.0, &query))?;
+    let warm_us = median_us(|| prices(&file, &baseline, &query))?;
+    let pruned_us = median_us(|| prices(&file, &guard, &query))?;
+    println!(
+        "fresh_query_us={fresh_us:.2} reuse_query_us={reuse_us:.2} reuse_pruned_us={reuse_pruned_us:.2} warm_us={warm_us:.2} warm_pruned_us={pruned_us:.2} verified_bytes={} {report}",
+        stats.verified_bytes
+    );
+    let save_us = median_us(|| {
+        let bytes = file.index_hint(&guard)?;
+        let mut out = fs::File::create(&sidecar)?;
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        Ok(())
+    })?;
+    let data = fs::metadata(&path)?.len();
+    let extra = fs::metadata(&sidecar)?.len();
+    println!(
+        "hint_save_sync_us={save_us:.2} file_bytes={data} hint_bytes={extra} logical_size_with_hint_milli={}",
+        (data + extra) * 1000 / data
+    );
+    drop(guard);
+    drop(baseline);
+    drop(file);
+    cold_queries(&path, &sidecar, &query, &reference)?;
+    let file = Local.open_file(&path, &super::options())?;
+    let (old, _) = file.indexed_snapshot(0, None)?;
+    file.accept(Batch::durable(vec![vec![
+        Cell::U64(u64::MAX),
+        Cell::I64(1),
+        Cell::U8(1),
+        Cell::I64(1700),
+    ]]))?;
+    let start = Instant::now();
+    let (new, extended) = file.indexed_snapshot(0, None)?;
+    let extend_us = start.elapsed().as_secs_f64() * 1e6;
+    assert_eq!(extended.reused_rows, (ROWS * FRAMES) as usize);
+    assert_eq!(prices(&file, &old, &query)?.0, reference);
+    assert_eq!(prices(&file, &new, &query)?.0, reference);
+    println!(
+        "append_extend_once_us={extend_us:.2} reused_rows={} verified_bytes={}",
+        extended.reused_rows, extended.verified_bytes
+    );
+    Ok(())
 }

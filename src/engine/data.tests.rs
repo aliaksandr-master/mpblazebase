@@ -810,6 +810,46 @@ fn all_types_round_trip_across_bitmap_boundary() -> Result<()> {
     ];
     let mut group = vec![row; 9];
     group[1][1..].fill(Cell::Null);
+    let wide: Vec<_> = group.iter().cycle().take(259).cloned().collect();
+    let expected = encode(&s, &wide)?;
+    let mut pages = Vec::new();
+    let mut decoder = pages::Decoder::default();
+    for workers in [1, 2, 4, 8, 64] {
+        assert_eq!(
+            pages::prepare(&mut pages, &s, &wide, expected.len(), workers)?,
+            workers > 1
+        );
+        assert_eq!(pages, expected);
+        assert_eq!(decoder.rows(&s, &pages, MAX_BYTES)?, wide);
+    }
+    assert!(matches!(
+        pages::prepare(&mut pages, &s, &wide, usize::MAX, 2),
+        Err(Error::Backpressure)
+    ));
+    assert!(matches!(
+        pages::prepare(&mut pages, &s, &wide, expected.len() - 1, 2),
+        Err(Error::ContractMismatch)
+    ));
+    // Both the preparer's own lane and a spawned lane must reject malformed
+    // columns. Neither failure may poison the reusable output buffer.
+    let mut invalid = wide;
+    for column in [16, 0] {
+        let saved = std::mem::replace(&mut invalid[3][column], Cell::Utf8("wrong".into()));
+        for workers in [1, 2] {
+            assert!(matches!(
+                pages::prepare(&mut pages, &s, &invalid, expected.len(), workers),
+                Err(Error::ContractMismatch)
+            ));
+        }
+        invalid[3][column] = saved;
+    }
+    assert!(pages::prepare(&mut pages, &s, &invalid, expected.len(), 2)?);
+    assert_eq!(pages, expected);
+    assert!(matches!(
+        decoder.rows(&s, &pages[..pages.len() - 1], MAX_BYTES),
+        Err(Error::Corrupt)
+    ));
+    assert_eq!(decoder.rows(&s, &pages, MAX_BYTES)?, invalid);
     let buffer = Buffer::new(&s, &group)?;
     let mut batch = buffer.batch();
     assert!(batch.selection.is_none());

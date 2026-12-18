@@ -5,9 +5,10 @@ use crate::{
     accelerators::{BatchCursor, Column, ColumnarBatch, Values},
     engine::data::present,
 };
+use zerocopy::{Immutable, IntoBytes};
 
 const INSERT_LIMIT: usize = 200_000;
-const PAGE_ROWS: usize = 8192;
+pub(super) const PAGE_ROWS: usize = 8192;
 const _: () = assert!(PAGE_ROWS.is_multiple_of(8));
 
 fn payload_len(rows: usize, mutable: bool) -> usize {
@@ -32,6 +33,16 @@ fn array<T, const N: usize>(input: &mut &[u8], count: usize, decode: fn([u8; N])
 }
 
 impl Columns {
+    pub(super) fn page(capacity: usize, timestamps: bool) -> Self {
+        Self {
+            ids: Vec::with_capacity(capacity),
+            prices: Vec::with_capacity(capacity),
+            times: Vec::with_capacity(if timestamps { capacity } else { 0 }),
+            revisions: Vec::new(),
+            valid: Vec::with_capacity(capacity.div_ceil(8)),
+        }
+    }
+
     pub(super) fn decode(mut input: &[u8], mutable: bool) -> Result<Self> {
         let rows = u32::from_le_bytes(take(&mut input)?) as usize;
         if !(1..=INSERT_LIMIT).contains(&rows) || input.len() != payload_len(rows, mutable) {
@@ -93,11 +104,32 @@ impl Columns {
         }
     }
 
-    fn append(&mut self, batch: ColumnarBatch<'_>) -> Result<()> {
+    pub(super) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub(super) fn encode_stream(&self, out: &mut Vec<u8>) {
+        encode(out, &self.ids, u64::to_le_bytes);
+        encode(out, &self.prices, i128::to_le_bytes);
+        encode(out, &self.times, i64::to_le_bytes);
+        out.extend_from_slice(&self.valid);
+    }
+
+    pub(super) fn append(&mut self, batch: ColumnarBatch<'_>) -> Result<()> {
         for column in batch.columns {
             match (column.field, column.values) {
                 (1, Values::U64(ids)) => self.ids.extend_from_slice(ids),
                 (2, Values::I128(prices)) => {
+                    if self.prices.len().is_multiple_of(8)
+                        && prices.len().is_multiple_of(8)
+                        && column
+                            .validity
+                            .is_none_or(|bits| bits.iter().all(|&b| b == 255))
+                    {
+                        self.valid.resize(self.valid.len() + prices.len() / 8, 255);
+                        self.prices.extend_from_slice(prices);
+                        continue;
+                    }
                     for (i, &price) in prices.iter().enumerate() {
                         let index = self.prices.len();
                         if index.is_multiple_of(8) {
@@ -169,7 +201,15 @@ impl PageCursor {
     }
 }
 
-fn encode<T: Copy, const N: usize>(out: &mut Vec<u8>, values: &[T], bytes: fn(T) -> [u8; N]) {
+fn encode<T: Copy + Immutable + IntoBytes, const N: usize>(
+    out: &mut Vec<u8>,
+    values: &[T],
+    bytes: fn(T) -> [u8; N],
+) {
+    if cfg!(target_endian = "little") {
+        out.extend_from_slice(values.as_bytes());
+        return;
+    }
     for &value in values {
         out.extend_from_slice(&bytes(value));
     }

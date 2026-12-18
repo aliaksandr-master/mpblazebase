@@ -596,6 +596,7 @@ fn late_completion_seen_after_timeout_is_still_late() -> Result<()> {
         state: Mutex::default(),
         changed: Condvar::new(),
         options: slow(),
+        tuning: None,
     };
     thread::scope(|scope| -> Result<()> {
         let waiter = scope.spawn(|| shared.stop(Some(Duration::from_millis(50))));

@@ -22,6 +22,7 @@ endif
 export APPLY
 export MUTANT_FILE ?=
 export FILTER ?=
+export SCALE_ROWS ?= 1000000
 export VERSION ?=
 ifneq ($(filter publish bump,$(MAKECMDGOALS)),)
 ifneq ($(origin VERSION),command line)
@@ -177,6 +178,10 @@ example-shards: ## Create four independent daily shard roots under a new ROOT
 
 example-shard-queries: ## Query daily shards and compare OHLCV with the ordered reference
 	cargo run $(LOCKED) --example shard_queries -- smoke
+
+.PHONY: bench-scale
+bench-scale: ## Validate durable shards and OHLCV at SCALE_ROWS=1000000, 10000000 or 100000000
+	cargo run $(LOCKED) --profile dist --example shard_queries -- scale "$$SCALE_ROWS"
 
 bench-shard-queries: ## Measure route pruning, ordered merge and aggregate states
 	cargo run $(LOCKED) --profile dist --example shard_queries -- bench

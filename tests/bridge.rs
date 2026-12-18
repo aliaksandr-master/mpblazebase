@@ -187,7 +187,7 @@ fn bridge_requires_text_mode_and_profile_but_accepts_native_paths() -> io::Resul
         assert!(!file.exists());
     }
     let hello = format!(
-        "{}\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,multi_get,insert,sync,barrier\ngt,count,sum",
+        "{}\n1\nappend\nhello,scan,get,total,above,next,finish,ids_above,multi_get,stream,resume,cancel,insert,sync,barrier\ngt,count,sum",
         env!("CARGO_PKG_VERSION")
     );
     exchange(

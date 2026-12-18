@@ -4,8 +4,8 @@ mod settings;
 mod shards;
 pub use evolution::{DayMigration, EvolvingDay};
 pub use shards::{
-    ShardLayout, ShardOhlcv, ShardOutcome, ShardQuery, ShardReadStats, ShardRoute, ShardRows,
-    ShardedTable,
+    ShardLayout, ShardLease, ShardOhlcv, ShardOutcome, ShardPolicy, ShardQuery, ShardReadStats,
+    ShardRoute, ShardRows, ShardWriter, ShardedTable,
 };
 
 use std::{

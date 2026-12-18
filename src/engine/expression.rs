@@ -9,7 +9,7 @@ use crate::{
     schema::{Field, Record},
     views::Expr,
 };
-use std::cmp::Ordering;
+use std::{cmp::Ordering, sync::OnceLock};
 
 #[cfg(test)]
 #[path = "expression.tests.rs"]
@@ -59,7 +59,7 @@ fn variable<'a>(input: &mut &'a [u8], encoding: Encoding) -> Result<&'a [u8]> {
 
 macro_rules! scalars {
     ($($variant:ident $ty:ident $tag:literal,)+) => {
-        fn hash_literal(hash: &mut blake3::Hasher, cell: &Cell) {
+        pub(super) fn hash_literal(hash: &mut blake3::Hasher, cell: &Cell) {
             let mut add = |tag: u8, bytes: &[u8]| {
                 hash.update(&[tag]).update(&bytes.len().to_le_bytes()).update(bytes);
             };
@@ -187,10 +187,11 @@ struct Comparison {
     slot: usize,
     test: Operator,
     literal: Cell,
+    bloom: OnceLock<[u16; 3]>,
 }
 
 #[derive(Clone, Copy)]
-enum Operator {
+pub(super) enum Operator {
     Eq,
     Ne,
     Gt,
@@ -310,6 +311,7 @@ impl Predicate {
                 slot,
                 test,
                 literal,
+                bloom: OnceLock::new(),
             });
             Ok(())
         })?;
@@ -321,6 +323,19 @@ impl Predicate {
 
     pub(super) fn fields(&self) -> &[usize] {
         &self.fields
+    }
+
+    pub(super) fn terms(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (usize, Operator, &Cell, &OnceLock<[u16; 3]>)> {
+        self.comparisons.iter().map(|term| {
+            (
+                self.fields[term.slot],
+                term.test,
+                &term.literal,
+                &term.bloom,
+            )
+        })
     }
 
     pub(super) fn fast_filter(&self) -> Option<FastFilter> {

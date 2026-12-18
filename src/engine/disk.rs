@@ -166,6 +166,8 @@ impl Root {
 }
 
 pub(super) struct Disk<F = LocalFile> {
+    #[cfg(test)]
+    pub(super) before_data_sync: Option<Box<dyn FnOnce() -> Result<()> + Send + Sync>>,
     file: Arc<F>,
     header: Vec<u8>,
     initial: Prefix,
@@ -226,6 +228,8 @@ impl<F: Backend> Disk<F> {
         Self::persist(&file)?;
         Ok(Self {
             file: Arc::new(file),
+            #[cfg(test)]
+            before_data_sync: None,
             header: header.to_vec(),
             initial,
             root,
@@ -280,6 +284,8 @@ impl<F: Backend> Disk<F> {
         };
         let (root, layout, slots) = Root::newest(file.as_ref(), initial, size, &header)?;
         let disk = Self {
+            #[cfg(test)]
+            before_data_sync: None,
             file,
             header,
             initial,
@@ -374,13 +380,18 @@ impl<F: Backend> Disk<F> {
         self.require_open()?;
         let next = self.root.next(payload, rows)?;
         let layout = self.layout.append(self.initial, next)?;
-        Self::write_frame(
+        Self::stage_frame(
             &self.file,
             self.prefix().end,
             payload,
             next.prefix,
             payload.len(),
         )?;
+        #[cfg(test)]
+        if let Some(hook) = self.before_data_sync.take() {
+            hook()?;
+        }
+        self.file.sync_all()?;
         self.commit(next, layout)
     }
 

@@ -57,7 +57,7 @@ pub(super) struct SnapshotCache {
     pin: Pin,
     pub(super) epoch: u64,
     pub(super) ordered: AtomicBool,
-    pub(super) index: OnceLock<super::index::Catalog>,
+    pub(super) index: OnceLock<Arc<super::index::Catalog>>,
     pub(super) building: Mutex<()>,
     pub(super) conditions: Mutex<super::conditions::Cache>,
     pub(super) projection: Mutex<Option<super::projection::Verified>>,
@@ -91,8 +91,14 @@ impl Snapshot for Guard<'_> {
 impl Snapshots for Partition {
     type Guard<'a> = Guard<'a>;
     fn snapshot(&self) -> Result<Guard<'_>> {
+        self.pin_snapshot(true)
+    }
+}
+
+impl Partition {
+    pub(super) fn pin_snapshot(&self, share_sealed: bool) -> Result<Guard<'_>> {
         let mut state = self.state()?;
-        let cache = if let Some(cache) = &state.sealed_index {
+        let cache = if share_sealed && let Some(cache) = &state.sealed_index {
             Arc::clone(cache)
         } else {
             let cache = Arc::new(SnapshotCache {
@@ -108,7 +114,7 @@ impl Snapshots for Partition {
             });
             // Finalization is irreversible. Only this file's immutable
             // generation can share its verified directory across guards.
-            if state.disk.phase() == super::disk::Phase::Sealed {
+            if share_sealed && state.disk.phase() == super::disk::Phase::Sealed {
                 state.sealed_index = Some(Arc::clone(&cache));
             }
             cache

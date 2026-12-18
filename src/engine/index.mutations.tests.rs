@@ -188,3 +188,29 @@ fn reversed_interval_is_corrupt_even_without_candidates() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn mutable_snapshots_rebuild_after_deletes_and_replacements() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = Local.create_file(&dir.path().join("day"), &mutable())?;
+    file.accept(Batch::durable(vec![row(10, 110, 1), row(11, 120, 1)]))?;
+    let (old, _) = file.indexed_snapshot(8192, None)?;
+    assert!(matches!(file.index_hint(&old), Err(Error::Unsupported)));
+    append(
+        &file,
+        &[row(10, 0, 2), row(11, 70, 2)],
+        &[Mark::Delete, Mark::Put],
+    )?;
+    let (new, stats) = file.indexed_snapshot(8192, Some(&mut &b"bad"[..]))?;
+    assert_eq!(stats.reused_rows, 0);
+    assert!(!stats.hint_used);
+    let query = Query {
+        filter: Some(price_over_100()),
+        ..Query::all(file.schema())
+    };
+    check_reads(&file, &new, &query, &[])?;
+    check_reads(&file, &old, &query, &[row(10, 110, 1), row(11, 120, 1)])?;
+    let (again, stats) = file.indexed_snapshot(8192, None)?;
+    assert_eq!(stats.reused_rows, 4);
+    check_reads(&file, &again, &Query::all(file.schema()), &[row(11, 70, 2)])
+}

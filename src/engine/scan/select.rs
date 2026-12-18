@@ -170,13 +170,7 @@ impl Plan {
             positions.clear();
             return Ok((selection.then(Vec::new), "off", 0));
         }
-        let mut load = |rows: &[usize]| -> Result<Vec<bool>> {
-            Ok(reader
-                .project(rows, predicate.fields())?
-                .iter()
-                .map(|input| predicate.matches(input))
-                .collect())
-        };
+        let mut load = |rows: &[usize]| reader.matches(rows, predicate);
         let (mut keep, cache) = if let Some(bytes) = used.budget {
             conditions::evaluate(guard, predicate, positions, bytes, || load(positions))?
         } else {

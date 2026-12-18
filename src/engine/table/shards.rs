@@ -3,14 +3,18 @@ use super::{Active, DailyTable, Submission, admitted, day_of, id_for};
 use crate::{
     Error, PartitionId, Result, Ticket,
     config::Settings,
-    engine::{Cell, Local, Row, data},
+    engine::{Cell, Local, Row, TableRoot, data},
     query::TableFactory,
     schema::{FieldId, Record},
     write::Batch,
 };
 use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf, sync::Arc, thread};
 
+mod owner;
+mod policy;
 mod read;
+pub use owner::{ShardLease, ShardWriter};
+pub use policy::ShardPolicy;
 pub use read::{ShardOhlcv, ShardQuery, ShardReadStats, ShardRows};
 
 #[cfg(test)]
@@ -18,10 +22,11 @@ pub use read::{ShardOhlcv, ShardQuery, ShardReadStats, ShardRows};
 mod tests;
 
 /// Immutable ordered roots and the key columns used to select one of them.
-/// Provision each returned setting with [`TableFactory::create`] once.
+/// Call [`Self::provision`] on dedicated roots before the first open.
 pub struct ShardLayout {
     settings: Vec<Settings>,
     indices: Vec<usize>,
+    policy: Option<ShardPolicy>,
 }
 
 impl ShardLayout {
@@ -38,15 +43,52 @@ impl ShardLayout {
         timestamp: FieldId,
         fields: &[FieldId],
     ) -> Result<Self> {
+        Self::build(roots, table_id, schema, timestamp, fields, None)
+    }
+
+    /// Build a v2 layout. Call [`Self::provision`] on fresh roots.
+    /// Use [`Self::claim`] for writes and [`Self::open`] for queries.
+    ///
+    /// # Errors
+    /// Rejects inconsistent policies, ambiguous mappings and invalid schemas.
+    pub fn with_policy(
+        roots: &[PathBuf],
+        table_id: [u8; 16],
+        schema: &Record,
+        timestamp: FieldId,
+        fields: &[FieldId],
+        policy: ShardPolicy,
+    ) -> Result<Self> {
+        Self::build(roots, table_id, schema, timestamp, fields, Some(policy))
+    }
+
+    fn build(
+        roots: &[PathBuf],
+        table_id: [u8; 16],
+        schema: &Record,
+        timestamp: FieldId,
+        fields: &[FieldId],
+        policy: Option<ShardPolicy>,
+    ) -> Result<Self> {
         if !(1..=64).contains(&roots.len())
-            || fields.is_empty()
+            || (fields.is_empty() && policy.is_none())
             || fields.len() > schema.fields.len()
         {
             return Err(Error::InvalidSchema);
         }
         let mut identity = blake3::Hasher::new();
+        let descriptor = policy
+            .as_ref()
+            .map(|p| p.descriptor(fields, roots.len()))
+            .transpose()?;
+        if let Some(text) = &descriptor {
+            identity
+                .update(b"MPB2/shards/v2")
+                .update(blake3::hash(text.as_bytes()).as_bytes());
+        } else {
+            identity.update(b"MPB2/shards/v1");
+        }
         identity
-            .update(b"MPB2/shards/v1")
             .update(&table_id)
             .update(&timestamp.to_le_bytes())
             .update(
@@ -77,9 +119,25 @@ impl ShardLayout {
             let digest = identity.clone().update(&slot.to_le_bytes()).finalize();
             let mut id = [0; 16];
             id.copy_from_slice(&digest.as_bytes()[..16]);
-            settings.push(Settings::daily(root, id, schema.clone(), timestamp)?);
+            let mut config = Settings::daily(root, id, schema.clone(), timestamp)?;
+            if let Some(text) = &descriptor {
+                // Mandatory: a legacy daily writer must not bypass placement.
+                config.toml.push_str("\n[shards]\npolicy = \"");
+                config.toml.push_str(text);
+                config.toml.push_str("\"\nslot = ");
+                config.toml.push_str(&slot.to_string());
+                config.toml.push('\n');
+                if config.toml.len() > crate::config::MAX_CONFIG_BYTES {
+                    return Err(Error::Unsupported);
+                }
+            }
+            settings.push(config);
         }
-        Ok(Self { settings, indices })
+        Ok(Self {
+            settings,
+            indices,
+            policy,
+        })
     }
 
     /// The position of a setting is the permanent shard number.
@@ -88,20 +146,71 @@ impl ShardLayout {
         &self.settings
     }
 
+    /// Create missing configurations in existing dedicated directories.
+    /// Each publication is independent. A retry accepts identical files.
+    ///
+    /// # Errors
+    /// Never replaces a different layout. An I/O error can leave earlier
+    /// slots configured. Fix the cause and resume with the same layout.
+    pub fn provision(&self) -> Result<()> {
+        for config in &self.settings {
+            let root = TableRoot::open(&config.root)?;
+            match root.read_config() {
+                Ok(text) if text == config.toml => root.confirm_publication()?,
+                Ok(_) => return Err(Error::ContractMismatch),
+                Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    root.write_config(None, &config.toml)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     /// Verify and pin every provisioned root without scanning data files.
     ///
     /// # Errors
     /// Rejects inaccessible roots and any mismatched settings or slot order.
     pub fn open(&self) -> Result<ShardedTable> {
+        self.open_with_lock(false)
+    }
+
+    fn open_with_lock(&self, exclusive: bool) -> Result<ShardedTable> {
+        use std::fs::TryLockError;
         let mut slots = Vec::with_capacity(self.settings.len());
         for config in &self.settings {
-            let table = Local.open(config)?;
+            let table = if self.policy.is_some() {
+                let root = TableRoot::open(&config.root)?;
+                if exclusive {
+                    root.directory().try_lock().map_err(|e| match e {
+                        TryLockError::WouldBlock => Error::Conflict,
+                        TryLockError::Error(e) => Error::Io(e),
+                    })?;
+                }
+                if root.read_config()? != config.toml {
+                    return Err(Error::ContractMismatch);
+                }
+                if exclusive {
+                    root.confirm_publication()?;
+                }
+                // Only parse the daily portion of the locally generated,
+                // byte-matched descriptor. The shard rule is checked above.
+                let (daily, _) = config
+                    .toml
+                    .rsplit_once("\n[shards]\n")
+                    .ok_or(Error::InvalidSchema)?;
+                let (_, def) = Settings::from_toml(config.root.clone(), daily.to_owned())?;
+                DailyTable::new(root, config.clone(), def)
+            } else {
+                Local.open(config)?
+            };
             let active = table.current()?;
             slots.push((table, active));
         }
         Ok(ShardedTable {
             slots,
             indices: self.indices.clone(),
+            policy: self.policy.clone(),
         })
     }
 }
@@ -120,30 +229,35 @@ pub struct ShardOutcome {
     pub result: Result<Ticket>,
 }
 
-/// Use this handle as the sole writer for all dedicated roots.
-/// Direct writes to a daily root bypass hash placement.
+/// Shared query entry point. V1 accepts strict submissions directly.
+/// V2 requires an exclusive [`ShardWriter`].
 pub struct ShardedTable {
     slots: Vec<(DailyTable, Arc<Active>)>,
     indices: Vec<usize>,
+    policy: Option<ShardPolicy>,
 }
 
 impl ShardedTable {
     fn slot(&self, row: &Row) -> Result<usize> {
-        self.slot_by(|index| match row.get(index) {
+        let Some(Cell::I64(ns)) = row.get(self.slots[0].1.definition.index) else {
+            return Err(Error::ContractMismatch);
+        };
+        self.slot_by(*ns, |index| match row.get(index) {
             Some(Cell::U64(value)) => Ok(*value),
             _ => Err(Error::ContractMismatch),
         })
     }
 
-    fn slot_by(&self, mut value: impl FnMut(usize) -> Result<u64>) -> Result<usize> {
-        let mut hash = blake3::Hasher::new();
-        for &index in &self.indices {
-            hash.update(&value(index)?.to_le_bytes());
+    fn slot_by(&self, ns: i64, value: impl FnMut(usize) -> Result<u64>) -> Result<usize> {
+        match &self.policy {
+            None => policy::hash_slot(
+                blake3::Hasher::new(),
+                &self.indices,
+                value,
+                self.slots.len(),
+            ),
+            Some(policy) => policy.select(&self.indices, ns, value, self.slots.len()),
         }
-        let mut bytes = [0; 8];
-        bytes.copy_from_slice(&hash.finalize().as_bytes()[..8]);
-        usize::try_from(u64::from_le_bytes(bytes) % self.slots.len() as u64)
-            .map_err(|_| Error::InvalidSchema)
     }
 
     /// Resolve only the placement fields of a row without opening any file.
@@ -168,10 +282,23 @@ impl ShardedTable {
     /// # Errors
     /// Invalid batches, identity mismatches and budget excess fail before writes.
     /// Individual file failures are returned in [`ShardOutcome`].
+    /// V2 layouts return [`Error::StaleOwner`]. Use [`ShardWriter::append`].
     pub fn append(
         &mut self,
         batch: Batch<Row>,
         workers: NonZeroUsize,
+    ) -> Result<Vec<ShardOutcome>> {
+        if self.policy.is_some() {
+            return Err(Error::StaleOwner);
+        }
+        self.submit_groups(batch, workers, None)
+    }
+
+    fn submit_groups(
+        &self,
+        batch: Batch<Row>,
+        workers: NonZeroUsize,
+        owners: Option<&[usize]>,
     ) -> Result<Vec<ShardOutcome>> {
         admitted(&batch)?;
         let def = &self.slots[0].1.definition;
@@ -186,7 +313,7 @@ impl ShardedTable {
                 .push(row);
         }
         let mut outcomes = Vec::with_capacity(groups.len());
-        let mut work = BTreeMap::<usize, Vec<Submission>>::new();
+        let mut work = BTreeMap::<usize, Vec<(usize, Submission)>>::new();
         let mut remaining = data::MAX_BYTES;
         for ((shard, day), rows) in groups {
             let (table, active) = &self.slots[shard];
@@ -194,7 +321,8 @@ impl ShardedTable {
             match job {
                 Ok(job) => {
                     remaining = remaining.checked_sub(job.size).ok_or(Error::Backpressure)?;
-                    work.entry(shard).or_default().push(job);
+                    let lane = owners.map_or(shard, |map| map[shard]);
+                    work.entry(lane).or_default().push((shard, job));
                 }
                 Err(error) => outcomes.push(ShardOutcome {
                     route: ShardRoute { partition, shard },
@@ -203,9 +331,9 @@ impl ShardedTable {
             }
         }
         let tasks: Vec<_> = work.into_iter().collect();
-        dispatch(&tasks, workers, &mut outcomes, |(shard, jobs), output| {
-            let (table, active) = &self.slots[*shard];
-            for job in jobs {
+        dispatch(&tasks, workers, &mut outcomes, |(_, jobs), output| {
+            for (shard, job) in jobs {
+                let (table, active) = &self.slots[*shard];
                 output.push(ShardOutcome {
                     route: ShardRoute {
                         partition: job.partition,

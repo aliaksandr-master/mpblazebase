@@ -25,6 +25,14 @@ pub(super) fn create(path: &Path, opts: &FileOptions) -> Result<Partition> {
 }
 
 pub(super) fn open(path: &Path, opts: &FileOptions) -> Result<(Partition, Vec<Receipt>)> {
+    open_tuned(path, opts, 0)
+}
+
+pub(super) fn open_tuned(
+    path: &Path,
+    opts: &FileOptions,
+    reuse: usize,
+) -> Result<(Partition, Vec<Receipt>)> {
     let expected = Header::buffered(opts)?;
     let disk = Disk::open(path, false)?;
     let header = Header::decode(disk.header(), false)?;
@@ -35,7 +43,7 @@ pub(super) fn open(path: &Path, opts: &FileOptions) -> Result<(Partition, Vec<Re
         return Err(Error::ContractMismatch);
     }
     let mut receipts = Vec::new();
-    let (usage, maximum) = recover(&disk, &header, |receipt| receipts.push(receipt))?;
+    let (usage, maximum) = recover(&disk, &header, reuse, |receipt| receipts.push(receipt))?;
     disk.confirm_recovery()?;
     let file = Partition::new(header, disk, usage, false);
     file.state()?.maximum = maximum;
@@ -66,15 +74,37 @@ pub(super) fn publish(
     submissions: Vec<Submission>,
     config: QueueOptions,
 ) -> Result<Vec<Receipt>> {
-    let schema = file.schema();
-    let mut rows = Vec::new();
+    prepare(file.schema(), submissions, config, 1, Vec::new())?.publish(file, config, drop)
+}
+
+pub(super) struct Prepared {
+    pages: Vec<u8>,
+    receipts: Vec<Receipt>,
+    lengths: Vec<usize>,
+    indices: Vec<usize>,
+    admitted_at: u64,
+    pub(super) parallel: bool,
+    pub(super) reused: bool,
+}
+
+pub(super) fn prepare(
+    schema: &Record,
+    submissions: Vec<Submission>,
+    config: QueueOptions,
+    workers: usize,
+    mut pages: Vec<u8>,
+) -> Result<Prepared> {
+    let mut rows = Vec::with_capacity(submissions.iter().map(|s| s.rows.len()).sum());
     let mut receipts = Vec::with_capacity(submissions.len());
     let mut lengths = Vec::with_capacity(submissions.len());
+    // For a single unchanged request its content hash is the page hash.
+    let direct = submissions.len() == 1 && !config.reorder && submissions[0].hash.is_none();
     let mut admitted_at = 0;
     for submission in submissions {
         admitted_at = admitted_at.max(submission.admitted_at);
         let hash = match submission.hash {
             Some(hash) => hash,
+            None if direct => [0; 32],
             None => hash(schema, &submission.rows)?,
         };
         lengths.push(submission.rows.len());
@@ -88,7 +118,7 @@ pub(super) fn publish(
         rows.extend(submission.rows);
     }
     let size = data::encoded_size(schema, &rows)?;
-    let bytes = frame_size(size, rows.len(), receipts.len())?;
+    frame_size(size, rows.len(), receipts.len())?;
     let mut indices: Vec<_> = (0..rows.len()).collect();
     if config.reorder {
         let keys = data::sort_indices(schema);
@@ -98,21 +128,49 @@ pub(super) fn publish(
             .map(|&i| std::mem::take(&mut rows[i]))
             .collect();
     }
-    let commit = file.publish(rows.len(), bytes, || {
-        let pages = data::encode_rows(schema, &rows, size)?;
-        wire::encode(
-            &mut receipts,
-            &lengths,
-            &indices,
-            &pages,
-            config,
-            admitted_at,
-        )
-    })?;
-    for receipt in &mut receipts {
-        receipt.commit = commit;
+    let reused = pages.capacity() >= size;
+    let parallel = data::pages::prepare(&mut pages, schema, &rows, size, workers)?;
+    if direct {
+        receipts[0].hash = blake3::hash(&pages).into();
     }
-    Ok(receipts)
+    Ok(Prepared {
+        pages,
+        receipts,
+        lengths,
+        indices,
+        admitted_at,
+        parallel,
+        reused,
+    })
+}
+
+impl Prepared {
+    pub(super) fn publish(
+        mut self,
+        file: &Partition,
+        config: QueueOptions,
+        recycle: impl FnOnce(Vec<u8>),
+    ) -> Result<Vec<Receipt>> {
+        let rows = self.indices.len();
+        let bytes = frame_size(self.pages.len(), rows, self.receipts.len())?;
+        let commit = file.publish(rows, bytes, || {
+            // Stamp retry expiry only once the previous publication succeeded.
+            let payload = wire::encode(
+                &mut self.receipts,
+                &self.lengths,
+                &self.indices,
+                &self.pages,
+                config,
+                self.admitted_at,
+            )?;
+            recycle(self.pages);
+            Ok(payload)
+        })?;
+        for receipt in &mut self.receipts {
+            receipt.commit = commit;
+        }
+        Ok(self.receipts)
+    }
 }
 
 // Scanners borrow the inner pages from the already chain-checked frame.
@@ -137,12 +195,13 @@ pub(super) fn indexed_pages<'a>(
 }
 
 pub(super) fn check(disk: &Disk<impl disk::Backend>, header: &Header) -> Result<Usage> {
-    recover(disk, header, |_| {}).map(|(usage, _)| usage)
+    recover(disk, header, 0, |_| {}).map(|(usage, _)| usage)
 }
 
 fn recover(
     disk: &Disk<impl disk::Backend>,
     header: &Header,
+    reuse: usize,
     mut emit: impl FnMut(Receipt),
 ) -> Result<(Usage, Option<Row>)> {
     let mut tickets = HashSet::new();
@@ -151,9 +210,10 @@ fn recover(
     let schema = &header.schema;
     let keys = data::sort_indices(schema);
     let mut maximum: Option<Row> = None;
+    let mut decoder = data::pages::Decoder::default();
     let usage = checked_prefix(disk, header, |payload| {
         let frame = wire::Group::read(schema, payload)?;
-        let rows = data::decode(schema, frame.pages)?;
+        let rows = decoder.rows(schema, frame.pages, reuse)?;
         commit += 1;
         if !keys.is_empty()
             && let Some(row) = rows.iter().max_by(|a, b| compare(&keys, a, b))

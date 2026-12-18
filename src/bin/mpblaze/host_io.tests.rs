@@ -69,7 +69,7 @@ impl Write for ShortWrites {
 fn fragmented_session_flushes_each_response_and_recovers_after_errors() -> Result<()> {
     let mut input = handshake();
     let mut expected = [response(0, b"caps"), response(0, &[])].concat();
-    for op in [0, 1, 10, 15, u32::MAX] {
+    for op in [0, 1, 10, 18, u32::MAX] {
         input.extend(request(op, &[]));
         expected.extend(response(3, &[]));
     }
@@ -88,6 +88,9 @@ fn fragmented_session_flushes_each_response_and_recovers_after_errors() -> Resul
         (12, "finish"),
         (13, "ids_above"),
         (14, "multi_get"),
+        (15, "stream"),
+        (16, "resume"),
+        (17, "cancel"),
     ] {
         input.extend(request(op, b"\0\xff"));
         expected.extend(response(0, &[name.as_bytes(), b"\0\xff"].concat()));
@@ -99,7 +102,7 @@ fn fragmented_session_flushes_each_response_and_recovers_after_errors() -> Resul
     let mut output = ShortWrites::default();
     serve(source, &mut output, b"caps".to_vec(), || Ok(Echo))?;
     assert_eq!(output.bytes, expected);
-    assert_eq!(output.flushes, 20);
+    assert_eq!(output.flushes, 23);
     Ok(())
 }
 

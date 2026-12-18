@@ -7,12 +7,14 @@ use mpblaze_base::{
 };
 use std::{fs, num::NonZeroUsize, path::Path, time::Instant};
 
+#[path = "shard_queries/scale.rs"]
+mod scale;
 pub mod trades;
 
 const FOUR: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const PAIRS: usize = 9;
 
-fn provision(root: &Path) -> Result<ShardedTable> {
+fn schema() -> mpblaze_base::schema::Record {
     let mut schema = trades::options().schema;
     schema.fields[0].name = "symbol_id".into();
     let mut venue = schema.fields[0].clone();
@@ -32,6 +34,11 @@ fn provision(root: &Path) -> Result<ShardedTable> {
     time.data_type.parameters = vec!["ns".into()];
     schema.fields.extend([venue, price, volume]);
     schema.key_fields = vec![1, 2, 3];
+    schema
+}
+
+fn provision(root: &Path) -> Result<ShardedTable> {
+    let schema = schema();
     let paths = [0, 1, 2].map(|i| root.join(i.to_string()));
     let layout = ShardLayout::new(&paths, [42; 16], &schema, 2, &[3, 1])?;
     for config in layout.settings() {
@@ -194,6 +201,9 @@ fn main() -> Result<()> {
         args.next(),
     ) {
         (Some("bench"), None) => true,
+        (Some("scale"), Some(rows)) if args.next().is_none() => {
+            return scale::run(rows.to_str().ok_or(Error::Unsupported)?);
+        }
         (Some("smoke"), None) => false,
         _ => return Err(Error::Unsupported),
     };

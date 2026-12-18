@@ -32,6 +32,9 @@ fn keys(ids: &[u64]) -> Vec<u8> {
 #[path = "host/multi_get.tests.rs"]
 mod multi_get;
 
+#[path = "host/stream.tests.rs"]
+mod stream;
+
 #[test]
 fn append_only_reads_keep_exact_values_and_duplicates() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -217,8 +220,9 @@ fn handshake_and_profile_checks_precede_any_writes() -> Result<()> {
                 (false, true) => ",insert,sync,barrier,patch",
                 (false, false) => ",insert,sync,barrier",
             };
+            let optional = if mutable { "" } else { ",stream,resume,cancel" };
             assert_eq!(TradeBridge::hello(mutable, read_only),
-                format!("{}\n1\n{profile}\nhello,scan,get,total,above,next,finish,ids_above,multi_get{writes}\ngt,count,sum",
+                format!("{}\n1\n{profile}\nhello,scan,get,total,above,next,finish,ids_above,multi_get{optional}{writes}\ngt,count,sum",
                     env!("CARGO_PKG_VERSION")).as_bytes());
         }
     }
