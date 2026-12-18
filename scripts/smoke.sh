@@ -8,6 +8,17 @@ target=$(cargo metadata "${flags[@]}" --no-deps --format-version 1 | jq -er .tar
 mkdir -p "$target"
 scratch=$(mktemp -d "$target/guide.XXXXXXXX")
 cleanup() {
+    local slot dir child
+    if [[ -d "$scratch/shards" ]]; then
+        for slot in 0 1 2 3; do
+            dir="$scratch/shards/$slot"
+            rm -f -- "$dir/mpblaze.toml" "$dir/1970/01/01.mpart"
+            for child in "$dir/1970/01" "$dir/1970" "$dir"; do
+                if [[ -d "$child" ]]; then rmdir "$child"; fi
+            done
+        done
+        rmdir "$scratch/shards"
+    fi
     rm -f -- "$scratch"/{first,guide,build.json,dist.json,first-trades.mpart,ordered.mpart,debug.mpart,dist.mpart,grouped.mpart,grouped-guide.mpart,queued.mpart,revisions.mpart,mutations.mpart,compact.mpart,sealed.mpart,paths.mpart,parallel.mpart,views.mpart,views.toml,agg.mpart,agg.toml,saved.mpart,saved.toml,append.mpart,mutable.mpart}
     rmdir "$scratch"
 }
@@ -98,6 +109,10 @@ cargo run "${flags[@]}" --bin mpblaze -- check "$scratch/compact.mpart"
 cargo run "${flags[@]}" --example selective
 cargo run "${flags[@]}" --example compression -- create "$scratch/grouped.mpart"
 cargo run "${flags[@]}" --example daily -- smoke
+cargo run "${flags[@]}" --example shards -- create "$scratch/shards"
+for shard in "$scratch"/shards/*/1970/01/01.mpart; do
+    cargo run "${flags[@]}" --bin mpblaze -- check "$shard"
+done
 
 cd "$scratch"
 ./first

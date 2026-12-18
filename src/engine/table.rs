@@ -1,7 +1,9 @@
 //! Daily UTC routing. The schema and routing key are immutable across reloads.
 mod evolution;
 mod settings;
+mod shards;
 pub use evolution::{DayMigration, EvolvingDay};
+pub use shards::{ShardLayout, ShardOutcome, ShardRoute, ShardedTable};
 
 use std::{
     collections::BTreeMap,
@@ -117,6 +119,13 @@ pub struct DailyTable {
 pub struct RouteOutcome {
     pub partition: PartitionId,
     pub result: Result<Ticket>,
+}
+
+struct Submission {
+    partition: PartitionId,
+    rows: Vec<Row>,
+    size: usize,
+    create: bool,
 }
 
 impl TableFactory for Local {
@@ -268,24 +277,41 @@ impl DailyTable {
         }
         let mut pending = Vec::with_capacity(groups.len());
         for (day, rows) in groups {
-            let size = data::encoded_size(&definition.schema, &rows)?;
-            // The first representable timestamp of the minimum day is i64::MIN.
-            let id = id_for(day.saturating_mul(DAY_NS))?;
-            let create = self.preflight(&active, id)?;
-            pending.push((id, rows, size, create));
+            let (partition, request) = self.prepare(&active, day, rows)?;
+            pending.push((partition, request));
         }
         Ok(pending
             .into_iter()
-            .map(|(partition, rows, size, create)| {
-                let result = create.and_then(|new| {
-                    let file = self.access(&active, partition, new)?;
-                    file.publish(rows.len(), size, || {
-                        data::encode_rows(file.schema(), &rows, size)
-                    })
-                });
-                RouteOutcome { partition, result }
+            .map(|(partition, request)| RouteOutcome {
+                partition,
+                result: request.and_then(|job| self.submit(&active, &job)),
             })
             .collect())
+    }
+
+    fn prepare(
+        &self,
+        active: &Active,
+        day: i64,
+        rows: Vec<Row>,
+    ) -> Result<(PartitionId, Result<Submission>)> {
+        let size = data::encoded_size(&active.definition.schema, &rows)?;
+        // The first representable timestamp of the minimum day is i64::MIN.
+        let partition = id_for(day.saturating_mul(DAY_NS))?;
+        let job = self.preflight(active, partition)?.map(|create| Submission {
+            partition,
+            rows,
+            size,
+            create,
+        });
+        Ok((partition, job))
+    }
+
+    fn submit(&self, active: &Active, job: &Submission) -> Result<Ticket> {
+        let file = self.access(active, job.partition, job.create)?;
+        file.publish(job.rows.len(), job.size, || {
+            data::encode_rows(file.schema(), &job.rows, job.size)
+        })
     }
 
     // Validate identity before reporting a closed day. No rows are exposed

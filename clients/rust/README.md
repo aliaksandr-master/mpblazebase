@@ -82,6 +82,10 @@ Run `make example-views FILE=prices.mpart VIEWS=views.toml` with fresh paths. Ex
 
 Use `make example-aggregates FILE=totals.mpart VIEWS=totals.toml` with two new paths. See the [example](examples/aggregates.rs), [reference tests](../../tests/aggregates/mod.rs) and [operating guide](../../docs/user-guide.md#aggregate-visible-trades).
 
+## Local sharding
+
+Run `make example-shards ROOT=venues` with a new directory. The [example](examples/shards.rs) matches each reopened row to a [logical shard](../../docs/features/44-shard-writes.md).
+
 Verified: Rust native client | Assumptions: cooperative local access | Check before sharing: target hardware.
 
 ### Compiled views

@@ -54,7 +54,10 @@ pub use reduction::{Measure, Metric, Sample};
 pub use scan::{Cursor, Guard, Rows};
 pub use seal::{SealReport, SealedFile};
 pub use streaming::StreamCursor;
-pub use table::{ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome};
+pub use table::{
+    ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome, ShardLayout, ShardOutcome,
+    ShardRoute, ShardedTable,
+};
 pub use transfer::TransferReport;
 pub use vector::PriceFilter;
 

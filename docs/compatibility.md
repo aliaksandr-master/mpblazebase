@@ -72,7 +72,7 @@ The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original r
 
 ## Experimental extensions
 
-[Client MultiGet](stages/1.19.0.md) uses an optional operation under registry 1. Both sides retain the previous handshake. Capability negotiation determines availability even when package versions match.
+[Client MultiGet](stages/1.19.0.md) uses an optional operation under registry 1. Both sides retain the previous handshake. Capability negotiation determines availability even when package versions match. [Local sharding](stages/1.20.0.md) uses separate configured daily roots. Each retains the earlier storage profile. Legacy daily writers do not enforce shard placement and must stay outside the owner boundary.
 
 ## Recording progress
 
