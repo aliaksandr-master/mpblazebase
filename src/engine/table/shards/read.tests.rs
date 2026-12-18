@@ -91,6 +91,7 @@ fn complete_tuple_prunes_before_io_and_still_filters_hash_collisions() -> Result
     q.max_files = 3;
     q.limit = Some(0);
     assert!(table.read(&q).is_err());
+    assert!(table.ohlcv(&q, 4, 5).is_err());
     Ok(())
 }
 
@@ -188,6 +189,7 @@ fn direct_misplaced_rows_fail_even_if_filtered_out() -> Result<()> {
         let mut q = ShardQuery::new(vec![19_700_101], NonZeroUsize::MAX);
         q.equals = vec![(3, 999)];
         assert!(matches!(table.read(&q), Err(Error::Corrupt)));
+        assert!(matches!(table.ohlcv(&q, 4, 5), Err(Error::Corrupt)));
     }
     Ok(())
 }
@@ -232,13 +234,36 @@ fn rejects_versioned_and_buffered_files_before_scan() -> Result<()> {
         let mut q = ShardQuery::new(vec![19_700_101], NonZeroUsize::MAX);
         for limit in [None, Some(0)] {
             q.limit = limit;
-            let result = table.read(&q);
-            if versioned {
-                assert!(matches!(result, Err(Error::ContractMismatch)));
-            } else {
-                assert!(matches!(result, Err(Error::Unsupported)));
+            for result in [table.read(&q).map(drop), table.ohlcv(&q, 4, 5).map(drop)] {
+                if versioned {
+                    assert!(matches!(result, Err(Error::ContractMismatch)));
+                } else {
+                    assert!(matches!(result, Err(Error::Unsupported)));
+                }
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn first_scan_error_follows_route_order_across_lanes() -> Result<()> {
+    let (dir, mut table) = fixture()?;
+    seed(&mut table)?;
+    let negative = row(0, 0, None, Some(i128::MIN));
+    assert_eq!(table.route(&negative)?.shard, 2);
+    for outcome in table.append(Batch::durable(vec![negative; 2]), NonZeroUsize::MIN)? {
+        outcome.result?;
+    }
+    let mut q = ShardQuery::new(vec![19_700_101], NonZeroUsize::MIN);
+    assert!(matches!(table.ohlcv(&q, 4, 5), Err(Error::OutOfSpace)));
+    let path = dir.path().join("1/1970/01/01.mpart");
+    let mut bytes = fs::read(&path)?;
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(path, bytes)?;
+    for workers in [1, 2, 4] {
+        q.workers = NonZeroUsize::new(workers).unwrap();
+        assert!(matches!(table.ohlcv(&q, 4, 5), Err(Error::Corrupt)));
     }
     Ok(())
 }

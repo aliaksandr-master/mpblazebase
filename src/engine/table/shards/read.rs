@@ -23,7 +23,9 @@ use std::{
 };
 
 mod merge;
+mod totals;
 pub use merge::ShardRows;
+pub use totals::ShardOhlcv;
 
 #[cfg(test)]
 #[path = "read.tests.rs"]

@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.21.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.22.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -56,7 +56,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.21.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.22.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -615,6 +615,14 @@ Inspect `result.rows` and `result.stats`. A complete equality tuple selects one 
 Rows contain all fields in schema order. Equal times use ascending shard and physical append position in either direction. A single `offset` and `limit` apply to the merged result. Each call opens new read-only snapshots. Keep the table unchanged between pages when stable pagination matters. There is no global snapshot across files.
 
 An absent candidate contributes zero rows. The daily layout has no manifest of expected files, so it cannot distinguish a lost file from a day without trades. Keep backups and check expected file inventory separately. A conflicting writer, corrupt selected file or exceeded budget fails the entire call. Even a zero limit verifies the selected data. See [limits and cancellation](features/45-shard-reads.md).
+
+## Calculate shard OHLCV
+
+Call `table.ohlcv(&query, 4, 5)?` to reduce price ticks and decimal volume in the example. Use chronological direction, no limit and offset zero for a full candle. With descending order, open is the first non-null price in descending time order. High and low use non-null prices. Volume sums independently, including trades without a price. The result holds raw coefficients. For scale four, 200000 represents 20.0000.
+
+With no pagination, each file contributes one [partial state](features/46-shard-aggregates.md). A nonzero offset or any limit switches to the ordered row path so only the requested page contributes. Check `ordered_fallback`, `partial_count`, `partial_bytes` and `stats.merge_rows` to see which work ran. The sharded profile accepts append-only data. For mutable files use [single-file aggregate views](features/16-aggregates.md).
+
+Verified: [Rust example](../clients/rust/examples/durable.rs) and [local verification](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access and honored storage barriers | Check before sharing: target hardware.
 
 ## Compile selected views
 

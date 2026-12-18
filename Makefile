@@ -175,10 +175,10 @@ bench-selective: ## Measure cold and warm projection and batched lookups
 example-shards: ## Create four independent daily shard roots under a new ROOT
 	cargo run $(LOCKED) --example shards -- create "$$ROOT"
 
-example-shard-queries: ## Query daily shards and verify global pagination
+example-shard-queries: ## Query daily shards and compare OHLCV with the ordered reference
 	cargo run $(LOCKED) --example shard_queries -- smoke
 
-bench-shard-queries: ## Measure route pruning, ordered merge and pagination
+bench-shard-queries: ## Measure route pruning, ordered merge and aggregate states
 	cargo run $(LOCKED) --profile dist --example shard_queries -- bench
 
 bench-shards: ## Compare strict serial and parallel writes to the same layout

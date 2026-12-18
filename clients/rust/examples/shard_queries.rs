@@ -1,7 +1,7 @@
 //! Run with `make example-shard-queries` or `make bench-shard-queries`.
 use mpblaze_base::{
     Error, Result,
-    engine::{Cell, Local, Row, ShardLayout, ShardQuery, ShardedTable},
+    engine::{Cell, Local, Row, ShardLayout, ShardOhlcv, ShardQuery, ShardedTable},
     query::TableFactory,
     write::Batch,
 };
@@ -144,6 +144,49 @@ fn reads(
     )
 }
 
+fn check_bar(bar: &ShardOhlcv, ticks: u64, fallback: bool) {
+    assert_eq!(bar.rows, ticks * 6);
+    assert_eq!(bar.prices, ticks * 5);
+    assert_eq!((bar.open, bar.high), (Some(100), Some(120)));
+    assert_eq!((bar.low, bar.close), (Some(90), Some(101)));
+    assert_eq!(bar.volume, Some(i128::from(ticks) * 50_000));
+    assert_eq!(bar.ordered_fallback, fallback);
+    assert_eq!(bar.stats.scanned as u64, ticks * 8);
+    if fallback {
+        assert_eq!(bar.stats.merge_rows as u64, bar.rows);
+        assert_eq!((bar.partial_count, bar.partial_bytes), (0, 0));
+    } else {
+        assert_eq!(bar.stats.merge_rows, 0);
+        assert_eq!(bar.partial_count, 6);
+        assert!(bar.partial_bytes > 0);
+    }
+}
+
+fn aggregates(table: &ShardedTable, ticks: u64, bench: bool) -> Result<()> {
+    let symbol = query(vec![(1, 1)]);
+    let mut serial = symbol.clone();
+    serial.workers = NonZeroUsize::MIN;
+    let mut ordered = symbol.clone();
+    ordered.limit = Some(usize::MAX);
+    for (names, queries) in [
+        (["ohlcv_one", "ohlcv_four"], [&serial, &symbol]),
+        (["partial_ohlcv", "ordered_ohlcv"], [&symbol, &ordered]),
+    ] {
+        compare(
+            bench,
+            names,
+            |mode| table.ohlcv(queries[mode], 4, 5),
+            |mode, bar, report| {
+                check_bar(bar, ticks, queries[mode].limit.is_some());
+                if report {
+                    println!("{} symbol=1 volume_scale=4 {bar:?}", names[mode]);
+                }
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let bench = match (
@@ -202,5 +245,5 @@ fn main() -> Result<()> {
     assert_eq!(limited.rows, rows[..6]);
     println!("venue=7 limit=6 {:?}", limited.stats);
 
-    Ok(())
+    aggregates(&table, rows.len() as u64 / 8, bench)
 }

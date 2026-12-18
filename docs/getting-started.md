@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.21.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. MPBlazeBase 1.22.0 is experimental. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -100,7 +100,7 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 In a Rust binary project, add this entry under `[dependencies]` in `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.21.0"
+mpblaze-base = "=1.22.0"
 ```
 
 For a local checkout beside your application, use `mpblaze-base = { path = "../mpblazebase" }` instead. There is no server to start.
@@ -184,7 +184,7 @@ For later runs, replace `Local.create_file(path, &options)?` with `Local.open_fi
 
 ## Try batch lookups and sharding
 
-Run `make conformance` for [batched lookups](user-guide.md#look-up-many-trades) in Python and Node.js. Run `make example-shards ROOT=venues` with a fresh path to write and reopen four [local shards](user-guide.md#shard-a-utc-day). Run `make example-shard-queries` to [read two UTC days](user-guide.md#read-selected-shards) in a temporary directory.
+Run `make conformance` for [batched lookups](user-guide.md#look-up-many-trades) in Python and Node.js. Run `make example-shards ROOT=venues` with a fresh path to write and reopen four [local shards](user-guide.md#shard-a-utc-day). Run `make example-shard-queries` to [read two UTC days](user-guide.md#read-selected-shards) in a temporary directory. Compare the [OHLCV result](user-guide.md#calculate-shard-ohlcv) with an ordered scan.
 
 Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.
 

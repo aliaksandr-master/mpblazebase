@@ -11,7 +11,7 @@ use crate::{
 use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf, sync::Arc, thread};
 
 mod read;
-pub use read::{ShardQuery, ShardReadStats, ShardRows};
+pub use read::{ShardOhlcv, ShardQuery, ShardReadStats, ShardRows};
 
 #[cfg(test)]
 #[path = "shards.tests.rs"]

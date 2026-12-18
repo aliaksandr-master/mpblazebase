@@ -74,7 +74,7 @@ The [1.3.0 grouped profile](stages/1.3.0.md) uses layout bit 0 of the original r
 
 [Client MultiGet](stages/1.19.0.md) uses an optional operation under registry 1. Both sides retain the previous handshake. Capability negotiation determines availability even when package versions match. [Local sharding](stages/1.20.0.md) uses separate configured daily roots. Each retains the earlier storage profile. Legacy daily writers do not enforce shard placement and must stay outside the owner boundary.
 
-[Parallel shard reads](stages/1.21.0.md) are local Rust operations on that same layout. They add no file features or bridge operations. Missing paths are treated as empty under the dedicated-root contract. Selected files must open read-only and pass validation through the end of their pinned prefixes.
+[Parallel shard reads](stages/1.21.0.md) and [shard OHLCV](stages/1.22.0.md) are local Rust operations on that same layout. They add no file features or bridge operations. Missing paths are treated as empty under the dedicated-root contract. Selected files must open read-only and pass validation through the end of their pinned prefixes.
 
 ## Recording progress
 
