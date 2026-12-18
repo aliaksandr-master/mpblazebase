@@ -407,12 +407,16 @@ impl Projector<'_> {
             for &field in fields {
                 let page = &self.catalog.pages[base + field];
                 self.touched.insert(base + field);
-                self.reads += 1;
-                self.page_bytes += page.block.length;
                 let cells = self
                     .frames
-                    .read_page(&page.block)
-                    .and_then(|bytes| gather(&self.schema.fields[field], page, &bytes, &offsets));
+                    .projected_page(&page.block)
+                    .and_then(|(bytes, reads)| {
+                        self.reads += reads;
+                        if reads != 0 {
+                            self.page_bytes += page.block.length;
+                        }
+                        gather(&self.schema.fields[field], page, &bytes, &offsets)
+                    });
                 match cells {
                     Ok(cells) => {
                         for (&i, cell) in group.iter().zip(cells) {

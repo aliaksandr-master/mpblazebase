@@ -15,7 +15,7 @@ mod policy;
 mod read;
 pub use owner::{ShardLease, ShardWriter};
 pub use policy::ShardPolicy;
-pub use read::{ShardOhlcv, ShardQuery, ShardReadStats, ShardRows};
+pub use read::{ShardOhlcv, ShardQuery, ShardReadStats, ShardRows, ShardWork};
 
 #[cfg(test)]
 #[path = "shards.tests.rs"]

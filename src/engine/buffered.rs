@@ -3,7 +3,7 @@ mod control;
 mod queue;
 mod reader;
 
-use super::{Partition, Row, data, journal};
+use super::{MemoryBudget, Partition, Row, data, journal, memory::Reservation};
 use crate::{
     Error, Result, Ticket,
     accelerators::{
@@ -198,7 +198,13 @@ impl Buffered {
     /// Rejects invalid limits, unsupported policies and existing files.
     pub fn create(path: &Path, options: &FileOptions, config: QueueOptions) -> Result<Self> {
         config.validate(options)?;
-        Self::start(journal::create(path, options)?, config, Vec::new(), None)
+        Self::start(
+            journal::create(path, options)?,
+            config,
+            Vec::new(),
+            None,
+            None,
+        )
     }
 
     /// Take ownership and rebuild ticket and retry state from verified publications.
@@ -208,7 +214,7 @@ impl Buffered {
     pub fn open(path: &Path, options: &FileOptions, config: QueueOptions) -> Result<Self> {
         config.validate(options)?;
         let (file, receipts) = journal::open(path, options)?;
-        Self::start(file, config, receipts, None)
+        Self::start(file, config, receipts, None, None)
     }
 
     /// Create an MPQ1 owner with adaptive FIFO grouping. The byte limit
@@ -224,14 +230,7 @@ impl Buffered {
         config: QueueOptions,
         tuning: QueueTuning,
     ) -> Result<Self> {
-        config.validate(options)?;
-        tuning.validate(config)?;
-        Self::start(
-            journal::create(path, options)?,
-            config,
-            Vec::new(),
-            Some(tuning),
-        )
+        Self::tuned(path, options, config, tuning, None, true)
     }
 
     /// Recover any compatible MPQ1 file and enable [`Self::create_tuned`] scheduling.
@@ -244,10 +243,58 @@ impl Buffered {
         config: QueueOptions,
         tuning: QueueTuning,
     ) -> Result<Self> {
+        Self::tuned(path, options, config, tuning, None, false)
+    }
+
+    /// Create a tuned owner and reserve its queue capacity before file creation.
+    /// The publisher holds this charge until the queue is dropped.
+    ///
+    /// # Errors
+    /// As for [`Self::create_tuned`], plus [`Error::Backpressure`] on budget exhaustion.
+    pub fn create_managed(
+        path: &Path,
+        options: &FileOptions,
+        config: QueueOptions,
+        tuning: QueueTuning,
+        budget: &MemoryBudget,
+    ) -> Result<Self> {
+        Self::tuned(path, options, config, tuning, Some(budget), true)
+    }
+
+    /// Reserve queue capacity and recover a tuned owner. The charge covers
+    /// queue and codec reservations, excluding recovery and retry metadata.
+    ///
+    /// # Errors
+    /// As for [`Self::open_tuned`], plus [`Error::Backpressure`] on budget exhaustion.
+    pub fn open_managed(
+        path: &Path,
+        options: &FileOptions,
+        config: QueueOptions,
+        tuning: QueueTuning,
+        budget: &MemoryBudget,
+    ) -> Result<Self> {
+        Self::tuned(path, options, config, tuning, Some(budget), false)
+    }
+
+    fn tuned(
+        path: &Path,
+        options: &FileOptions,
+        config: QueueOptions,
+        tuning: QueueTuning,
+        budget: Option<&MemoryBudget>,
+        create: bool,
+    ) -> Result<Self> {
         config.validate(options)?;
         tuning.validate(config)?;
-        let (file, receipts) = journal::open_tuned(path, options, config.queue_bytes / 8)?;
-        Self::start(file, config, receipts, Some(tuning))
+        let charge = budget
+            .map(|pool| pool.reserve(config.queue_bytes))
+            .transpose()?;
+        let (file, receipts) = if create {
+            (journal::create(path, options)?, Vec::new())
+        } else {
+            journal::open_tuned(path, options, config.queue_bytes / 8)?
+        };
+        Self::start(file, config, receipts, Some(tuning), charge)
     }
 
     fn start(
@@ -255,10 +302,11 @@ impl Buffered {
         config: QueueOptions,
         receipts: Vec<Receipt>,
         tuning: Option<QueueTuning>,
+        charge: Option<Reservation>,
     ) -> Result<Self> {
         let file = Arc::new(file);
         Ok(Self {
-            owner: queue::Owner::start(Arc::clone(&file), config, receipts, tuning)?,
+            owner: queue::Owner::start(Arc::clone(&file), config, receipts, tuning, charge)?,
             file,
             config,
             signals: Mutex::default(),

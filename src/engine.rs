@@ -20,6 +20,7 @@ mod host;
 mod index;
 mod journal;
 mod maintenance;
+mod memory;
 mod metadata;
 mod named;
 mod ordered;
@@ -48,6 +49,7 @@ pub use disk::{LocalFs, TableRoot};
 pub use host::TradeBridge;
 pub use index::IndexStats;
 pub use maintenance::{CompactionOptions, CompactionReport};
+pub use memory::{ManagedCursor, ManagedSnapshot, MemoryBudget, MemoryStats};
 pub use named::{
     AggregateReport, AggregateStats, ProjectedCatalog, RefreshReport, SavedReport, SavedView,
     ViewArtifact, ViewBinding, ViewCatalog, ViewCompiler, ViewFunctions, ViewValue,
@@ -60,7 +62,7 @@ pub use streaming::StreamCursor;
 pub use table::{
     ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome, ShardLayout, ShardLease,
     ShardOhlcv, ShardOutcome, ShardPolicy, ShardQuery, ShardReadStats, ShardRoute, ShardRows,
-    ShardWriter, ShardedTable,
+    ShardWork, ShardWriter, ShardedTable,
 };
 pub use transfer::TransferReport;
 pub use vector::PriceFilter;

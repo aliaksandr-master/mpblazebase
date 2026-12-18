@@ -1,5 +1,8 @@
 //! One OHLCV state per file. Only pagination requires an ordered row merge.
-use super::{Cell, Error, FieldId, Position, Result, ShardQuery, ShardReadStats, ShardedTable};
+use super::{
+    Cell, Error, FieldId, Position, Result, ShardQuery, ShardReadStats, ShardWork, ShardedTable,
+    bounded::Output,
+};
 use crate::{
     aggregate::{Aggregate, Finalize, State},
     engine::{Measure, Metric, Sample},
@@ -170,13 +173,48 @@ impl ShardedTable {
     /// Returns [`Error::OutOfSpace`] if an input or the net volume exceeds i128,
     /// or either the positive or negative volume magnitude exceeds u128.
     pub fn ohlcv(&self, query: &ShardQuery, price: FieldId, volume: FieldId) -> Result<ShardOhlcv> {
+        self.reduce(query, price, volume, None)
+    }
+
+    /// Reduce a fixed-width query under shared admission. Each active file
+    /// contributes a partial state. Pagination instead folds the ordered
+    /// stream directly, without retaining its output rows.
+    ///
+    /// # Errors
+    /// As for [`Self::ohlcv`] and [`Self::read_bounded`].
+    pub fn ohlcv_bounded(
+        &self,
+        query: &ShardQuery,
+        price: FieldId,
+        volume: FieldId,
+        work: &ShardWork<'_>,
+    ) -> Result<ShardOhlcv> {
+        self.check_fixed()?;
+        self.reduce(query, price, volume, Some(work))
+    }
+
+    fn reduce(
+        &self,
+        query: &ShardQuery,
+        price: FieldId,
+        volume: FieldId,
+        work: Option<&ShardWork<'_>>,
+    ) -> Result<ShardOhlcv> {
         let schema = &self.slots[0].1.definition.schema;
         let (price, _) = column(schema, price)?;
         let (volume, scale) = column(schema, volume)?;
         let sum = Measure::new(Metric::Sum, scale)?;
         if query.offset != 0 || query.limit.is_some() {
-            let selected = self.read(query)?;
             let mut total = Totals::new(sum);
+            if let Some(work) = work {
+                let stats = self.ordered(
+                    query,
+                    work,
+                    Output::Bar(&mut |rank, row| total.add(rank, &row[price], &row[volume])),
+                )?;
+                return total.finish(stats, None);
+            }
+            let selected = self.read(query)?;
             for (rank, row) in selected.rows.iter().enumerate() {
                 if rank.is_multiple_of(super::CHECK_INTERVAL) {
                     query.check()?;
@@ -186,20 +224,34 @@ impl ShardedTable {
             query.check()?;
             return total.finish(selected.stats, None);
         }
-        let (partials, stats) = self.map_files(query, |source| {
-            let mut partial = Totals::<Position>::new(sum);
-            source.visit(query, |position, row| {
-                partial.add(position, &row.cell(price)?, &row.cell(volume)?)
+        self.with_sources(query, work.is_some(), |sources, stats| {
+            // Charge partials, return slots and the coordinator's sum, including
+            // their fixed-size state payloads, until the final fold completes.
+            let _reservation = work
+                .map(|work| {
+                    work.reserve(
+                        query,
+                        sources,
+                        stats.workers,
+                        (stats.opened + 1) * (2 * size_of::<Totals<Position>>() + 512),
+                    )
+                })
+                .transpose()?;
+            let partials = Self::collect_files(query, sources, |source| {
+                let mut partial = Totals::<Position>::new(sum);
+                source.visit(query, |position, row| {
+                    partial.add(position, &row.cell(price)?, &row.cell(volume)?)
+                })?;
+                Ok(partial)
             })?;
-            Ok(partial)
-        })?;
-        let mut total = Totals::new(sum);
-        let count = partials.len();
-        for partial in partials {
+            let mut total = Totals::new(sum);
+            let count = partials.len();
+            for partial in partials {
+                query.check()?;
+                total.merge(partial)?;
+            }
             query.check()?;
-            total.merge(partial)?;
-        }
-        query.check()?;
-        total.finish(stats, Some(count))
+            total.finish(stats, Some(count))
+        })
     }
 }

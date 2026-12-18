@@ -18,6 +18,7 @@ impl Owner {
         options: QueueOptions,
         receipts: Vec<Receipt>,
         tuning: Option<QueueTuning>,
+        charge: Option<crate::engine::memory::Reservation>,
     ) -> Result<Self> {
         let mut state = State::default();
         for receipt in receipts {
@@ -33,6 +34,7 @@ impl Owner {
             storage.maximum.clone().unwrap_or_default()
         };
         let shared = Arc::new(Shared {
+            _charge: charge,
             state: state.into(),
             options,
             tuning,

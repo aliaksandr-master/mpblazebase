@@ -65,7 +65,7 @@ impl ViewBinding<'_> {
         parameters: &[Value],
         workers: NonZeroUsize,
     ) -> Result<AggregateReport> {
-        self.reduce(parameters, Some(workers))
+        self.reduce(parameters, Some(workers), None)
     }
 
     /// Use the full scalar scan and a single reduction for comparison.
@@ -73,13 +73,14 @@ impl ViewBinding<'_> {
     /// # Errors
     /// Returns binding, read, arithmetic or state budget errors.
     pub fn aggregate_reference(&self, parameters: &[Value]) -> Result<AggregateReport> {
-        self.reduce(parameters, None)
+        self.reduce(parameters, None, None)
     }
 
-    fn reduce(
+    pub(in crate::engine) fn reduce(
         &self,
         parameters: &[Value],
         workers: Option<NonZeroUsize>,
+        group_bytes: Option<usize>,
     ) -> Result<AggregateReport> {
         if !self.plan.definition.aggregate {
             return Err(Error::Unsupported);
@@ -99,6 +100,9 @@ impl ViewBinding<'_> {
             });
         }
         let mut groups = Groups::new(&self.plan, &query.projection, &intervals)?;
+        if let Some(bytes) = group_bytes {
+            groups.constrain(bytes)?;
+        }
         if let Some(max_workers) = workers {
             let hints = [
                 ScanHint::Parallel { max_workers },

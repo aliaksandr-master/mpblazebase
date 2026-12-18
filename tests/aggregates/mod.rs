@@ -222,6 +222,16 @@ fn tied_ticks_cross_batch_boundaries_and_negative_times_floor_to_the_minute() ->
         ],
     ];
     assert_eq!(bound.aggregate_reference(&args)?.rows, expected);
+    let budget = mpblaze_base::engine::MemoryBudget::new(32 << 20);
+    let pin = file.managed_snapshot(&budget, 4096)?;
+    assert!(matches!(
+        pin.aggregate(&catalog, "candles", &args, NonZeroUsize::MIN, 1),
+        Err(Error::Backpressure)
+    ));
+    let bar = pin.aggregate(&catalog, "candles", &args, NonZeroUsize::MIN, 8192)?;
+    assert_eq!(bar.rows, expected);
+    drop(pin);
+    assert_eq!(budget.used(), 0);
     for workers in [1, 2, 4] {
         let result = bound.aggregate(&args, NonZeroUsize::new(workers).unwrap())?;
         assert_eq!(result.rows, expected);

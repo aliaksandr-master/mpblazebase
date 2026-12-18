@@ -13,6 +13,7 @@ pub(super) const WINDOW: usize = 64 * 1024;
 const LENGTH: usize = size_of::<u64>();
 
 pub(in crate::engine) struct Frames<F = LocalFile> {
+    pub(in crate::engine) pages: Option<Arc<crate::engine::memory::Pages>>,
     file: Arc<F>,
     pin: Pin,
     pinned: Prefix,
@@ -25,6 +26,7 @@ pub(in crate::engine) struct Frames<F = LocalFile> {
 impl<F: File> Frames<F> {
     pub(super) fn new(file: Arc<F>, pin: Pin, pinned: Prefix) -> Self {
         Self {
+            pages: None,
             file,
             current: Some(pin.start),
             pin,
@@ -135,5 +137,27 @@ impl<F: File> Frames<F> {
             offset + kept as u64,
             &mut self.buffer[start + kept..self.unread.end],
         )
+    }
+}
+
+impl Frames {
+    // Both consumers run the same descriptor and checksum checks on hits and
+    // misses. A change to the file invalidates earlier entries for this guard.
+    pub(in crate::engine) fn projected_page(
+        &self,
+        block: &crate::layout::Block,
+    ) -> Result<(Vec<u8>, usize)> {
+        if let Some(cache) = &self.pages
+            && cache.enabled()
+            && let Ok(stamp) = self.change_stamp()
+        {
+            if let Some(bytes) = cache.lookup(stamp, block.offset, block.length) {
+                return Ok((bytes, 0));
+            }
+            let bytes = self.read_page(block)?;
+            cache.store(stamp, block.offset, &bytes);
+            return Ok((bytes, 1));
+        }
+        Ok((self.read_page(block)?, 1))
     }
 }

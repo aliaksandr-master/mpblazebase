@@ -144,6 +144,22 @@ fn initial(reductions: &[Reduction]) -> Vec<State> {
 }
 
 impl Groups {
+    pub(super) fn constrain(&mut self, bytes: usize) -> Result<()> {
+        // Include final rows during materialization, key and state vectors
+        // and space for partially full B-tree nodes in both maps.
+        let entry = self.bytes_per_group
+            + self.dimensions.len() * size_of::<Key>()
+            + self.reductions.len() * size_of::<State>()
+            + (self.dimensions.len() + self.reductions.len()) * size_of::<Cell>()
+            + size_of::<Row>()
+            + 4 * size_of::<(Vec<Key>, Vec<State>)>();
+        self.limit = self.limit.min(bytes / entry);
+        if self.limit == 0 {
+            return Err(Error::Backpressure);
+        }
+        Ok(())
+    }
+
     pub(in crate::engine::named) fn new(
         plan: &Plan,
         projection: &[u32],

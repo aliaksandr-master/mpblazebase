@@ -48,6 +48,7 @@ impl Query {
 /// A committed prefix of exactly one open handle. Its pages are never overwritten.
 pub struct Guard<'a> {
     owner: &'a Partition,
+    pub(super) pages: Option<Arc<super::memory::Pages>>,
     pub(super) prefix: Prefix,
     pub(super) usage: Usage,
     pub(super) cache: Arc<SnapshotCache>,
@@ -66,9 +67,11 @@ pub(super) struct SnapshotCache {
 impl Guard<'_> {
     // Capture only pinned state. The worker holds its own Arc to the same owner.
     pub(super) fn for_worker(&self) -> impl FnOnce(&Partition) -> Guard<'_> + use<> {
+        let pages = self.pages.clone();
         let (prefix, usage, cache) = (self.prefix, self.usage, Arc::clone(&self.cache));
         move |owner| Guard {
             owner,
+            pages,
             prefix,
             usage,
             cache,
@@ -121,6 +124,7 @@ impl Partition {
         };
         Ok(Guard {
             owner: self,
+            pages: None,
             prefix: state.disk.prefix(),
             usage: state.usage,
             cache,
@@ -160,9 +164,12 @@ impl Partition {
 
     pub(super) fn frames(&self, guard: &Guard<'_>) -> Result<Frames> {
         // Clone the handle under the mutex. Committed bytes are immutable.
-        self.state()?
+        let mut frames = self
+            .state()?
             .disk
-            .pinned_frames(guard.prefix, &guard.cache.pin)
+            .pinned_frames(guard.prefix, &guard.cache.pin)?;
+        frames.pages.clone_from(&guard.pages);
+        Ok(frames)
     }
 
     fn collect(&self, guard: &Guard<'_>, query: &Query) -> Result<Collected> {

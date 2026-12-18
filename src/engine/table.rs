@@ -5,7 +5,7 @@ mod shards;
 pub use evolution::{DayMigration, EvolvingDay};
 pub use shards::{
     ShardLayout, ShardLease, ShardOhlcv, ShardOutcome, ShardPolicy, ShardQuery, ShardReadStats,
-    ShardRoute, ShardRows, ShardWriter, ShardedTable,
+    ShardRoute, ShardRows, ShardWork, ShardWriter, ShardedTable,
 };
 
 use std::{

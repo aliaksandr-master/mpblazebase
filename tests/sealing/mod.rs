@@ -4,7 +4,7 @@ use crate::{
 };
 use mpblaze_base::{
     Error, Result,
-    accelerators::{Capabilities, Capability, FileFactory, FileOptions},
+    accelerators::{BatchCursor, Capabilities, Capability, FileFactory, FileOptions},
     compaction::Control,
     concurrency::{Snapshot, Snapshots},
     engine::{Inspector, Local, Partition},
@@ -70,6 +70,25 @@ fn closing_an_append_only_file_preserves_duplicates_and_excludes_late_writes() -
     );
     let stored = Partition::open_sealed(&path, &opts)?;
     let guard = stored.snapshot()?;
+    let mut automatic = profile()?;
+    automatic.storage.access = Access::Auto;
+    let positioned = Partition::open_sealed(&path, &automatic)?;
+    assert_eq!(positioned.report(), stored.report());
+    let budget = mpblaze_base::engine::MemoryBudget::new(1 << 20);
+    let managed = positioned.partition().managed_snapshot(&budget, 4096)?;
+    let mut indexed = Query::all(positioned.schema());
+    indexed.index = Some("pages".into());
+    for _ in 0..2 {
+        let mut cursor = managed.cursor(&indexed, &[])?;
+        assert_eq!(cursor.next_batch()?.unwrap().data.rows, 3);
+        assert!(cursor.next_batch()?.is_none());
+    }
+    assert!(budget.stats().hits > 0);
+    automatic.storage.access = Access::Mmap;
+    assert!(matches!(
+        Partition::open_sealed(&path, &automatic),
+        Err(Error::Unsupported)
+    ));
     assert_eq!(stored.report().through, 2);
     assert_eq!(stored.report().visible_rows, 3);
     assert!(stored.report().sealed);

@@ -132,8 +132,10 @@ impl Reader {
         if progress.stopped.load(Ordering::Acquire) {
             return Err(Error::Conflict);
         }
-        let bytes = self.frames.read_page(&page.block)?;
-        progress.read.fetch_add(bytes.len(), Ordering::Relaxed);
+        let (bytes, reads) = self.frames.projected_page(&page.block)?;
+        progress
+            .read
+            .fetch_add(bytes.len() * reads, Ordering::Relaxed);
         Ok(bytes)
     }
 
@@ -286,6 +288,8 @@ impl Reader {
 
 pub(super) struct Execution {
     pipeline: Pipeline<Vec<Row>>,
+    // Drop after Pipeline joins the workers, including on early cursor drop.
+    _scratch: Option<super::memory::Reservation>,
     remaining: usize,
     kernels: Arc<Kernels>,
     path: &'static str,
@@ -319,11 +323,27 @@ impl Execution {
         let Some(jobs) = reader.jobs()? else {
             return Ok(None);
         };
+        // A seek is never submitted speculatively. With no sequential follower
+        // there can be only one in-flight job, regardless of the requested cap.
+        let workers = if jobs.iter().skip(1).all(|job| !job.sequential) {
+            1
+        } else {
+            workers
+        };
+        let scratch = guard
+            .pages
+            .as_ref()
+            .map(|pages| {
+                let largest = jobs.iter().map(|job| job.bytes).max().unwrap_or_default();
+                pages.workers(largest.saturating_mul(workers.min(jobs.len())))
+            })
+            .transpose()?;
         let pipeline = Pipeline::new(jobs, workers, budget, move |index, stopped, read| {
             reader.run(index, &Progress { stopped, read })
         })?;
         Ok(Some(Self {
             pipeline,
+            _scratch: scratch,
             remaining,
             kernels,
             path,

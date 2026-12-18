@@ -30,6 +30,7 @@ struct Shared {
     changed: Condvar,
     options: QueueOptions,
     tuning: Option<QueueTuning>,
+    _charge: Option<super::Reservation>,
 }
 
 #[derive(Default, PartialEq, Eq)]

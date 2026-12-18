@@ -593,6 +593,7 @@ fn publisher_releases_admission_lock_before_waking() -> Result<()> {
 #[test]
 fn late_completion_seen_after_timeout_is_still_late() -> Result<()> {
     let shared = Shared {
+        _charge: None,
         state: Mutex::default(),
         changed: Condvar::new(),
         options: slow(),

@@ -22,8 +22,11 @@ use std::{
     },
 };
 
+mod bounded;
 mod merge;
+mod spill;
 mod totals;
+pub use bounded::ShardWork;
 pub use merge::ShardRows;
 pub use totals::ShardOhlcv;
 
@@ -92,7 +95,7 @@ impl ShardQuery {
         Ok(())
     }
 
-    fn admit(&self, rows: usize, width: usize, bytes: usize) -> Result<()> {
+    fn admit(&self, rows: usize, width: usize, bytes: usize, bounded: bool) -> Result<()> {
         let cells = rows.saturating_mul(width);
         // Raw frames, decoded columns and variable-width copies. Allow
         // geometric growth for local sort buffers and the merged row vector.
@@ -104,7 +107,7 @@ impl ShardQuery {
             );
         if cells > self.max_cells.min(data::MAX_CELLS)
             || bytes > self.max_bytes.min(data::MAX_BYTES)
-            || working > self.max_work_bytes.min(WORK_BYTES)
+            || (!bounded && working > self.max_work_bytes.min(WORK_BYTES))
         {
             return Err(Error::Backpressure);
         }
@@ -283,6 +286,17 @@ impl ShardedTable {
         query: &ShardQuery,
         f: impl Fn(&Source<'_>) -> Result<T> + Sync,
     ) -> Result<(Vec<T>, ShardReadStats)> {
+        self.with_sources(query, false, |sources, stats| {
+            Ok((Self::collect_files(query, sources, f)?, stats))
+        })
+    }
+
+    fn with_sources<T>(
+        &self,
+        query: &ShardQuery,
+        bounded: bool,
+        consume: impl FnOnce(&[Source<'_>], ShardReadStats) -> Result<T>,
+    ) -> Result<T> {
         let plan = self.plan(query)?;
         let candidates = plan.days.len() * plan.slots.len();
         let mut files = Vec::with_capacity(candidates);
@@ -312,7 +326,7 @@ impl ShardedTable {
             let guard = file.snapshot()?;
             scanned = scanned.saturating_add(guard.usage.rows);
             bytes = bytes.saturating_add(guard.usage.bytes);
-            query.admit(scanned, file.schema().fields.len(), bytes)?;
+            query.admit(scanned, file.schema().fields.len(), bytes, bounded)?;
             sources.push(Source {
                 owner: self,
                 file,
@@ -322,28 +336,32 @@ impl ShardedTable {
                 filters: &plan.filters,
             });
         }
-        let workers = query
-            .workers
-            .min(NonZeroUsize::new(WORKERS).unwrap_or(NonZeroUsize::MIN));
         let stats = ShardReadStats {
             candidates,
             opened: files.len(),
             scanned,
-            workers: workers.get().min(files.len()),
+            workers: query.workers.get().min(WORKERS).min(files.len()),
             merge_rows: 0,
         };
-        let mut results = Vec::with_capacity(files.len());
-        dispatch(&sources, workers, &mut results, |source, out| {
+        consume(&sources, stats)
+    }
+
+    fn collect_files<T: Send>(
+        query: &ShardQuery,
+        sources: &[Source<'_>],
+        f: impl Fn(&Source<'_>) -> Result<T> + Sync,
+    ) -> Result<Vec<T>> {
+        let workers = query
+            .workers
+            .min(NonZeroUsize::new(WORKERS).unwrap_or(NonZeroUsize::MIN));
+        let mut results = Vec::with_capacity(sources.len());
+        dispatch(sources, workers, &mut results, |source, out| {
             out.push((source.route, query.check().and_then(|()| f(source))));
         });
         query.check()?;
         // A lane can finish multiple files before the next lane. Report
         // concurrent scan failures in the same order as a single lane.
         results.sort_unstable_by_key(|entry| entry.0);
-        let values = results
-            .into_iter()
-            .map(|(_, result)| result)
-            .collect::<Result<_>>()?;
-        Ok((values, stats))
+        results.into_iter().map(|(_, result)| result).collect()
     }
 }
