@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. This guide covers the experimental 1.21.0 development batch. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. This guide covers the experimental 1.21.0 release. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -97,13 +97,13 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 
 ## Use the library in your own application
 
-For this development batch, check out `dev` beside your Rust binary project. Add this entry under `[dependencies]` in the application's `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
+Add this entry under `[dependencies]` in the application's `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = { path = "../mpblazebase" }
+mpblaze-base = "=1.21.0"
 ```
 
-For the basic example below you can also use `mpblaze-base = "=1.20.0"` from crates.io. The shard reads and OHLCV examples require the development batch. There is no server to start.
+To use a local checkout instead, put the repository beside your binary project and use `mpblaze-base = { path = "../mpblazebase" }`. There is no server to start.
 
 Put this complete program in `src/main.rs`. The price is an integer number of ticks. Field IDs stay fixed across opens. The application supplies the same table ID, partition number and schema every time.
 
@@ -188,7 +188,7 @@ Run `make conformance` for [batched lookups](user-guide.md#look-up-many-trades) 
 
 Verified: see the [local verification record](stages/1.0.0.md#local-verification) | Assumptions: cooperative local access | Check before sharing: target storage and toolchain.
 
-## Try the development optimizations
+## Try the performance optimizations
 
 Run `make bench-selective` to compare a fresh index with [reuse and page filters](user-guide.md#reuse-a-verified-index). Run `make bench-ingestion` to compare the [buffered owner settings](user-guide.md#tune-a-buffered-owner) through a durable barrier. For a larger test, `make bench-scale SCALE_ROWS=1000000` provisions eight [range shards](user-guide.md#assign-shard-owners), changes the lane assignment and checks results against an ordered scan. These commands create their own fixtures.
 

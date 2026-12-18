@@ -1,6 +1,6 @@
 # Versioned route policies
 
-[Roadmap](../../README.md) · [1.21.0 development stage](../stages/1.21.0.md) · [Daily partitions](02-partition.md) · [V1 hash shards](44-shard-writes.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Daily partitions](02-partition.md) · [V1 hash shards](44-shard-writes.md)
 
 ## Implemented behavior
 

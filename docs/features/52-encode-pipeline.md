@@ -1,6 +1,6 @@
 # Parallel codec preparation
 
-[Roadmap](../../README.md) · [1.21.0 development stage](../stages/1.21.0.md) · [Layout contract](04-layout.md) · [Adaptive batching](51-group-commit.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Layout contract](04-layout.md) · [Adaptive batching](51-group-commit.md)
 
 ## Implemented behavior
 

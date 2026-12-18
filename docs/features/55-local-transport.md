@@ -1,10 +1,10 @@
 # Negotiated buffer transport
 
-[Roadmap](../../README.md) · [Development stage](../stages/1.21.0.md) · [Performance backlog](../performance-plan.md#backlog) · [Bindings](21-bindings.md) · [Ordered columns](50-column-buffers.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Performance backlog](../performance-plan.md#backlog) · [Bindings](21-bindings.md) · [Ordered columns](50-column-buffers.md)
 
 ## Decision
 
-**Shared memory deferred.** The 1.21.0 development worker and both adapters use private pipes. Only the [streaming operations](49-stream-pages.md#session-protocol) are negotiated. No shared buffer, operating-system handle or external lease crosses the boundary. Earlier peers continue using existing requests. There is no automatic replay of a failed continuation or write.
+**Shared memory deferred.** The 1.21.0 worker and both adapters use private pipes. Only the [streaming operations](49-stream-pages.md#session-protocol) are negotiated. No shared buffer, operating-system handle or external lease crosses the boundary. Earlier peers continue using existing requests. There is no automatic replay of a failed continuation or write.
 
 The largest projected page left 140 µs outside the worker in Python and 273 µs in Node.js in the run below. These intervals include the transport, scheduling, allocations, validation and iteration. With eight small pages, Node.js spent more time outside the worker than in it. The measurements do not identify copying as the dominant cost, and show no repeatable advantage for a shared mapping. Keep pipes until a prototype demonstrates a benefit against the same column workload and isolates stale, cancelled and crashed consumers.
 

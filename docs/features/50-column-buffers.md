@@ -1,10 +1,10 @@
 # Borrowed and owned columns
 
-[Roadmap](../../README.md) · [Development stage](../stages/1.21.0.md) · [Performance plan](../performance-plan.md#experimental-paths-in-1210) · [Column inserts](22-columnar-insert.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Performance plan](../performance-plan.md#experimental-paths-in-1210) · [Column inserts](22-columnar-insert.md)
 
 ## Implemented behavior
 
-Experimental in the 1.21.0 development tree for [ordered append-only Trade cursors](49-stream-pages.md). Read only IDs and nullable prices with [Python](../../clients/python/README.md#ordered-streaming-on-the-development-worker) `db.column_batches(1024, timestamps=False)` or [Node.js](../../clients/nodejs/README.md#ordered-streaming-on-the-development-worker) `db.columnBatches(1024, false)`. The default includes signed nanosecond timestamps. No NumPy or Arrow dependency is required.
+Experimental in 1.21.0 for [ordered append-only Trade cursors](49-stream-pages.md). Read only IDs and nullable prices with [Python](../../clients/python/README.md#ordered-streaming-on-the-1210-worker) `db.column_batches(1024, timestamps=False)` or [Node.js](../../clients/nodejs/README.md#ordered-streaming-on-the-1210-worker) `db.columnBatches(1024, false)`. The default includes signed nanosecond timestamps. No NumPy or Arrow dependency is required.
 
 The [Rust reader](../../src/engine/data/stream.rs) lends aligned native values and converts incompatible layouts in frame-local storage. The [bridge](../../src/engine/host/columns.rs) stages the selected columns in bounded arrays, normalizes null prices and rebases the validity bits. It writes one owned reply using native slice bytes on little-endian hosts. Projection reduces reply size. Storage verification still covers the full frame.
 

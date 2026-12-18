@@ -1,6 +1,6 @@
 # Bounded adaptive batching
 
-[Roadmap](../../README.md) · [1.21.0 development stage](../stages/1.21.0.md) · [Write contract](06-write.md) · [Codec preparation](52-encode-pipeline.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Write contract](06-write.md) · [Codec preparation](52-encode-pipeline.md)
 
 ## Implemented behavior
 

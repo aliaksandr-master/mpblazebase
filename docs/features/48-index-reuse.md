@@ -1,10 +1,10 @@
 # Generation-aware indexes
 
-[Roadmap](../../README.md) · [Development batch](../stages/1.21.0.md) · [Page directory](34-page-index.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Page directory](34-page-index.md)
 
 ## Implemented behavior
 
-Rust `mpblaze-base` 1.21.0 development, experimental. [Partition::indexed_snapshot](../../src/engine/index/reuse.rs) pins a fresh guard and eagerly verifies the entire frame chain. The handle retains one immutable directory. Another indexed snapshot can share that directory only on the same handle, with the same physical epoch, logical generation, root digest, extent, usage and filter budget. The immutable descriptor belongs to the handle. Each guard has its own pin and condition cache. The handle's retained directory holds no bank lease.
+Rust `mpblaze-base` 1.21.0, experimental. [Partition::indexed_snapshot](../../src/engine/index/reuse.rs) pins a fresh guard and eagerly verifies the entire frame chain. The handle retains one immutable directory. Another indexed snapshot can share that directory only on the same handle, with the same physical epoch, logical generation, root digest, extent, usage and filter budget. The immutable descriptor belongs to the handle. Each guard has its own pin and condition cache. The handle's retained directory holds no bank lease.
 
 On an ordinary append-only file, the reader hashes through the old frame boundary and compares the resulting prefix with the verified one. It copies metadata and key columns, decodes only the suffix and orders the combined rows using physical position as the final tie breaker. Overlapping keys remain visible. Replacement and mutation files and files with recyclable banks rebuild on a generation change. A different budget or uncertain ancestry also starts a fresh build. A failed frame check returns the storage error.
 

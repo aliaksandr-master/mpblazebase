@@ -1,10 +1,10 @@
 # Persisted index hints
 
-[Roadmap](../../README.md) · [Development batch](../stages/1.21.0.md) · [Page directory](34-page-index.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Page directory](34-page-index.md)
 
 ## Implemented behavior
 
-Rust `mpblaze-base` 1.21.0 development, experimental. [Partition::index_hint](../../src/engine/index/reuse.rs) returns optional MPI1 bytes for an append-only guard. Save them separately under application ownership. The core leaves the partition, root format, normal open and full check unchanged. Old readers can ignore the separate file. Versioned and mutable profiles rebuild visibility from authoritative rows and reject exporting MPI1.
+Rust `mpblaze-base` 1.21.0, experimental. [Partition::index_hint](../../src/engine/index/reuse.rs) returns optional MPI1 bytes for an append-only guard. Save them separately under application ownership. The core leaves the partition, root format, normal open and full check unchanged. Old readers can ignore the separate file. Versioned and mutable profiles rebuild visibility from authoritative rows and reject exporting MPI1.
 
 ## Example
 

@@ -1,10 +1,10 @@
 # Snapshot-bound cursors
 
-[Roadmap](../../README.md) · [Development stage](../stages/1.21.0.md) · [Performance plan](../performance-plan.md#experimental-paths-in-1210) · [Batch reader](32-batch-reader.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Performance plan](../performance-plan.md#experimental-paths-in-1210) · [Batch reader](32-batch-reader.md)
 
 ## Implemented behavior
 
-Experimental in the 1.21.0 development tree for the append-only Trade profile. The [Python](../../clients/python/README.md#ordered-streaming-on-the-development-worker) and [Node.js](../../clients/nodejs/README.md#ordered-streaming-on-the-development-worker) examples read the first projected page and release the cursor. Use `stream(size)` for row pages or [column batches](50-column-buffers.md) to avoid constructing individual trades.
+Experimental in 1.21.0 for the append-only Trade profile. The [Python](../../clients/python/README.md#ordered-streaming-on-the-1210-worker) and [Node.js](../../clients/nodejs/README.md#ordered-streaming-on-the-1210-worker) examples read the first projected page and release the cursor. Use `stream(size)` for row pages or [column batches](50-column-buffers.md) to avoid constructing individual trades.
 
 One [worker cursor](../../src/engine/host/stream.rs) owns a single pinned prefix through the [physical frame reader](../../src/engine/streaming.rs). It checks frame integrity, ascending IDs and cross-frame ties while reading. Equal IDs keep physical order. A later inversion returns `ContractMismatch`. An integrity failure can arrive after successful pages. Exhaust the iterator to verify the whole snapshot. Use `scan()` for sorting and all-or-error collection. Existing scans, named views, mutable files and `batches()` retain their contracts.
 

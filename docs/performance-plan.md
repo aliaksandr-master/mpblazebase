@@ -24,11 +24,11 @@ The last comparison changes acknowledgment and grouping. It cannot establish an 
 | --- | --- |
 | [1.19.0](stages/1.19.0.md) | Client MultiGet · Can one RPC and one snapshot replace repeated point reads? |
 | [1.20.0](stages/1.20.0.md) | Sharded writes · Can independent UTC files progress in parallel at equal durability? |
-| [1.21.0](stages/1.21.0.md) (development) | Parallel reads, OHLCV, routing policies, indexing, ingestion and client column streams. |
+| [1.21.0](stages/1.21.0.md) | Parallel reads, OHLCV, routing policies, indexing, ingestion and client column streams. |
 
 ## Experimental paths in 1.21.0
 
-The [development batch](stages/1.21.0.md) groups the following experiments. Each feature records its scope, constraints and acceptance checks. Apply the [release checks](compatibility.md#release-checks) before promotion.
+The [1.21.0 release](stages/1.21.0.md) groups the following experiments. Each feature records its scope, constraints and acceptance checks. Apply the [release checks](compatibility.md#release-checks) before promotion.
 
 | Workload | Measurement question |
 | --- | --- |

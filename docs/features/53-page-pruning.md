@@ -1,10 +1,10 @@
 # Page bounds and Bloom filters
 
-[Roadmap](../../README.md) · [Development batch](../stages/1.21.0.md) · [Condition cache](37-condition-cache.md)
+[Roadmap](../../README.md) · [1.21.0](../stages/1.21.0.md) · [Condition cache](37-condition-cache.md)
 
 ## Implemented behavior
 
-Rust `mpblaze-base` 1.21.0 development, experimental. Pass a nonzero byte budget to [indexed_snapshot](48-index-reuse.md) to build [page summaries](../../src/engine/index/filters.rs) from verified, decoded columns. The limit is 8 MiB per directory. The reader reserves a fixed allowance per summary for two bounds and a 2,048-bit Bloom filter with three BLAKE3 probes. Pages beyond the budget use normal reads. The reported `filter_bytes` includes the allocated summary vector and retained string or binary bytes. `bloom_bytes` counts used bit arrays within that total.
+Rust `mpblaze-base` 1.21.0, experimental. Pass a nonzero byte budget to [indexed_snapshot](48-index-reuse.md) to build [page summaries](../../src/engine/index/filters.rs) from verified, decoded columns. The limit is 8 MiB per directory. The reader reserves a fixed allowance per summary for two bounds and a 2,048-bit Bloom filter with three BLAKE3 probes. Pages beyond the budget use normal reads. The reported `filter_bytes` includes the allocated summary vector and retained string or binary bytes. `bloom_bytes` counts used bit arrays within that total.
 
 All six comparisons use the existing typed comparator. NULL never matches. A non-null constant excludes a different equality and excludes inequality to itself. For endpoints over 64 bytes only membership evidence is retained. An all-null page cannot match any supported comparison. A conjunction needs only one impossible term to reject a group. Only negative Bloom probes can reject a candidate. Filters never select rows, resolve versions or override ordering and limits.
 
