@@ -107,6 +107,6 @@ Every stage must provide all of the following before it can be marked Ready.
 
 Verified: local release checks for experimental profiles | Assumptions: cooperative clients | Check before sharing: target storage and client versions.
 
-## Managed batch on dev
+## Managed reads in 1.22.0
 
-[Admission and cache](features/56-managed-reads.md), [external runs](features/45-shard-reads.md#bounded-shard-pages) and [snapshot copies](features/07-concurrency.md#publish-an-independent-snapshot) use additional Rust entry points. The existing public option literals, client operation registry, storage profiles and file format stay unchanged. Scratch files are private to a query. An exported snapshot uses the source profile and a separate inode. The [comparison](performance-plan.md#local-comparison) cross-reads and appends the strict fixture with both cores.
+[Admission and cache](features/56-managed-reads.md), [external runs](features/45-shard-reads.md#bounded-shard-pages) and [snapshot copies](features/07-concurrency.md#publish-an-independent-snapshot) use [experimental Rust entry points in 1.22.0](stages/managed-reads.md). The existing public option literals, client operation registry, storage profiles and file format stay unchanged. Scratch files are private to a query. An exported snapshot uses the source profile and a separate inode. The [comparison](performance-plan.md#local-comparison) cross-reads and appends the strict fixture with both cores.

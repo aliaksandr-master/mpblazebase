@@ -1,12 +1,14 @@
 # Managed read memory
 
-[Roadmap](../../README.md#features) · [Batch](../stages/managed-reads.md) · [Parallel scans](39-parallel.md)
+[Roadmap](../../README.md#features) · [1.22.0](../stages/managed-reads.md) · [Parallel scans](39-parallel.md)
 
 ## Acceptance checks
 
 Share a budget between two active cursors and a shard query. Reject excess work before dispatch. Release reservations on failure and drop. Exercise page reuse, eviction, independent generations and input damage. Check identical values with a zero-byte cache.
 
-## Development implementation
+## Implemented behavior
+
+**Experimental in Rust 1.22.0**
 
 The Rust [admission pool](../../src/engine/memory.rs) is opt-in. Share one `MemoryBudget` or its clones. Independent pools do not coordinate. The scope is a process. Old entry points retain their limits. The unit is bytes of reserved work. This is an estimate, with no control over allocator fragmentation, OS cache, stacks, handles, schema and recovery metadata, caller-owned results or other allocations in the process.
 
@@ -28,4 +30,4 @@ Hits require the same guard, offset, length, file change time and size. They pas
 
 See the [guide example](../user-guide.md#share-a-memory-budget), [memory tests](../../src/engine/memory.tests.rs), [aggregate tests](../../tests/aggregates/mod.rs) and [sealed fallback tests](../../tests/sealing/mod.rs).
 
-Verified: local Rust tests | Assumptions: cooperative local files | Check before sharing: release version and target memory headroom.
+Verified: local Rust tests | Assumptions: cooperative local files | Check before sharing: target memory headroom.

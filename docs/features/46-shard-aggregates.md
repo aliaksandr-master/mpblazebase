@@ -26,4 +26,6 @@ Verified: local Rust tests | Assumptions: compatible local profile | Check befor
 
 ## Bounded candles
 
-The [managed batch](../stages/managed-reads.md) adds `ShardedTable::ohlcv_bounded` for fixed-width files. It accepts the same [work limits](45-shard-reads.md#bounded-shard-pages) as `read_bounded`. Without pagination the [reducer](../../src/engine/table/shards/read/totals.rs) admits the largest active file estimates and all partials before dispatch. With pagination it folds the globally ordered page directly, including when runs spill. A cancelled operation returns no candle. The [comparison tests](../../src/engine/table/shards/read/bounded.tests.rs) include negative times, nulls and repeated positions across days.
+**Experimental in Rust [1.22.0](../stages/managed-reads.md)**
+
+For fixed-width files, `ShardedTable::ohlcv_bounded` accepts the same [work limits](45-shard-reads.md#bounded-shard-pages) as `read_bounded`. Without pagination the [reducer](../../src/engine/table/shards/read/totals.rs) admits the largest active file estimates and all partials before dispatch. With pagination it folds the globally ordered page directly, including when runs spill. A cancelled operation returns no candle. The [comparison tests](../../src/engine/table/shards/read/bounded.tests.rs) include negative times, nulls and repeated positions across days.

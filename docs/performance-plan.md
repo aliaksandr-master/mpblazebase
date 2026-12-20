@@ -25,7 +25,7 @@ The last comparison changes acknowledgment and grouping. It cannot establish an 
 | [1.19.0](stages/1.19.0.md) | Client MultiGet · Can one RPC and one snapshot replace repeated point reads? |
 | [1.20.0](stages/1.20.0.md) | Sharded writes · Can independent UTC files progress in parallel at equal durability? |
 | [1.21.0](stages/1.21.0.md) | Parallel reads, OHLCV, routing policies, indexing, ingestion and client column streams. |
-| [Managed reads](stages/managed-reads.md) | Can bounded reads, external sorting and independent snapshots preserve visibility and latency? |
+| [1.22.0](stages/managed-reads.md) | Managed reads, external sorting, bounded OHLCV and independent snapshots. |
 
 ## Experimental paths in 1.21.0
 
@@ -109,7 +109,7 @@ Verified: local 1.18.0 baseline and development scale fixture | Assumptions: coo
 
 ## Local comparison
 
-[Managed batch](stages/managed-reads.md) · [Run instructions](development.md#compare-local-engines)
+[1.22.0 managed reads](stages/managed-reads.md) · [Run instructions](development.md#compare-local-engines)
 
 One local experiment on Apple M5 Max, arm64 Darwin 27.2.0, local APFS, Rust 1.100.1 dist, CPython 3.12.14 and SQLite 3.53.1. The candidate is the managed batch based on `95a4a63`. The reference is the published 1.21.0 archive. Both Rust consumers read and append the other's files. The [driver](../scripts/compare.py) creates 8,192 unique IDs, integer prices, timestamps shuffled within 4,096-row blocks (seed 42) and integer volumes. Input SHA-256 `d281af925f79536e60a71145d07915eb99571e81a870ee443b2f6c1da355c438`. Checks compare complete rows, ordered output and exact OHLCV. No nulls, corrections, competing writers or cache flushes. Device type, background load and physical I/O were uncontrolled.
 
