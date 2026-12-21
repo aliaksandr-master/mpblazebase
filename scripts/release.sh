@@ -41,15 +41,37 @@ checksum() {
     shasum -a 256 "$archive" | awk 'NR == 1 {print $1}'
 }
 
+# Cargo packages the core without the workspace-only re-export. Remove
+# exactly that stanza from the reference, never from the archive under test.
+registry_lock() {
+    perl -0777 -e '
+        my $lock = <STDIN> // "";
+        my $local = qq{[[package]]\nname = "mpblaze-base-vector"\nversion = "0.1.0"\n}
+                  . qq{dependencies = [\n "mpblaze-base",\n]\n\n};
+        ($lock =~ s/^\Q$local\E(?=\[\[package\]\]\n)//mg) == 1
+            or die "Unexpected workspace lockfile layout.\n";
+        print $lock;
+    '
+}
+
+check_lock() {
+    local file=${archive%.crate}/Cargo.lock
+    registry_lock | cmp -s - "$file" || fail "Packaged lockfile differs from the dependency graph."
+    tar -xOzf "$archive" "mpblaze-base-$version/Cargo.lock" | cmp -s - "$file" ||
+        fail "Archive lockfile differs from the tested lockfile."
+}
+
 # Cargo's include patterns can pick up ignored files even on a clean checkout.
 check_archive() {
     local head=$1 dir=${archive%.crate} path
+    git cat-file blob "$head:Cargo.lock" | check_lock
     tar -tzf "$archive" | while IFS= read -r path; do
         [[ $path == "mpblaze-base-$version/"* ]] || fail "Unexpected archive root."
         path=${path#*/}
         case "/$path" in
             */../* | */.env* | */dotenv* | *.pem) fail "Unexpected archive path." ;;
             /Cargo.toml) continue ;; # Cargo generates this from Cargo.toml.orig.
+            /Cargo.lock) continue ;; # Already compared with the committed graph and tar member.
             /.cargo_vcs_info.json)
                 jq -e --arg head "$head" '.git.sha1 == $head and (.git.dirty != true)' "$dir/$path" >/dev/null
                 continue
@@ -77,7 +99,10 @@ package() {
     archive_cargo package --locked --offline --frozen --allow-dirty
     local dir=${archive%.crate}
     local file
-    for file in Cargo.toml.orig Cargo.lock LICENSE NOTICE README.md docs/getting-started.md docs/user-guide.md \
+    check_lock <Cargo.lock
+    for file in Cargo.toml.orig LICENSE NOTICE README.md docs/getting-started.md docs/user-guide.md \
+        docs/multi-model.md clients/rust/examples/multimodel.rs clients/rust/examples/compiled/link.rs \
+        clients/rust/examples/measure_models.rs clients/rust/examples/ttl.rs clients/rust/examples/ttl.toml \
         docs/development.md docs/performance-plan.md \
         clients/conformance/previous.mjs clients/conformance/previous.py \
         clients/rust/examples/shards.rs clients/rust/examples/shard_queries.rs \
