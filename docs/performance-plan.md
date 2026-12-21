@@ -69,6 +69,10 @@ Use the [release process](development.md#release-procedure) to group future work
 | --- | --- |
 | [Optional local transport](features/55-local-transport.md) | Is pipe transfer still dominant after column delivery? |
 | [Retention at compaction](stages/ttl.md) | Measure preview cost, rewrite bytes and writer p99 with no policy, sparse matches and full expiry. |
+| [TTL `GROUP BY ... SET`](features/57-ttl.md#column-resets-and-planned-actions) | Verify that rollups group by a primary-key prefix and count each row once across retries and late arrivals. |
+| [TTL `RECOMPRESS CODEC(...)`](features/57-ttl.md#column-resets-and-planned-actions) | Recompress a part only when every surviving row qualifies. Verify identical decoded values and compare size and rewrite cost. |
+| [TTL `TO DISK`](features/57-ttl.md#column-resets-and-planned-actions) | Verify that a fully eligible part moves atomically to the named disk and remains readable after interruption. |
+| [TTL `TO VOLUME`](features/57-ttl.md#column-resets-and-planned-actions) | Verify atomic placement of a fully eligible part on the named volume and reject unsupported destinations. |
 
 ## Shard scale run
 
