@@ -21,11 +21,19 @@ approved_on:
 
 A tuple of immutable field values that groups all versions of a record. A partition groups identities, a sort key orders rows.
 
+#### A749. Relationship key
+
+A declared value used to match records across sources. It may repeat even when record identities are unique. For example, two distinct trades can reference the same instrument.
+
 ### B. Commit and recovery
 
 #### B499. Root
 
 A checksummed slot naming one coherent generation of partition metadata. A generation may advance without a new logical write.
+
+#### B749. Snapshot set
+
+The source identities, pinned generations and visibility boundaries used by one query under one catalog revision. Independent pins alone give no common commit instant.
 
 ### C. Concurrent ingestion
 
@@ -60,6 +68,10 @@ The fields a reader requests plus any dependencies needed to resolve versions, e
 #### G499. Aggregate state
 
 A versioned partial result with a merge operation and a finalizer. Reversible states may also support subtraction of earlier contributions.
+
+#### G749. Ranking unit
+
+The entity counted by a ranking limit. A top ten of instruments counts each instrument once even when a later join returns many trades per instrument.
 
 ### H. Deployment
 
