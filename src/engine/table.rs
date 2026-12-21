@@ -2,18 +2,21 @@
 mod evolution;
 mod settings;
 mod shards;
+mod ttl;
 pub use evolution::{DayMigration, EvolvingDay};
 pub use shards::{
     ShardLayout, ShardLease, ShardOhlcv, ShardOutcome, ShardPolicy, ShardQuery, ShardReadStats,
     ShardRoute, ShardRows, ShardWork, ShardWriter, ShardedTable,
 };
+pub(in crate::engine) use ttl::TtlBinding;
+pub use ttl::TtlMaintenanceStatus;
 
 use std::{
     collections::BTreeMap,
     convert::Infallible,
     io,
     path::Path,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use jiff::{
@@ -113,8 +116,10 @@ struct Active {
 /// A table with an immutable timestamp key and one strict, raw file per UTC day.
 /// The caller controls the root and its contents as required by [`TableRoot`].
 pub struct DailyTable {
-    root: TableRoot,
-    active: RwLock<Arc<Active>>,
+    root: Arc<TableRoot>,
+    active: Arc<RwLock<Arc<Active>>>,
+    gate: Arc<Mutex<()>>,
+    maintenance: Option<ttl::Maintenance>,
 }
 
 /// One independent submission. A ticket is meaningful only in its partition.
@@ -140,12 +145,12 @@ impl TableFactory for Local {
     }
 
     fn open(&self, settings: &Settings) -> Result<DailyTable> {
-        let table = DailyTable::load(&settings.root)?;
-        let stored = table.current()?;
-        if settings.version != stored.settings.version || settings.toml != stored.settings.toml {
+        let root = TableRoot::open(&settings.root)?;
+        let (stored, definition) = Settings::from_toml(settings.root.clone(), root.read_config()?)?;
+        if settings.version != stored.version || settings.toml != stored.toml {
             return Err(Error::ContractMismatch);
         }
-        Ok(table)
+        DailyTable::new(root, stored, definition)
     }
 }
 
@@ -162,6 +167,7 @@ impl Control for DailyTable {
             || next.field != current.definition.field
             || next.sealing != current.definition.sealing
             || next.schema != current.definition.schema
+            || next.ttl.is_some() != current.definition.ttl.is_some()
         {
             return Err(Error::ContractMismatch);
         }
@@ -196,17 +202,24 @@ impl DailyTable {
     fn create(settings: &Settings, definition: Definition) -> Result<Self> {
         let root = TableRoot::open(&settings.root)?;
         root.write_config(None, &settings.toml)?;
-        Ok(Self::new(root, settings.clone(), definition))
+        Self::new(root, settings.clone(), definition)
     }
 
-    fn new(root: TableRoot, settings: Settings, definition: Definition) -> Self {
-        Self {
-            root,
-            active: RwLock::new(Arc::new(Active {
+    fn new(root: TableRoot, settings: Settings, definition: Definition) -> Result<Self> {
+        let managed = definition.ttl.is_some();
+        let mut table = Self {
+            root: Arc::new(root),
+            active: Arc::new(RwLock::new(Arc::new(Active {
                 settings,
                 definition,
-            })),
+            }))),
+            gate: Arc::new(Mutex::new(())),
+            maintenance: None,
+        };
+        if managed {
+            table.maintenance = Some(ttl::Maintenance::start(&table)?);
         }
+        Ok(table)
     }
 
     fn current(&self) -> Result<Arc<Active>> {
@@ -223,7 +236,7 @@ impl DailyTable {
         let directory = TableRoot::open(root)?;
         let (settings, definition) =
             Settings::from_toml(root.to_owned(), directory.read_config()?)?;
-        Ok(Self::new(directory, settings, definition))
+        Self::new(directory, settings, definition)
     }
 
     /// Show the effective route for a signed Unix timestamp in nanoseconds.
@@ -242,6 +255,11 @@ impl DailyTable {
     }
 
     fn access(&self, active: &Active, id: PartitionId, create: bool) -> Result<Partition> {
+        let _gate = self.gate.lock().map_err(|_| Error::UnknownOutcome)?;
+        self.access_unlocked(active, id, create)
+    }
+
+    fn access_unlocked(&self, active: &Active, id: PartitionId, create: bool) -> Result<Partition> {
         let (day, path) = route(id)?;
         let spec = active.definition.options(id)?;
         let mut file = if create {
@@ -254,6 +272,11 @@ impl DailyTable {
             index: active.definition.index,
             max_rows: active.definition.max_rows,
         });
+        file.ttl_binding = active
+            .definition
+            .ttl
+            .as_ref()
+            .map(|rules| TtlBinding::new(self, active, Arc::clone(rules)));
         Ok(file)
     }
 
@@ -320,6 +343,7 @@ impl DailyTable {
     // Validate identity before reporting a closed day. No rows are exposed
     // here, so a late arrival need not verify an entire archive.
     fn probe(&self, active: &Active, id: PartitionId) -> Result<Phase> {
+        let _gate = self.gate.lock().map_err(|_| Error::UnknownOutcome)?;
         let mut spec = active.definition.options(id)?;
         spec.storage.read_only = true;
         let expected = Header::requested(&spec)?;

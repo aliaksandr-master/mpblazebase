@@ -67,6 +67,12 @@ In versioned mode, compare (revision, commit_seq, op_index) within the snapshot.
 
 Reserve disjoint output and append extents. Rebase against the latest root. Recycle space only after both slots, jobs, mappings and reader pins release it.
 
+#### E749. Retention at compaction
+
+The [TTL profile](../features/57-ttl.md) binds a policy revision and one UTC cutoff to a complete partition snapshot. Resolve visible rows before testing eligibility. Reject a stale candidate. Publish logical changes and dependent cache invalidations together under a new commit sequence. Purely physical rewrites preserve the sequence.
+
+On dev the daily owner sweeps day files and checks the settings generation under the configuration lock at publication. The MPT1 checkpoint and the new root share the existing bank switch. Commit TTL deletion provenance, rule deadlines and any retained row together. Keep [recovery data](../features/57-ttl.md#restore-deleted-rows) outside ordinary scans. Preserve explicit deletion evidence across compactions. Commit restored rows, consumed markers and protection together, independently of the current policy.
+
 ### F. Evolution
 
 #### F499. Compatible readers

@@ -303,7 +303,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Header> {
     if d.state != OPEN
         || !matches!(
             d.page_layout.get(),
-            0..=2 | 4 | 8 | 12 | 24 | 28 | super::DICTIONARY_LAYOUT
+            0..=2 | 4 | 8 | 12 | 24 | 28 | 72 | 76 | 200 | 204 | super::DICTIONARY_LAYOUT
         )
     {
         return Err(Error::Unsupported);

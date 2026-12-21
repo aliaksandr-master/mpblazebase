@@ -1,5 +1,6 @@
 //! The daily route binds an immutable timestamp key to the file contract.
 
+use crate::compaction::ttl::Rule;
 use crate::{
     Error, PartitionId, Result,
     accelerators::{FileMode, FileOptions},
@@ -8,6 +9,7 @@ use crate::{
     schema::{DataType, Direction, Field, FieldId, Record, SortKey},
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 use toml_edit::{Array, ArrayOfTables, Document, DocumentMut, Item, Table, Value, value};
 
 const ROUTE: &[(&str, &str)] = &[
@@ -35,22 +37,27 @@ fn storage_profile(mode: &FileMode) -> [(&'static str, &'static str); 5] {
 fn file_options(
     mode: &FileMode,
     sealing: bool,
+    ttl: bool,
     table_id: [u8; 16],
     id: PartitionId,
     schema: Record,
 ) -> Result<FileOptions> {
     let mut options = match mode {
         FileMode::AppendOnly => FileOptions::append_only(table_id, id, schema),
-        FileMode::Versioned if sealing => FileOptions::mutable(table_id, id, schema),
+        FileMode::Versioned if sealing || ttl => FileOptions::mutable(table_id, id, schema),
         FileMode::Versioned => FileOptions::versioned(table_id, id, schema),
     };
     if sealing {
         options.enable_sealing()?;
     }
+    if ttl {
+        options.enable_table_ttl()?;
+    }
     Ok(options)
 }
 
 pub(super) struct Definition {
+    pub ttl: Option<Arc<Vec<Rule>>>,
     mode: FileMode,
     pub sealing: bool,
     pub table_id: [u8; 16],
@@ -69,7 +76,7 @@ impl Definition {
         mode: FileMode,
         sealing: bool,
     ) -> Result<Self> {
-        let header = Header::requested(&file_options(&mode, sealing, table_id, 0, schema)?)?;
+        let header = Header::requested(&file_options(&mode, sealing, false, table_id, 0, schema)?)?;
         // Check the descriptor size before any partition can be created.
         header.encode()?;
         let schema = header.schema;
@@ -83,6 +90,7 @@ impl Definition {
             .position(|f| f.id == field && f.data_type.name == "timestamp")
             .ok_or(Error::InvalidSchema)?;
         Ok(Self {
+            ttl: None,
             mode,
             sealing,
             table_id,
@@ -98,6 +106,7 @@ impl Definition {
         file_options(
             &self.mode,
             self.sealing,
+            self.ttl.is_some(),
             self.table_id,
             id,
             self.schema.clone(),
@@ -280,6 +289,9 @@ pub(super) fn parse(settings: &Settings) -> Result<Definition> {
     if version != settings.version {
         return Err(Error::ContractMismatch);
     }
+    if let Some(rules) = &definition.ttl {
+        crate::engine::ttl::policy::validate_windows(rules)?;
+    }
     Ok(definition)
 }
 
@@ -443,6 +455,17 @@ fn decode(toml: &str) -> Result<(u64, Definition)> {
             .iter()
             .map(|(key, _)| key.to_owned())
             .collect();
+    }
+    if document.remove("ttl").is_some() {
+        let settings = Settings {
+            root: PathBuf::new(),
+            version: generation,
+            toml: toml.to_owned(),
+        };
+        definition.ttl =
+            crate::engine::ttl::policy::bind_stored(&settings, &definition.schema)?.map(Arc::new);
+        // Validate the mandatory profile and descriptor before accepting settings.
+        Header::requested(&definition.options(0)?)?.encode()?;
     }
     finish(&document)?;
     Ok((generation, definition))

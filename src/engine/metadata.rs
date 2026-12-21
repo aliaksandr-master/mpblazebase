@@ -51,6 +51,14 @@ const MUTATIONS: FeatureRequirement = FeatureRequirement {
     id: 0x4d50_4d31,
     version: 1,
 };
+const TTL: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_5431,
+    version: 1,
+};
+const TABLE_TTL: FeatureRequirement = FeatureRequirement {
+    id: 0x4d50_5731,
+    version: 1,
+};
 
 fn require_versioned(profile: &mut FileProfile) {
     profile.required_readers.push(VERSIONED);
@@ -81,6 +89,33 @@ fn page_features(schema: &Record) -> &'static [FeatureRequirement] {
 }
 
 impl FileOptions {
+    pub(in crate::engine) fn enable_table_ttl(&mut self) -> Result<()> {
+        let mut profile = self.profile.clone();
+        for feature in [COMPACTION, TTL, TABLE_TTL] {
+            if !profile.required_readers.contains(&feature) {
+                profile.required_readers.push(feature.clone());
+                profile.required_writers.push(feature);
+            }
+        }
+        self.profile = Header::from_options(self, profile, &self.compression)?.profile;
+        Ok(())
+    }
+
+    /// Enable durable TTL policy and recovery metadata on a raw compactable file.
+    ///
+    /// # Errors
+    /// Rejects incompatible profiles without changing these options.
+    pub fn enable_ttl(&mut self) -> Result<()> {
+        let mut profile = self.profile.clone();
+        for feature in [COMPACTION, TTL] {
+            if !profile.required_readers.contains(&feature) {
+                profile.required_readers.push(feature.clone());
+                profile.required_writers.push(feature);
+            }
+        }
+        self.profile = Header::from_options(self, profile, &self.compression)?.profile;
+        Ok(())
+    }
     /// Select raw append-only storage with strict barriers on a local filesystem.
     #[must_use]
     pub fn append_only(table_id: [u8; 16], partition: u64, schema: Record) -> Self {
@@ -227,6 +262,13 @@ pub(super) struct Header {
 }
 
 impl Header {
+    pub(super) fn table_ttl(&self) -> bool {
+        self.profile.required_readers.contains(&TABLE_TTL)
+    }
+
+    pub(super) fn ttl(&self) -> bool {
+        self.profile.required_readers.contains(&TTL)
+    }
     pub(super) fn journal(&self) -> bool {
         self.profile.required_readers.first() == Some(&JOURNAL)
     }
@@ -252,6 +294,8 @@ impl Header {
             | (u16::from(self.mutations()) << 2)
             | (u16::from(self.compactable()) << 3)
             | (u16::from(self.sealable()) << 4)
+            | (u16::from(self.ttl()) << 6)
+            | (u16::from(self.table_ttl()) << 7)
     }
 
     pub(super) fn buffered(options: &FileOptions) -> Result<Self> {
@@ -277,6 +321,8 @@ impl Header {
             && self.mutations() == expected.mutations()
             && self.compactable() == expected.compactable()
             && self.sealable() == expected.sealable()
+            && self.ttl() == expected.ttl()
+            && self.table_ttl() == expected.table_ttl()
     }
 
     pub(super) fn requested(options: &FileOptions) -> Result<Self> {
@@ -333,6 +379,22 @@ impl Header {
             self.mutations(),
             self.compactable(),
         ) {
+            (None, false, true)
+                if layout.is_empty() && self.ttl() && self.table_ttl() && !self.sealable() =>
+            {
+                &[COMPACTION, TTL, TABLE_TTL]
+            }
+            (Some(_), true, true)
+                if layout.is_empty() && self.ttl() && self.table_ttl() && !self.sealable() =>
+            {
+                &[VERSIONED, MUTATIONS, COMPACTION, TTL, TABLE_TTL]
+            }
+            (None, false, true) if layout.is_empty() && self.ttl() && !self.sealable() => {
+                &[COMPACTION, TTL]
+            }
+            (Some(_), true, true) if layout.is_empty() && self.ttl() && !self.sealable() => {
+                &[VERSIONED, MUTATIONS, COMPACTION, TTL]
+            }
             (None, false, true) if layout.is_empty() && self.sealable() => &[COMPACTION, SEALING],
             (Some(_), true, true) if layout.is_empty() && self.sealable() => {
                 &[VERSIONED, MUTATIONS, COMPACTION, SEALING]

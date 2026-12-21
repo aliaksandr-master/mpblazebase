@@ -62,6 +62,13 @@ Each area uses a stable letter and three digits. Insert new cases between their 
 - Start with segments A and B. Append D while C replaces their contents. Publication exposes C and D or abandons C. A pinned earlier reader continues to use A and B.
 - Every successful concurrent append remains visible through the appropriate snapshot after a merge.
 
+### E749. Retention at compaction
+
+- An opt-in [TTL policy](../features/57-ttl.md) marks a visible row as eligible when its condition is true and any deadline has been reached. Preview has no side effects.
+- At the seventh anniversary, a seven-year deadline matches but a strict older-than condition does not. Bind the same cutoff for every row of the attempt. A table policy applies to existing and future writable partitions.
+- Leave an eligible row readable until publication. If a correction clears the flag before publication, discard the stale rewrite and evaluate the new winner on retry.
+- The [recovery window](../features/57-ttl.md#configure-recovery-per-rule) starts at deletion publication and excludes its end. Restore a deleted occurrence once. Skip a superseding write or explicit point or range deletion. Protect restored rows from the matching rules until release or replacement.
+
 ## F. Evolution
 
 ### F499. Compatible readers

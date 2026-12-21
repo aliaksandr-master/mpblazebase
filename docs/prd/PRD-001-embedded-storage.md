@@ -90,6 +90,13 @@ No SQL server, distributed consensus, cross-partition transaction, required stan
 - Priority: must
 - Acceptance criterion: Every successful concurrent append remains visible through the appropriate snapshot after a merge.
 
+#### E749. Retention at compaction
+
+- Requirement: Declare [TTL rules](../features/57-ttl.md) once in table TOML or use typed Rust rules on standalone partitions. Select rows by one field, a compound condition, a deadline or both time and condition. Preview eligibility before compaction.
+- Rationale: An application can retain exceptions and expire other rows without issuing one write per key.
+- Priority: planned
+- Acceptance criterion: Expire rows only on successful covering compaction. Allow a separate recovery period per delete rule. Restoring TTL deletions must preserve explicit deletions, newer writes and pinned readers.
+
 ### F. Evolution
 
 #### F499. Compatible readers

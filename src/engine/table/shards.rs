@@ -200,8 +200,14 @@ impl ShardLayout {
                     .rsplit_once("\n[shards]\n")
                     .ok_or(Error::InvalidSchema)?;
                 let (_, def) = Settings::from_toml(config.root.clone(), daily.to_owned())?;
-                DailyTable::new(root, config.clone(), def)
+                if def.ttl.is_some() {
+                    return Err(Error::Unsupported);
+                }
+                DailyTable::new(root, config.clone(), def)?
             } else {
+                if super::settings::parse(config)?.ttl.is_some() {
+                    return Err(Error::Unsupported);
+                }
                 Local.open(config)?
             };
             let active = table.current()?;

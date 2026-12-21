@@ -1,5 +1,7 @@
 //! Compaction contracts.
 
+pub mod ttl;
+
 use super::{PartitionId, Result};
 
 /// Compaction scheduling policy.

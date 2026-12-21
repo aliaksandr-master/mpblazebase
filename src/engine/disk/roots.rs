@@ -3,8 +3,8 @@
 use zerocopy::{FromBytes, IntoBytes, little_endian::U64};
 
 use super::{
-    Error, FRAME_LIMIT, FRAME_OVERHEAD, File, Hash, Phase, Prefix, Result, Root, SLOT_BODY,
-    SLOT_BYTES, STRIDE, Slot, read,
+    EMPTY_CHECKPOINT, Error, FRAME_LIMIT, FRAME_OVERHEAD, File, Hash, Phase, Prefix, Result, Root,
+    SLOT_BODY, SLOT_BYTES, STRIDE, Slot, read,
 };
 use crate::engine::{data::MAX_CELLS, metadata::Header};
 
@@ -16,6 +16,7 @@ const SEALED: u64 = 0b100;
 const MAX_COMMIT: u64 = (1 << 40) - 1;
 const ROW_MASK: u64 = (1 << 20) - 1;
 const _: () = assert!(MAX_CELLS as u64 <= ROW_MASK);
+const _: () = assert!((MAX_CELLS as u64) < EMPTY_CHECKPOINT);
 
 #[derive(FromBytes, IntoBytes)]
 #[repr(C)]
@@ -123,7 +124,12 @@ impl Layout {
         bytes
     }
 
-    fn decode(record: &Envelope, initial: Prefix, sealable: bool) -> Result<(Self, u64)> {
+    fn decode(
+        record: &Envelope,
+        initial: Prefix,
+        sealable: bool,
+        ttl: bool,
+    ) -> Result<(Self, u64)> {
         let required = record.required.get();
         let phase = match (sealable, required >> 61) {
             (false, SIGNATURE) => None,
@@ -135,6 +141,8 @@ impl Layout {
         let epoch = record.generation.get();
         let generation = required & MAX_COMMIT;
         let checkpoint_rows = (required >> 40) & ROW_MASK;
+        let empty = ttl && checkpoint_rows == EMPTY_CHECKPOINT;
+        let visible = if empty { 0 } else { checkpoint_rows };
         let bank = usize::from(required & (1 << 60) != 0);
         let start = initial.end + bank as u64 * BANK_BYTES;
         let active = record.end.get().checked_sub(start).ok_or(Error::Corrupt)?;
@@ -152,16 +160,16 @@ impl Layout {
         if active > BANK_BYTES
             || !overhead.is_multiple_of(FRAME_OVERHEAD)
             || !valid_phase
-            || checkpoint_rows > MAX_CELLS as u64
+            || (checkpoint_rows > MAX_CELLS as u64 && !empty)
             || (checkpoint_rows == 0
                 && (bank != 0
                     || base_generation != 0
                     || (phase == Some(Phase::Sealed) && generation != 0)))
             || (checkpoint_rows != 0
-                && (epoch == generation
+                && ((!ttl && epoch == generation)
                     || frames == 0
-                    || record.rows.get() < checkpoint_rows + frames - 1
-                    || (frames == 1 && record.rows.get() != checkpoint_rows)))
+                    || record.rows.get() < visible + frames - 1
+                    || (frames == 1 && record.rows.get() != visible)))
         {
             return Err(Error::Corrupt);
         }
@@ -179,7 +187,7 @@ impl Layout {
 
     // Closing freezes the current chain. Only the first sealed publication
     // can move it to the other bank. Empty partitions keep their initial root.
-    fn follows(self, root: Root, old: Self, previous: Root) -> bool {
+    fn follows(self, root: Root, old: Self, previous: Root, ttl: bool) -> bool {
         let same_generation = root.prefix.generation == previous.prefix.generation;
         match (old.phase, self.phase) {
             (Some(Phase::Open | Phase::Sealing), Some(Phase::Sealing))
@@ -197,23 +205,32 @@ impl Layout {
             }
             (None, None) | (Some(Phase::Open), Some(Phase::Open)) => {
                 if same_generation {
-                    self.checkpoint_rows == root.rows
+                    (self.checkpoint_rows == root.rows
+                        || (self.checkpoint_rows == EMPTY_CHECKPOINT && root.rows == 0))
                         && self.checkpoint_rows != 0
                         && (self.bank != old.bank || root == previous)
                 } else {
                     root.prefix.generation == previous.prefix.generation + 1
-                        && self.bank == old.bank
-                        && self.checkpoint_rows == old.checkpoint_rows
-                        && self.base_generation == old.base_generation
+                        && ((self.bank == old.bank
+                            && self.checkpoint_rows == old.checkpoint_rows
+                            && self.base_generation == old.base_generation)
+                            || (ttl
+                                && self.bank != old.bank
+                                && self.checkpoint_rows != 0
+                                && self.base_generation + 1 == root.prefix.generation
+                                && (self.checkpoint_rows == root.rows
+                                    || (self.checkpoint_rows == EMPTY_CHECKPOINT
+                                        && root.rows == 0))))
                 }
             }
             _ => false,
         }
     }
 
-    fn validate_pair(self, root: Root, slots: &[Slot; 2]) -> Result<()> {
+    fn validate_pair(self, root: Root, slots: &[Slot; 2], ttl: bool) -> Result<()> {
         if let Slot::Valid(previous, old) = slots[1 - self.index()]
-            && (old.epoch.checked_add(1) != Some(self.epoch) || !self.follows(root, old, previous))
+            && (old.epoch.checked_add(1) != Some(self.epoch)
+                || !self.follows(root, old, previous, ttl))
         {
             return Err(Error::Corrupt);
         }
@@ -230,6 +247,7 @@ impl Root {
     ) -> Result<(Self, Layout, [Slot; 2])> {
         let profile = Layout::initial(header);
         let compactable = profile.bank.is_some();
+        let ttl = Header::decode(header, true).is_ok_and(|header| header.ttl());
         let mut newest: Option<(Self, Layout, u64)> = None;
         let mut slots = [Slot::Empty; 2];
         for (index, status) in slots.iter_mut().enumerate() {
@@ -244,7 +262,7 @@ impl Root {
             let record: Envelope = zerocopy::transmute!(slot);
             let epoch = record.generation.get();
             let (layout, generation) = if compactable {
-                Layout::decode(&record, initial, profile.phase.is_some())?
+                Layout::decode(&record, initial, profile.phase.is_some(), ttl)?
             } else {
                 (Layout::legacy(epoch), epoch)
             };
@@ -261,7 +279,11 @@ impl Root {
                 payload_bytes: record.payload_bytes.get(),
             };
             if compactable {
-                root.validate(layout.start(initial), size)?;
+                root.validate_rows(
+                    layout.start(initial),
+                    size,
+                    layout.checkpoint_rows == EMPTY_CHECKPOINT,
+                )?;
             }
             *status = Slot::Valid(root, layout);
             if newest
@@ -273,7 +295,7 @@ impl Root {
         }
         let (root, layout, required) = newest.ok_or(Error::Corrupt)?;
         if compactable {
-            layout.validate_pair(root, &slots)?;
+            layout.validate_pair(root, &slots, ttl)?;
         } else {
             // Only the freshest intact envelope sets legacy requirements.
             if required != 0 {
@@ -285,6 +307,10 @@ impl Root {
     }
 
     fn validate(self, start: Prefix, size: u64) -> Result<()> {
+        self.validate_rows(start, size, false)
+    }
+
+    fn validate_rows(self, start: Prefix, size: u64, empty_checkpoint: bool) -> Result<()> {
         let frames = self.prefix.generation - start.generation;
         let expected = frames
             .checked_mul(FRAME_OVERHEAD)
@@ -293,7 +319,9 @@ impl Root {
         if self.prefix.end > size
             || expected != Some(self.prefix.end)
             || !(frames..=frames.saturating_mul(FRAME_LIMIT)).contains(&self.payload_bytes)
-            || !(frames..=frames.saturating_mul(MAX_CELLS as u64)).contains(&self.rows)
+            || !(frames.saturating_sub(u64::from(empty_checkpoint))
+                ..=frames.saturating_mul(MAX_CELLS as u64))
+                .contains(&self.rows)
             || (frames == 0 && self.prefix.hash != start.hash)
         {
             return Err(Error::Corrupt);

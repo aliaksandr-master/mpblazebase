@@ -57,6 +57,7 @@ fn check_profile(file: &Partition) -> Result<()> {
     if header.mutations()
         || header.journal()
         || header.sealable()
+        || header.ttl()
         || header.compactable() != file.schema().revision_field.is_none()
         || metadata::grouped(file.schema())
     {

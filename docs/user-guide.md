@@ -165,6 +165,43 @@ The four limits shown are defaults. Omit `fields_per_pass` to gather all fields 
 
 Compaction preserves visible values and logical version tokens. It discards superseded values, so mutation coverage describes the remaining physical groups. The checkpoint watermark conservatively includes the last covered commit. Keep a separate history if you need every change.
 
+## Expire and restore rows
+
+On dev, create a raw daily table with `Settings::daily` or `Settings::daily_versioned`. Append the following to the generated `settings.toml` string before `Local.create(&settings)`. Here `created_at` is a UTC nanosecond timestamp. No SQL or external scheduler is required.
+
+```toml
+[[ttl]]
+name = "old_trades"
+condition = "addYears(created_at, 7) < now64(9)"
+recoverable = true
+recovery_period = "30d"
+```
+
+This selects rows strictly older than seven calendar years. For expiry at the anniversary, replace the condition with `deadline = "created_at + INTERVAL 7 YEAR"`. See [two independent rules](../clients/rust/examples/ttl.toml). Recovery defaults to off.
+
+Keep the `DailyTable` open. Its worker waits one second between sweeps and retries busy days. Inspect `table.ttl_maintenance_status()?` for progress and errors. An open partition handle holds the file lock. Drop it to allow background expiry or call `file.run_ttl()?` on that handle. For an immediate sweep of a closed day use `table.run_ttl(day)?`. A standalone file requires `FileOptions::enable_ttl()`, policy installation and a call to compaction or `run_ttl`.
+
+Read the journal and choose a partition-local operation ID. The following restores the first listed operation. Check the report for conflicts or expired windows.
+
+```rust
+use mpblaze_base::{
+    compaction::ttl::recovery::{RecoveryControl, RestoreTarget},
+    query::Table,
+};
+use std::num::NonZeroUsize;
+
+let file = table.open_partition(day)?;
+let events = file.history(day, None, NonZeroUsize::MIN)?;
+if let Some(event) = events.first() {
+    let report = file.restore(day, RestoreTarget::Operation(event.operation))?;
+    println!("{report:?}");
+}
+```
+
+Only TTL deletions enter history. A newer winner or explicit deletion can block restoration. Restored versions stay protected from the matching rules until replaced or explicitly released with `file.release_protection(day, operation)?`. Running a restore twice cannot duplicate data. The [recovery contract](features/57-ttl.md#restore-deleted-rows) also supports selection by rule, key or append occurrence.
+
+For a staged rollout, create a managed table with root-level `ttl = []` and use the [reload protocol](features/12-configuration.md#reload-safely) to activate rules. Reload an empty list to stop new deletions without losing existing recovery rights. An unmanaged table cannot switch profiles by reload. Run `make test-integration FILTER=automatic_daily_ttl` for the [executable workflow](../tests/routing/ttl.rs).
+
 ## Seal a partition
 
 Use `FileOptions::enable_sealing()` before creating a new raw append-only or mutable partition. This reserves MPS1 and enables compaction. Pass the same options on reopen. A previously created MPC1 file cannot acquire the seal capability. The [Rust example](../clients/rust/examples/sealing.rs) creates, closes and verifies a new archive.

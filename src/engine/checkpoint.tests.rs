@@ -1,4 +1,58 @@
 use super::*;
+
+#[test]
+fn table_ttl_requires_explicit_owner_profile_before_first_commit() -> Result<()> {
+    let mut standalone = trades::options();
+    standalone.enable_ttl()?;
+    let mut managed = trades::options();
+    managed.enable_table_ttl()?;
+    let plain = Header::requested(&standalone)?;
+    let owned = Header::requested(&managed)?;
+    assert!(owned.ttl() && owned.table_ttl());
+    assert!(!plain.table_ttl());
+    assert!(!owned.matches_contract(&plain));
+    assert!(!plain.matches_contract(&owned));
+    assert_eq!(Header::decode(&owned.encode()?, false)?, owned);
+    assert_eq!(Header::decode(&plain.encode()?, false)?, plain);
+    Ok(())
+}
+
+#[test]
+fn ttl_checkpoint_preserves_tail_gaps_and_empty_metadata() -> Result<()> {
+    let mut options = trades::options();
+    options.enable_ttl()?;
+    let header = Header::requested(&options)?;
+    assert!(Header::decode(&header.encode()?, false)?.ttl());
+    let raw = data::encode(&header.schema, &[trades::trade(2, 1), trades::trade(4, 5)])?;
+    let origins = [(1, 3), (3, 5)];
+    let payload = encode_ttl(b"journal", &origins, &raw)?;
+    assert!(payload.ends_with(&raw));
+    assert_eq!(ttl_metadata(&payload)?, Some(b"journal".as_slice()));
+    let (pages, marks, tokens) = decode(&header, &payload, 4)?;
+    assert_eq!(pages, raw);
+    assert_eq!(marks, []);
+    assert_eq!(tokens, origins);
+    assert!(decode(&Header::requested(&trades::options())?, &payload, 4).is_err());
+    let payload = encode_ttl(b"retained", &[], &[])?;
+    let mut stream = Stream {
+        commit: 3,
+        groups: 0,
+        checkpoint_rows: super::super::disk::EMPTY_CHECKPOINT,
+        sealed: false,
+    };
+    let (pages, marks, origins) = stream.next(&header, &payload, None)?;
+    assert!(pages.is_empty() && marks.is_empty() && origins.is_empty());
+    assert_eq!(stream.commit, 4);
+    assert!(stream.next(&header, &payload, None).is_err());
+    for len in 4..payload.len() {
+        assert!(decode(&header, &payload[..len], 4).is_err());
+    }
+    assert!(encode_ttl(b"metadata", &[], &raw).is_err());
+    let before = Header::requested(&options)?;
+    assert!(options.enable_sealing().is_err());
+    assert_eq!(before, Header::requested(&options)?);
+    Ok(())
+}
 use crate::{
     accelerators::{FileFactory, FileOptions, IndexedReader, MultiGet},
     compaction::{Control, Policy},

@@ -34,6 +34,7 @@ mod seal;
 mod streaming;
 mod table;
 mod transfer;
+mod ttl;
 mod vector;
 use data::pages::grouped;
 
@@ -62,7 +63,7 @@ pub use streaming::StreamCursor;
 pub use table::{
     ArchiveTable, DailyTable, DayMigration, EvolvingDay, RouteOutcome, ShardLayout, ShardLease,
     ShardOhlcv, ShardOutcome, ShardPolicy, ShardQuery, ShardReadStats, ShardRoute, ShardRows,
-    ShardWork, ShardWriter, ShardedTable,
+    ShardWork, ShardWriter, ShardedTable, TtlMaintenanceStatus,
 };
 pub use transfer::TransferReport;
 pub use vector::PriceFilter;
@@ -96,6 +97,7 @@ pub struct Partition {
     index: Mutex<Option<index::Verified>>,
     header: Header,
     route: Option<table::Binding>,
+    ttl_binding: Option<table::TtlBinding>,
     state: Mutex<State>,
 }
 
@@ -176,8 +178,11 @@ fn create_with(
 fn open_with(options: &FileOptions, open: impl FnOnce(bool) -> Result<Disk>) -> Result<Partition> {
     let expected = Header::requested(options)?;
     let read_only = options.storage.read_only;
-    let disk = open(read_only)?;
+    let mut disk = open(read_only)?;
     let (header, usage) = validate_open(&disk, &expected, read_only)?;
+    if !read_only && header.ttl() {
+        disk.finish_ttl_switch(&header)?;
+    }
     let sealed = disk.phase() == disk::Phase::Sealed;
     let file = Partition::new(header, disk, usage, read_only);
     if sealed {
@@ -285,6 +290,7 @@ impl Partition {
             index: Mutex::default(),
             header,
             route: None,
+            ttl_binding: None,
             state: Mutex::new(State {
                 disk,
                 usage,
@@ -615,10 +621,10 @@ impl Capabilities for Partition {
                 }
             }
             if self.header.compactable() {
-                supported.extend([
-                    Capability::VerticalCompaction,
-                    Capability::WriteAmplificationLimit,
-                ]);
+                if !self.header.ttl() {
+                    supported.push(Capability::VerticalCompaction);
+                }
+                supported.push(Capability::WriteAmplificationLimit);
             }
             if self.header.mutations() {
                 supported.extend([Capability::ConditionalMutations, Capability::RangeDelete]);

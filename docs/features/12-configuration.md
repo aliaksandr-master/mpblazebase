@@ -2,6 +2,12 @@
 
 [Rust contract](../../src/config.rs) | [Roadmap](../../README.md)
 
+## TTL on dev
+
+The [retention stage](../stages/ttl.md) supports top-level `[[ttl]]` entries in `mpblaze.toml` for [table-wide rules](57-ttl.md#declare-rules-in-mpblazetoml). They are required settings, never hints or standalone `[compaction]` options. Declare the section at creation on a raw daily table. Use root-level `ttl = []` to suspend expiry on reload. Existing unmanaged profiles reject upgrades by reload. See the [operating guide](../user-guide.md#expire-and-restore-rows).
+
+Configure [recovery per delete rule](57-ttl.md#configure-recovery-per-rule) with `name`, `recoverable` and `recovery_period`. Reload affects future deletions only. A shorter period or a disabled policy cannot shorten an existing recovery window.
+
 ## Implemented behavior
 
 The [1.16.0 Rust example](../../clients/rust/examples/coordinated.rs) selects `local-mpq1` in the application. One local authority owns an existing MPQ1 profile. [Process tests](../../tests/coordinated.rs) exercise alias rejection, handoff and recovery. See the [operating guide](../user-guide.md#coordinate-local-processes).

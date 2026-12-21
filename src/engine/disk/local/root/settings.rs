@@ -56,7 +56,7 @@ impl TableRoot {
         })
     }
 
-    fn lock_config(&self) -> Result<File> {
+    pub(in crate::engine) fn lock_config(&self) -> Result<File> {
         let lock: File = openat(self.directory(), ".", directory_flags(), Mode::empty())
             .map_err(io::Error::from)?
             .into();
