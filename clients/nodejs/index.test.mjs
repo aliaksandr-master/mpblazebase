@@ -28,9 +28,10 @@ test('append-only and read-only clients preserve exact values, nulls and zero', 
     { id: trade.id + 1n, price: null, timestampNs: -1n },
     { id: trade.id + 2n, price: price(0n), timestampNs: 0n }
   ]
-  assert.equal(version, '1.0.0')
+  assert.equal(version, '1.1.0')
   assert.throws(() => new Client(), invalid)
   await using writer = await Client.open(path, { binary, create: true })
+  assert.match(writer.capabilities.coreVersion, /^2\./)
   const { profile, registryVersion, operations, functions } = writer.capabilities
   assert.equal(profile, 'append')
   assert.equal(registryVersion, 1)

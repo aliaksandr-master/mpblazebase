@@ -4,7 +4,7 @@
 
 ## Rust workflow in 2.0.0
 
-The [Rust quick guide](../multi-model.md) and [runnable example](../../clients/rust/examples/multimodel.rs) cover the first implementation. Existing columnar files need no conversion. Rebuild Rust applications with `mpblaze-base = "=2.0.0"`. Use a separate directory for each new store. The workspace vector prototype is a local re-export. Applications can import `mpblaze_base::vector` directly.
+The [Rust quick guide](../multi-model.md) and [runnable example](../../clients/rust/examples/multimodel.rs) cover the first implementation. Existing columnar files need no conversion. Upgrade [Trade adapters](../compatibility.md#trade-clients-in-200) to 1.1.0 before replacing the worker. Rebuild Rust applications with `mpblaze-base = "=2.0.0"`. Use a separate directory for each new store. The workspace vector prototype is a local re-export. Applications can import `mpblaze_base::vector` directly.
 
 Keep live indexes and matrices within RAM. Writes commit independently per shard. Rebuild materialized results when their source coverage changes. See the [measured lookup comparison](../multi-model.md#local-comparison) and [recovery limits](../multi-model.md#placement-and-recovery). The broader design includes future planner diagnostics beyond the current per-operator statistics.
 

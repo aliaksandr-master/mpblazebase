@@ -118,7 +118,8 @@ test('missing child pipes tolerate a late spawn error', async t => {
 
 test('reject incompatible declarations before confirming create', async t => {
   const malformed = [
-    hello + '\n', hello.replace('1.17.0', '1.16.99'), hello.replace('1.17.0', '2.0.0'),
+    hello + '\n', hello.replace('1.17.0', '1.16.99'), hello.replace('1.17.0', '3.0.0'),
+    hello.replace('1.17.0', '2.00.0'), hello.replace('1.17.0', '2.0.0-rc.1'),
     hello.replace('1.17.0', '1.017.0'), hello.replace('1.17.0', '1.17.00'),
     hello.replace('\n1\n', '\n2\n'), hello.replace('append', 'mutable'),
     hello.replace(ops, readOps), hello.replace(ops, ops + ',patch'), hello.replace(ops, ops + ',open'),
@@ -132,6 +133,17 @@ test('reject incompatible declarations before confirming create', async t => {
       await assert.rejects(Transport.open('file', { binary, create: true }), { code: 'Unsupported' })
       assert.deepEqual(worker.requests, [1])
       assert(worker.stdout.destroyed && worker.stdin.destroyed)
+    })
+  }
+})
+
+test('both worker generations negotiate the same Trade protocol', async t => {
+  for (const core of ['1.17.0', '1.23.0', '2.0.0', '2.1.3']) {
+    await t.test(core, async t => {
+      fake(t, { greeting: hello.replace('1.17.0', core) })
+      const transport = await Transport.open('file', { binary })
+      assert.equal(transport.capabilities.coreVersion, core)
+      await transport.close()
     })
   }
 })

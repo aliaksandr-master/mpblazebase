@@ -1,12 +1,12 @@
 # Node.js client
 
-**Experimental 1.0.0** · [Core 1.18.0](../../docs/stages/1.18.0.md) · [Client matrix](../README.md)
+**Experimental 1.1.0** · [Core 1.18.0](../../docs/stages/1.18.0.md) · [Client matrix](../README.md)
 
 ## Getting started
 
 Use an existing Node.js 24.21.0 executable and the local Rust worker. Set `NODE` to the executable if necessary. From the repository root run `make example-node`. The [example](example.mjs) creates a disposable mutable file, inserts a trade, patches it and reopens it read-only.
 
-Run `make package-node` for a standalone source archive at `target/mpblaze-node-1.0.0.tar.gz`. Extract into a fresh `mpblaze` directory in your application and import `./mpblaze/src/index.mjs`. Supply the trusted worker built by `make client-core`. This ESM package has [type declarations](src/index.d.mts) and no package dependencies.
+Run `make package-node` for a standalone source archive at `target/mpblaze-node-1.1.0.tar.gz`. Extract into a fresh `mpblaze` directory in your application and import `./mpblaze/src/index.mjs`. Supply the trusted worker built by `make client-core`. This ESM package has [type declarations](src/index.d.mts) and no package dependencies.
 
 ```js
 import { Client } from './mpblaze/src/index.mjs'
@@ -61,6 +61,8 @@ if (['stream', 'resume', 'cancel'].every(name => db.capabilities.operations.incl
 An inversion raises `ContractMismatch` and a damaged frame can fail after earlier pages. Only successful exhaustion verifies the scan. Use `for await` or call `return()` when stopping early. Garbage collection offers no prompt cancellation guarantee. One eight-byte continuation token fits the reserved request slot in addition to the ordinary queue budget.
 
 ## Release notes
+
+1.1.0 adds support for the 2.x worker with registry 1. Upgrade this adapter before switching to core 2.0.0. The Trade profiles and byte protocol are unchanged. Compatible 1.x workers from 1.17 onward remain supported.
 
 1.0.0 introduces [the typed API](index.test.mjs), [checked conversions](codec.test.mjs), [transport tests](transport.test.mjs), [three-client matrix](conformance.mjs) and [benchmarks](bench.mjs). See [development commands](../../docs/development.md#nodejs-workflow).
 

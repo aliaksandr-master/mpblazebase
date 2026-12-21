@@ -780,11 +780,11 @@ For a new process, call `shutdown()` then drop the authority before reopening. A
 
 ## Use Python
 
-The [Python 1.0.0 guide](../clients/python/README.md) covers creation, reopening, typed errors, conditional updates and cancellation. This adapter uses [two exact Trade profiles](../clients/conformance/README.md#trade-exchange) and a private local worker. Close a writer before transferring ownership. Use `ids_above` for projected reads and `total` for the built-in aggregate to avoid constructing every row in Python. Use [the native API](../clients/rust/README.md) for custom schemas or other plans. See [measurements and limits](stages/1.17.0.md).
+The [Python 1.1.0 guide](../clients/python/README.md) covers creation, reopening, typed errors, conditional updates and cancellation. This adapter uses [two exact Trade profiles](../clients/conformance/README.md#trade-exchange) and a private local worker. Close a writer before transferring ownership. Use `ids_above` for projected reads and `total` for the built-in aggregate to avoid constructing every row in Python. Use [the native API](../clients/rust/README.md) for custom schemas or other plans. See [measurements and limits](stages/1.17.0.md).
 
 ## Use Node.js
 
-The [Node.js 1.0.0 guide](../clients/nodejs/README.md) demonstrates exact BigInt fields, decimal coefficients, tokens and errors on the same Trade files. Read `client.capabilities` before issuing a request. Keep the token from `get` for a conditional price patch. Use `for await` over `batches()` for owned rows. Cancelling `barrier(ticket, { signal })` stops the wait. Call `barrier(ticket)` again to check the durable prefix. Always await `close()` when done. Use `make conformance` to compare the [three adapters](../clients/conformance/README.md#trade-exchange) and [the stage report](stages/1.18.0.md) to assess conversion and event-loop costs.
+The [Node.js 1.1.0 guide](../clients/nodejs/README.md) demonstrates exact BigInt fields, decimal coefficients, tokens and errors on the same Trade files. Read `client.capabilities` before issuing a request. Keep the token from `get` for a conditional price patch. Use `for await` over `batches()` for owned rows. Cancelling `barrier(ticket, { signal })` stops the wait. Call `barrier(ticket)` again to check the durable prefix. Always await `close()` when done. Use `make conformance` to compare the [three adapters](../clients/conformance/README.md#trade-exchange) and [the stage report](stages/1.18.0.md) to assess conversion and event-loop costs.
 
 ## Stream ordered Trade data
 

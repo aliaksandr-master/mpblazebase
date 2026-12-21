@@ -336,7 +336,7 @@ export UV_PYTHON_DOWNLOADS := never
 export PYTHONDONTWRITEBYTECODE := 1
 export MPB_BIN = $(CURDIR)/target/dist/mpblaze
 export MPB_FIXTURE = $(CURDIR)/target/dist/examples/conformance
-export MPB_PY_ZIP = $(CURDIR)/target/mpblaze-1.0.0.zip
+export MPB_PY_ZIP = $(CURDIR)/target/mpblaze-1.1.0.zip
 PYRUN = uv run --no-sync python -B -P -W error
 PYCLIENT = PYTHONPATH="$(CURDIR)/clients/python" $(PYRUN) clients/python/
 

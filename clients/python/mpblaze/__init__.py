@@ -14,7 +14,7 @@ from typing import Self
 from . import _wire
 from ._wire import ColumnBatch, Error, Token, Trade, integer
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __all__ = ["Client", "ColumnBatch", "Error", "Token", "Trade", "__version__"]
 
 _HEADER = Struct("<4sII")
@@ -115,7 +115,7 @@ class Client:
             version, registry, actual, ops, functions = payload.decode("ascii").split("\n")
         except ValueError as exc:
             raise Error("Unsupported") from exc
-        if (not re.fullmatch(r"1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version)
+        if (not re.fullmatch(r"[12]\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version)
                 or registry != "1" or actual != profile):
             raise Error("Unsupported")
         self.core_version = version

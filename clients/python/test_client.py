@@ -78,9 +78,18 @@ class ProtocolTest(ContractCase):
         self.assertTrue(process.stdin.closed)
         self.assertTrue(process.stdout.closed)
 
+    def test_supported_worker_versions(self):
+        for version in (b"1.17.0", b"1.23.0", b"2.0.0", b"2.1.3"):
+            with self.subTest(version=version):
+                process = self.worker(response(_HELLO.replace(b"1.17.0", version)) + response())
+                with Client("unused", binary="mock") as client:
+                    self.assertEqual(client.core_version, version.decode("ascii"))
+                self.assert_closed(process)
+
     def test_incompatible_before_create(self):
         for old, new in [
-            (b"1.17.0", b"2.0.0"), (b"1.17.0", b"1.x"), (b"\n1\n", b"\n2\n"),
+            (b"1.17.0", b"3.0.0"), (b"1.17.0", b"2.00.0"),
+            (b"1.17.0", b"2.0.0-rc.1"), (b"1.17.0", b"1.x"), (b"\n1\n", b"\n2\n"),
             (b"append", b"mutable"), (b"get,", b""), (b"finish,", b""),
             (b"sync,", b""), (b"sum", b"avg"), (b"sum", b"\xff"),
             (b"gt", b"gt,gt"), (b"gt", b"gt,"), (b"gt", b"gt\n"),
@@ -291,11 +300,11 @@ class FileTest(ContractCase):
         return Client(self.path, binary=self.binary, **options)
 
     def test_append_and_read_only(self):
-        self.assertEqual(__version__, "1.0.0")
+        self.assertEqual(__version__, "1.1.0")
         rows = [Trade(9007199254740993, Decimal("12.3400"), 1700000000000000001),
                 Trade(9007199254740994, None, -1), Trade(9007199254740995, Decimal(0), 0)]
         with self.open(create=True) as client:
-            self.assertTrue(client.core_version.startswith("1."))
+            self.assertTrue(client.core_version.startswith("2."))
             self.assertEqual(client.registry_version, 1)
             self.assertTrue({"gt", "sum", "count"} <= client.functions)
             self.assertNotIn("patch", client.operations)

@@ -7,7 +7,7 @@ import {
 import { Transport } from './transport.mjs'
 
 export { BridgeError }
-export const version = '1.0.0'
+export const version = '1.1.0'
 
 // Explicit iterator return is deterministic. If a caller loses a suspended
 // iterator, its token cannot cancel any later cursor on this transport.

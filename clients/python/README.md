@@ -1,10 +1,10 @@
 # Python client
 
-**Experimental 1.0.0** · [Core 1.17.0](../../docs/stages/1.17.0.md) · [Client matrix](../README.md)
+**Experimental 1.1.0** · [Core 1.17.0](../../docs/stages/1.17.0.md) · [Client matrix](../README.md)
 
 ## Getting started
 
-The package uses CPython 3.12 and the standard library. Run `make example-python` in a checkout with the [development prerequisites](../../docs/development.md#python-workflow). For an application, run `make package-python` and put `target/mpblaze-1.0.0.zip` on `PYTHONPATH`. Supply the trusted executable built by `make client-core`. This release distributes source with the Rust crate. No public Python registry is required.
+The package uses CPython 3.12 and the standard library. Run `make example-python` in a checkout with the [development prerequisites](../../docs/development.md#python-workflow). For an application, run `make package-python` and put `target/mpblaze-1.1.0.zip` on `PYTHONPATH`. Supply the trusted executable built by `make client-core`. This release distributes source with the Rust crate. No public Python registry is required.
 
 ```python
 from decimal import Decimal
@@ -25,7 +25,7 @@ with Client("new.mpart", binary="target/dist/mpblaze", mutable=True, create=True
 
 [Client](mpblaze/__init__.py) starts one blocking Rust process per handle and serializes exchanges. Set `create=True` only for a new file. Reopen with the original `mutable` flag. Set `read_only=True` for read access. Default append-only preserves duplicates. A non-unique point lookup returns `Conflict`. The [Trade](mpblaze/_wire.py) schema uses a u64 key, nullable signed i128 coefficient at scale four, signed i64 nanoseconds and, on mutable files only, a u64 revision. Use `None` for null. A float, bool, fraction of a tick or out-of-range value raises `Error` with `code="InvalidSchema"` before admission.
 
-Check `db.core_version`, `db.registry_version`, `db.operations` and `db.functions`. The handshake requires a compatible 1.x worker with registry 1 and the requested profile. `insert` takes a nonempty list of up to 200,000 trades subject to engine limits. `sync` and `barrier(ticket)` return the durable prefix. `get` returns `None` for a missing ID or a row and its token (`None` on append-only). Use the entire token once for a conditional price patch. A stale base returns `Conflict`. Unsupported operations return `Unsupported`.
+Check `db.core_version`, `db.registry_version`, `db.operations` and `db.functions`. The handshake requires a compatible 1.x or 2.x worker with registry 1 and the requested profile. `insert` takes a nonempty list of up to 200,000 trades subject to engine limits. `sync` and `barrier(ticket)` return the durable prefix. `get` returns `None` for a missing ID or a row and its token (`None` on append-only). Use the entire token once for a conditional price patch. A stale base returns `Conflict`. Unsupported operations return `Unsupported`.
 
 `scan()` returns a list. `batches(size=1024)` yields owned lists from a single snapshot. The Rust worker copies the bounded result before replying in pages of up to 8192 rows. Close a partially consumed iterator with `contextlib.closing` before starting another scan. Existing lists survive client shutdown. `above(minimum)` selects rows, `ids_above(minimum)` projects IDs in Rust and `total()` returns count and nullable sum. The two thresholds require decimal(38,4). These are fixed named plans.
 
@@ -54,6 +54,8 @@ if {"stream", "resume", "cancel"} <= db.operations:
 An inversion raises `ContractMismatch` and a damaged frame can fail after earlier pages. Only successful exhaustion verifies the scan. Close the generator deterministically on early exit. Finalization during another request defers cancellation until the next exchange or shutdown.
 
 ## Release notes
+
+1.1.0 adds support for the 2.x worker with registry 1. Upgrade this adapter before switching to core 2.0.0. The Trade profiles and byte protocol are unchanged. Compatible 1.x workers remain supported.
 
 1.0.0 introduces [the example](example.py), [real-file and transport tests](test_client.py), [cross-reader cases](conformance.py) and [cost measurement](bench.py). See [shared cases](../conformance/README.md).
 

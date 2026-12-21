@@ -27,8 +27,9 @@ function negotiate(reply, profile, readOnly) {
   // Latin-1 preserves high bits so non-ASCII bytes never alias valid names.
   const fields = reply.toString('latin1').split('\n', 6)
   const [coreVersion, registry, actual, ops, functions] = fields
-  const version = /^1\.([1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(coreVersion)
-  if (fields.length !== 5 || !version || Number(version[1]) < 17 || registry !== '1' || actual !== profile) {
+  const version = /^([12])\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(coreVersion)
+  if (fields.length !== 5 || !version || (version[1] === '1' && Number(version[2]) < 17)
+      || registry !== '1' || actual !== profile) {
     throw new BridgeError('Unsupported')
   }
   const advertised = names(ops)
