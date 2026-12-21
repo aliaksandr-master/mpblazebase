@@ -17,7 +17,7 @@ use crate::{
 };
 use std::num::NonZeroUsize;
 
-fn options() -> Result<FileOptions> {
+pub(super) fn options() -> Result<FileOptions> {
     let mut schema = trades::options().schema;
     schema.fields.push(Field {
         id: 8,
@@ -34,7 +34,7 @@ fn key(id: u64) -> Vec<u8> {
     id.to_le_bytes().to_vec()
 }
 
-fn row(id: u64, price: i64, revision: u64) -> Row {
+pub(super) fn row(id: u64, price: i64, revision: u64) -> Row {
     vec![Cell::U64(id), Cell::I64(price), Cell::U64(revision)]
 }
 
@@ -464,5 +464,276 @@ fn purge_retires_the_last_copy_and_cannot_reopen_after_clock_rollback() -> Resul
         file.rewrite(&CompactionOptions::default(), false),
         Err(Error::Backpressure)
     ));
+    Ok(())
+}
+
+#[test]
+fn ttl_control_rejects_mismatched_profiles_and_unknown_history() -> Result<()> {
+    use crate::compaction::ttl::recovery::OperationId;
+    let dir = tempfile::tempdir()?;
+    let plain = Local.create_file(&dir.path().join("plain"), &trades::options())?;
+    assert!(matches!(plain.run_ttl(), Err(Error::Unsupported)));
+    assert!(matches!(plain.preview(7, 0), Err(Error::Unsupported)));
+    assert!(matches!(
+        plain.replace(7, 0, vec![]),
+        Err(Error::Unsupported)
+    ));
+    assert!(matches!(
+        plain.state()?.disk.reserve_ttl(0, 0, 0, true),
+        Err(Error::Unsupported)
+    ));
+    let mut owned = trades::options();
+    owned.enable_table_ttl()?;
+    let orphan = Local.create_file(&dir.path().join("owned"), &owned)?;
+    assert!(matches!(orphan.revision(7), Err(Error::Conflict)));
+    let file = Local.create_file(&dir.path().join("file"), &options()?)?;
+    assert!(matches!(file.revision(8), Err(Error::ContractMismatch)));
+    assert!(matches!(
+        file.history(8, None, NonZeroUsize::MIN),
+        Err(Error::ContractMismatch)
+    ));
+    assert!(matches!(
+        file.history(7, Some(OperationId(1)), NonZeroUsize::MIN),
+        Err(Error::ContractMismatch)
+    ));
+    assert!(matches!(
+        file.release_protection(7, OperationId(1)),
+        Err(Error::ContractMismatch)
+    ));
+    for target in [
+        RestoreTarget::Operation(OperationId(1)),
+        RestoreTarget::Key {
+            operation: OperationId(1),
+            key: vec![],
+        },
+        RestoreTarget::Occurrence {
+            operation: OperationId(1),
+            commit_seq: 1,
+            op_index: 0,
+        },
+    ] {
+        assert!(matches!(
+            file.restore(7, target),
+            Err(Error::ContractMismatch)
+        ));
+    }
+    let job = file.rewrite.lock().unwrap();
+    assert!(matches!(file.run_ttl(), Err(Error::Conflict)));
+    assert!(matches!(file.purge_expired(7), Err(Error::Conflict)));
+    drop(job);
+    assert!(!file.run_ttl()?.published);
+    assert!(
+        !file
+            .rewrite_ttl(&CompactionOptions::default(), true, false, true)?
+            .published
+    );
+    compaction::Control::defragment(&file, 7)?;
+    assert_eq!(file.revision(7)?, 0);
+    Ok(())
+}
+
+#[test]
+fn preview_and_defrag_never_publish_deletions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("defrag");
+    let mut spec = trades::options();
+    spec.enable_ttl()?;
+    let file = Local.create_file(&path, &spec)?;
+    file.accept(Batch::durable(vec![
+        trades::trade(1, 1),
+        trades::trade(2, 2),
+    ]))?;
+    let rules = bind(&file, "[[ttl]]\ncondition='trade_id = 1'")?;
+    file.replace(7, 0, rules)?;
+    let mut job = CompactionOptions::default();
+    let preview = file.rewrite(&job, true)?;
+    assert_eq!(preview.ttl_deleted, 1);
+    assert!(!preview.published);
+    job.max_input_bytes = 1;
+    assert!(matches!(
+        file.rewrite(&job, false),
+        Err(Error::Backpressure)
+    ));
+    job.max_input_bytes = usize::MAX;
+    job.max_scratch_bytes = 1;
+    assert!(matches!(file.rewrite(&job, true), Err(Error::Backpressure)));
+    compaction::Control::defragment(&file, 7)?;
+    compaction::Control::defragment(&file, 7)?;
+    assert_eq!(file.snapshot()?.usage.rows, 2);
+    assert_eq!(file.history(7, None, NonZeroUsize::MIN)?.len(), 0);
+    let stale = file.snapshot()?;
+    let ledger = file.ledger(&stale)?;
+    let image = Image::read(&file, &stale, file.catalog(&stale)?)?;
+    file.accept(Batch::durable(vec![trades::trade(3, 3)]))?;
+    assert!(matches!(
+        file.publish_image(
+            &stale,
+            &image.encode(&file, &ledger)?,
+            2,
+            &Change::metadata(true)
+        ),
+        Err(Error::Conflict)
+    ));
+    drop(stale);
+    assert_eq!(file.run_ttl()?.ttl_deleted, 1);
+    drop(file);
+    spec.storage.read_only = true;
+    let reader = Local.open_file(&path, &spec)?;
+    assert_eq!(reader.preview(7, 0)?.deletion_candidates, 0);
+    assert!(reader.run_ttl().is_err());
+    assert!(reader.replace(7, 1, vec![]).is_err());
+    assert_eq!(reader.snapshot()?.usage.rows, 2);
+    Ok(())
+}
+
+#[test]
+fn invalid_ledger_and_future_events_cannot_drive_maintenance() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (name, expected) in [
+        ("managed", Error::Conflict),
+        ("future", Error::Corrupt),
+        ("broken", Error::Corrupt),
+    ] {
+        let file = Local.create_file(&dir.path().join(name), &options()?)?;
+        file.accept(Batch::durable(vec![row(1, 12, 1)]))?;
+        let guard = file.snapshot()?;
+        let mut ledger = file.ledger(&guard)?;
+        let mut image = Image::read(&file, &guard, file.catalog(&guard)?)?;
+        ledger.managed = name == "managed";
+        if name == "future" {
+            ledger.rules = bind(&file, "[[ttl]]\ncondition='trade_id = 1'")?;
+            ledger.expire(file.schema(), &mut image, 2, now()?)?;
+            ledger.events[0].sequence = 3;
+        }
+        let mut payload = image.encode(&file, &ledger)?;
+        if name == "broken" {
+            payload[8] = 2;
+        }
+        let mut change = Change::metadata(true);
+        change.logical = true;
+        file.publish_image(&guard, &payload, image.rows.len(), &change)?;
+        drop(guard);
+        let epoch = file.snapshot()?.generation();
+        assert_eq!(
+            std::mem::discriminant(&file.run_ttl().unwrap_err()),
+            std::mem::discriminant(&expected)
+        );
+        assert!(file.preview(7, 0).is_err());
+        assert!(file.purge_expired(7).is_err());
+        assert!(file.revision(7).is_err());
+        assert!(file.history(7, None, NonZeroUsize::MIN).is_err());
+        if name == "broken" {
+            assert!(checkpoint::verify(&file.state()?.disk, &file.header).is_err());
+        }
+        assert_eq!(file.snapshot()?.generation(), epoch);
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_policy_or_image_cannot_replace_the_last_commit() -> Result<()> {
+    use crate::{compaction::ttl::Recovery, views::Expr};
+    let dir = tempfile::tempdir()?;
+    let file = Local.create_file(&dir.path().join("invalid"), &options()?)?;
+    file.accept(Batch::durable(vec![row(1, 12, 1)]))?;
+    let guard = file.snapshot()?;
+    let catalog = file.catalog(&guard)?;
+    let mut image = Image::read(&file, &guard, catalog)?;
+    let mut ledger = file.ledger(&guard)?;
+    ledger
+        .rules
+        .push(Rule::DeleteWhere(Expr::Parameter("missing".into())));
+    assert!(file.replace(7, 0, ledger.rules.clone()).is_err());
+    assert!(ledger.preview(file.schema(), &image, 0).is_err());
+    assert!(ledger.expire(file.schema(), &mut image, 2, 0).is_err());
+    assert!(image.encode(&file, &ledger).is_err());
+    assert!(
+        file.modify_ledger(7, |l, _, _, _| {
+            l.rules.clone_from(&ledger.rules);
+            Ok((Change::metadata(true), ()))
+        })
+        .is_err()
+    );
+
+    ledger.rules = bind(&file, "[[ttl]]\nname='test'\ncondition='trade_id = 1'")?;
+    if let Rule::NamedDelete { recovery, .. } = &mut ledger.rules[0] {
+        *recovery = Recovery::RetainFor(std::num::NonZeroU64::MAX);
+    }
+    assert!(matches!(
+        ledger.expire(file.schema(), &mut image, 2, 0),
+        Err(Error::ContractMismatch)
+    ));
+    ledger.rules = bind(&file, "[[ttl]]\ncondition='trade_id = 1'")?;
+    let mut image = Image::read(&file, &guard, catalog)?;
+    image.rows[0][2] = Cell::I64(0);
+    assert!(matches!(
+        ledger.expire(file.schema(), &mut image, 2, 0),
+        Err(Error::Corrupt)
+    ));
+    let mut image = Image::read(&file, &guard, catalog)?;
+    image.rows[0].clear();
+    assert!(image.live_input(&file, &ledger).is_err());
+    assert!(image.encode(&file, &ledger).is_err());
+    assert_eq!(file.snapshot()?.generation(), guard.generation());
+    assert_eq!(file.revision(7)?, 0);
+    Ok(())
+}
+
+#[test]
+fn date_overflow_aborts_the_whole_expiry() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut spec = trades::options();
+    spec.enable_ttl()?;
+    let field = &mut spec.schema.fields[1];
+    field.data_type.name = "timestamp".into();
+    field.data_type.parameters = vec!["ns".into()];
+    let file = Local.create_file(&dir.path().join("overflow"), &spec)?;
+    file.accept(Batch::durable(vec![
+        trades::trade(1, 0),
+        trades::trade(2, i64::MAX),
+    ]))?;
+    file.replace(
+        7,
+        0,
+        bind(&file, "[[ttl]]\ndeadline='price_ticks + INTERVAL 1 DAY'")?,
+    )?;
+    let guard = file.snapshot()?;
+    assert!(file.preview(7, now()?).is_err());
+    assert!(file.run_ttl().is_err());
+    assert_eq!(file.snapshot()?.generation(), guard.generation());
+    assert_eq!(file.history(7, None, NonZeroUsize::MIN)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn restore_rejects_bad_payload_or_mismatched_key_before_publishing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for bad_key in [true, false] {
+        let file = Local.create_file(&dir.path().join(bad_key.to_string()), &options()?)?;
+        file.accept(Batch::durable(vec![row(1, 12, 1), row(2, 12, 1)]))?;
+        let rules = bind(
+            &file,
+            "[[ttl]]\nname='test'\ncondition='trade_id > 0'\nrecoverable=true\nrecovery_period='1d'",
+        )?;
+        file.replace(7, 0, rules)?;
+        file.run_ttl()?;
+        let op = file.history(7, None, NonZeroUsize::MIN)?[0].operation;
+        file.modify_ledger(7, |ledger, _, _, _| {
+            let entry = &mut ledger.events[0].entries[1];
+            if bad_key {
+                entry.barrier.as_mut().unwrap().0[0] ^= 1;
+            } else {
+                entry.payload.truncate(1);
+            }
+            Ok((Change::metadata(true), ()))
+        })?;
+        let generation = file.snapshot()?.generation();
+        assert!(matches!(
+            file.restore(7, RestoreTarget::Operation(op)),
+            Err(Error::Corrupt)
+        ));
+        assert_eq!(file.snapshot()?.generation(), generation);
+        assert!(file.get(&file.snapshot()?, &key(1))?.is_none());
+    }
     Ok(())
 }

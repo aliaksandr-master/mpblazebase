@@ -368,3 +368,58 @@ fn failed_mirror_keeps_both_old_and_new_guards_readable() -> Result<()> {
     assert!(matches!(inspect(), Err(Error::Corrupt)));
     Ok(())
 }
+
+#[test]
+fn administrative_rewrite_requires_the_table_owner_for_managed_ttl() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for managed in [false, true] {
+        let path = dir.path().join(format!("managed-{managed}"));
+        let mut options = profile()?;
+        if managed {
+            options.enable_table_ttl()?;
+            options.enable_table_ttl()?;
+        } else {
+            options.enable_ttl()?;
+            options.enable_ttl()?;
+        }
+        let file = Local.create_file(&path, &options)?;
+        let row = trades::trade(2, 20);
+        file.accept(Batch::durable(vec![row.clone()]))?;
+        drop(file);
+        let outcome = Partition::maintain_file(&path, Command::Compact, false);
+        if managed {
+            assert!(matches!(outcome, Err(Error::Conflict)));
+        } else {
+            assert_eq!(outcome?.len(), 2);
+        }
+        let reopened = Local.open_file(&path, &options)?;
+        let query = Query::all(reopened.schema());
+        assert_eq!(
+            reopened
+                .read(&reopened.snapshot()?, &query)?
+                .collect::<Result<Vec<_>>>()?,
+            [row]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_ttl_profiles_leave_the_original_file_contract_usable() -> Result<()> {
+    let mut sealed = trades::options();
+    sealed.enable_sealing()?;
+    assert!(matches!(sealed.enable_ttl(), Err(Error::Unsupported)));
+    assert!(matches!(sealed.enable_table_ttl(), Err(Error::Unsupported)));
+    let header = Header::requested(&sealed)?;
+    assert!(header.sealable());
+    assert!(!header.ttl());
+
+    let dir = tempfile::tempdir()?;
+    let file = Local.create_file(&dir.path().join("legacy"), &profile()?)?;
+    let state = file.state()?;
+    assert!(matches!(
+        state.disk.reserve_ttl(state.disk.epoch(), 64, 1, true),
+        Err(Error::Unsupported)
+    ));
+    Ok(())
+}

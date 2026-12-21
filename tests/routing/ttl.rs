@@ -7,7 +7,7 @@ use mpblaze_base::{
         recovery::{RecoveryControl, RestoreTarget},
     },
     config::{Control, Settings},
-    engine::{DailyTable, Local},
+    engine::{DailyTable, Local, TtlMaintenanceStatus},
     query::{Table, TableFactory},
     write::{Batch, Writer},
 };
@@ -141,9 +141,73 @@ fn daily_reload_fences_stale_handles_and_rejects_profile_migration() -> Result<(
     let legacy_root = tempfile::tempdir()?;
     let legacy = Local.create(&settings(legacy_root.path())?)?;
     assert!(legacy.ttl_maintenance_status()?.is_none());
+    assert!(matches!(legacy.run_ttl(DAY), Err(Error::Unsupported)));
     assert!(matches!(
         legacy.reload(&generation(managed(legacy_root.path())?, 2)),
         Err(Error::ContractMismatch)
     ));
+    Ok(())
+}
+
+#[test]
+fn independent_owner_reload_fences_a_partition_with_cached_rules() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let initial = managed(root.path())?;
+    let table = Local.create(&initial)?;
+    let writer = table.create_partition(&0_i64.to_le_bytes().to_vec())?;
+    writer.accept(Batch::durable(vec![trade(1, 0)]))?;
+    let other = DailyTable::load(root.path())?;
+    other.reload(&generation(initial, 2))?;
+    assert_eq!(table.generate()?.version, 1);
+    assert_eq!(other.generate()?.version, 2);
+    assert!(matches!(
+        writer.preview(DAY, i64::MAX),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(writer.run_ttl(), Err(Error::Conflict)));
+    assert_eq!(read(&writer)?, [trade(1, 0)]);
+    Ok(())
+}
+
+fn wait_for_sweep(
+    table: &DailyTable,
+    ready: impl Fn(&TtlMaintenanceStatus) -> bool,
+) -> Result<TtlMaintenanceStatus> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let status = table.ttl_maintenance_status()?.ok_or(Error::Unsupported)?;
+        if ready(&status) {
+            return Ok(status);
+        }
+        assert!(Instant::now() < deadline, "TTL sweep timed out: {status:?}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn sweep_reports_bad_dates_and_retries_busy_days() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let table = Local.create(&managed(root.path())?)?;
+    let writer = table.create_partition(&0_i64.to_le_bytes().to_vec())?;
+    writer.accept(Batch::durable(vec![trade(1, 0)]))?;
+    let invalid = root.path().join("1970/01/32.mpart");
+    std::fs::write(&invalid, [])?;
+    assert!(matches!(table.run_ttl(DAY), Err(Error::Conflict)));
+    let blocked = wait_for_sweep(&table, |s| s.visited_partitions == 2)?;
+    assert_eq!(blocked.busy_partitions, 1);
+    assert_eq!(
+        blocked.last_error,
+        Some(format!("partition 19700132: {}", Error::ContractMismatch))
+    );
+    assert_eq!(read(&writer)?, [trade(1, 0)]);
+    std::fs::remove_file(invalid)?;
+    drop(writer);
+    let retried = wait_for_sweep(&table, |s| {
+        s.completed_sweeps > blocked.completed_sweeps
+            && s.visited_partitions == 1
+            && s.busy_partitions == 0
+    })?;
+    assert!(retried.last_error.is_none(), "{retried:?}");
+    assert_eq!(read(&table.open_partition(DAY)?)?.len(), 0);
     Ok(())
 }

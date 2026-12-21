@@ -168,3 +168,7 @@ impl DailyTable {
             .transpose()
     }
 }
+
+#[cfg(test)]
+#[path = "ttl.tests.rs"]
+mod tests;
