@@ -10,6 +10,7 @@ publish = ["crates-io"]
 include = [
     "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/NOTICE",
     "/src/**/*.rs", "/tests/**/*.rs", "/clients/rust/examples/**/*.rs",
+    "/clients/rust/examples/ttl.toml",
     "/clients/python/mpblaze/__init__.py", "/clients/python/mpblaze/_wire.py",
     "/clients/python/pyproject.toml", "/clients/python/test_client.py",
     "/clients/python/example.py", "/clients/python/bench.py", "/clients/python/conformance.py",
@@ -27,7 +28,7 @@ include = [
     "/clients/nodejs/codec.test.mjs",
     "/clients/conformance/*.golden", "/clients/conformance/previous.py", "/clients/conformance/previous.mjs", "/clients/**/README.md", "/docs/**/*.md",
 ]
-description = "Embedded columnar storage with durable append-only partitions"
+description = "Embedded columnar, key-value, document, time-series, vector and full-text storage with joins"
 readme = "README.md"
 
 [lib]
@@ -59,6 +60,9 @@ debug = "line-tables-only"
 opt-level = 1
 
 [dependencies]
+getrandom = "=0.4.3"
+serde_core = "=1.0.230"
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
 blake3 = "=1.8.7"
 futures-channel = "=0.3.34"
 jiff = { version = "=1.1.0", default-features = false }
@@ -71,6 +75,10 @@ zerocopy = { version = "=0.8.63", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+
+[[example]]
+name = "ttl"
+path = "clients/rust/examples/ttl.rs"
 
 [[example]]
 name = "durable"
@@ -155,6 +163,14 @@ path = "clients/rust/examples/conformance.rs"
 [[example]]
 name = "coordinated"
 path = "clients/rust/examples/coordinated.rs"
+
+[[example]]
+name = "multimodel"
+path = "clients/rust/examples/multimodel.rs"
+
+[[example]]
+name = "measure_models"
+path = "clients/rust/examples/measure_models.rs"
 
 [profile.dist]
 inherits = "release"

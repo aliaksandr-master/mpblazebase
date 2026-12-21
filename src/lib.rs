@@ -109,3 +109,21 @@ pub mod accelerators;
 
 /// Single-file storage and partition routing.
 pub mod engine;
+
+/// Keyed binary values and durable batches.
+pub mod kv;
+
+/// Exact nearest-neighbor search with separate vector and JSON storage.
+pub mod vector;
+
+pub mod catalog;
+pub mod denormalize;
+pub mod doc;
+pub mod fulltext;
+mod manifest;
+pub mod relations;
+pub mod routing;
+pub mod timeseries;
+
+#[cfg(test)]
+extern crate self as mpblaze_base;

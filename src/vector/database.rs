@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     Error, Hit, Key, Layout, Outcome, Point, Record, Result, Search,
     catalog::Catalog,
     index::Top,
@@ -13,6 +13,7 @@ pub struct Database {
     shards: Vec<Shard>,
     catalog: Catalog,
     workers: usize,
+    space: Option<(usize, super::Metric, [u8; 32])>,
 }
 
 impl Database {
@@ -21,7 +22,7 @@ impl Database {
     /// # Errors
     /// Fails for a busy, unsupported, damaged or unreadable database.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::load(path.as_ref(), None)
+        Self::load(path.as_ref(), None, None, &[])
     }
 
     /// Create with an explicit placement policy or require an exact match on reopen.
@@ -29,11 +30,85 @@ impl Database {
     /// # Errors
     /// Also rejects invalid or mismatched layouts. Never repartitions existing files.
     pub fn open_with(path: impl AsRef<Path>, layout: Layout) -> Result<Self> {
-        Self::load(path.as_ref(), Some(layout))
+        Self::load(path.as_ref(), Some(layout), None, &[])
     }
 
-    fn load(path: &Path, layout: Option<Layout>) -> Result<Self> {
-        let (catalog, shards) = Catalog::open(path, layout)?;
+    /// Bind one store to a model identifier, dimension and metric.
+    ///
+    /// # Errors
+    /// Rejects empty model IDs, zero dimensions and mismatched or unbound stores.
+    pub fn open_space(
+        path: impl AsRef<Path>,
+        layout: Layout,
+        model: &str,
+        dimension: usize,
+        metric: super::Metric,
+    ) -> Result<Self> {
+        Self::open_placed(path, layout, &[], Some((model, dimension, metric)))
+    }
+
+    /// Supply one existing directory per shard, in slot order. Repeated roots
+    /// are permitted. An empty slice stores all pairs under the catalog.
+    ///
+    /// # Errors
+    /// Rejects changed root order, invalid spaces and unavailable directories.
+    pub fn open_placed(
+        path: impl AsRef<Path>,
+        layout: Layout,
+        roots: &[std::path::PathBuf],
+        space: Option<(&str, usize, super::Metric)>,
+    ) -> Result<Self> {
+        let Some((model, dimension, metric)) = space else {
+            return Self::load(path.as_ref(), Some(layout), None, roots);
+        };
+        if model.is_empty() || dimension == 0 {
+            return Err(Error::Config);
+        }
+        let mut hash = blake3::Hasher::new();
+        hash.update(&(dimension as u64).to_le_bytes());
+        hash.update(&[match metric {
+            super::Metric::Cosine => 1,
+            super::Metric::Dot => 2,
+            super::Metric::Euclid => 3,
+        }]);
+        hash.update(model.as_bytes());
+        Self::load(
+            path.as_ref(),
+            Some(layout),
+            Some((dimension, metric, *hash.finalize().as_bytes())),
+            roots,
+        )
+    }
+
+    fn validate(&self, v: &[f32]) -> Result<()> {
+        if self.space.is_some_and(|(d, _, _)| d != v.len()) {
+            return Err(Error::Vector);
+        }
+        validate_vector(v)
+    }
+
+    /// Stable identity of the vector directory.
+    #[must_use]
+    pub fn identity(&self) -> [u8; 16] {
+        self.catalog.id
+    }
+
+    /// Iterate over the live keys in unspecified order.
+    ///
+    /// # Errors
+    /// Requires recovery after a failed write.
+    pub fn keys(&self) -> Result<impl Iterator<Item = Key>> {
+        self.ready()?;
+        Ok(self.shards.iter().flat_map(|s| s.index.keys()))
+    }
+
+    fn load(
+        path: &Path,
+        layout: Option<Layout>,
+        space: Option<(usize, super::Metric, [u8; 32])>,
+        roots: &[std::path::PathBuf],
+    ) -> Result<Self> {
+        let (catalog, shards) = Catalog::open(path, layout, space.map(|s| s.2), roots)?;
         let workers = thread::available_parallelism()
             .map_or(1, usize::from)
             .min(shards.len());
@@ -41,6 +116,7 @@ impl Database {
             shards,
             catalog,
             workers,
+            space,
         })
     }
 
@@ -76,6 +152,21 @@ impl Database {
     #[must_use]
     pub fn segment(&self, key: Key) -> u32 {
         self.shards[self.route(key)].segment()
+    }
+
+    pub(crate) fn stamps(&self) -> Result<([u8; 32], [u8; 32])> {
+        self.ready()?;
+        let mut h = blake3::Hasher::new();
+        h.update(b"mpblaze/vector/v1");
+        if let Some((_, _, tag)) = self.space {
+            h.update(&tag);
+        }
+        let contract = *h.finalize().as_bytes();
+        h.update(&self.identity());
+        for shard in &self.shards {
+            h.update(&shard.digest()?);
+        }
+        Ok((contract, *h.finalize().as_bytes()))
     }
 
     fn ready(&self) -> Result<()> {
@@ -118,7 +209,7 @@ impl Database {
     /// Rejects invalid points. On storage failure [`Error::Write`] retains the assigned key.
     pub fn upsert(&mut self, key: Option<Key>, vector: &[f32], json: &str) -> Result<Key> {
         self.ready()?;
-        validate_vector(vector)?;
+        self.validate(vector)?;
         validate_json(json)?;
         let key = self.assign(key, &HashSet::new())?;
         self.single(&Change { key, vector, json })?;
@@ -168,13 +259,16 @@ impl Database {
     }
 
     /// Validate everything first, then publish once per active shard in parallel.
-    /// Later occurrences of the same key win. Check every [`Outcome::result`].
+    /// Repeated explicit keys reject the batch. Check every [`Outcome::result`].
     ///
     /// # Errors
     /// Request errors occur before any writes. Storage errors are per shard.
     pub fn upsert_batch(&mut self, points: &[Point<'_>]) -> Result<Vec<Outcome>> {
         self.ready()?;
         let mut reserved: HashSet<_> = points.iter().filter_map(|p| p.key).collect();
+        if reserved.len() != points.iter().filter(|p| p.key.is_some()).count() {
+            return Err(Error::Duplicate);
+        }
         let mut groups: Vec<_> = (0..self.shards.len())
             .map(|shard| {
                 (
@@ -188,7 +282,7 @@ impl Database {
             })
             .collect();
         for (i, p) in points.iter().enumerate() {
-            validate_vector(p.vector)?;
+            self.validate(p.vector)?;
             validate_json(p.json)?;
             let key = self.assign(p.key, &reserved)?;
             reserved.insert(key);
@@ -220,8 +314,27 @@ impl Database {
     /// # Errors
     /// Rejects invalid input and unavailable shards or workers.
     pub fn search(&self, query: &[f32], search: Search) -> Result<Vec<Hit>> {
+        self.search_where(query, search, |_| true)
+    }
+
+    /// Apply eligibility before ranking. The predicate may run on several workers.
+    ///
+    /// # Errors
+    /// Rejects invalid input and unavailable shards or workers.
+    pub fn search_where(
+        &self,
+        query: &[f32],
+        search: Search,
+        eligible: impl Fn(Key) -> bool + Sync,
+    ) -> Result<Vec<Hit>> {
         self.ready()?;
-        validate_vector(query)?;
+        self.validate(query)?;
+        if self
+            .space
+            .is_some_and(|(_, metric, _)| metric != search.metric)
+        {
+            return Err(Error::Config);
+        }
         if search.threshold.is_some_and(|t| !t.is_finite()) {
             return Err(Error::Threshold);
         }
@@ -237,7 +350,7 @@ impl Database {
         let mut top = Top::new(query, search);
         if workers == 1 {
             for shard in active {
-                top.scan(&shard.index);
+                top.scan(&shard.index, &eligible);
             }
         } else {
             active.sort_unstable_by_key(|s| std::cmp::Reverse(s.index.count(query.len())));
@@ -245,7 +358,7 @@ impl Database {
             parallel(&mut lanes, workers, |(n, result)| {
                 let mut local = Top::new(query, search);
                 for shard in active.iter().skip(*n).step_by(workers) {
-                    local.scan(&shard.index);
+                    local.scan(&shard.index, &eligible);
                 }
                 *result = Some(local.finish());
             });

@@ -203,9 +203,12 @@ version = "1.21.0"
 dependencies = [
  "blake3",
  "futures-channel",
+ "getrandom",
  "jiff",
  "lz4_flex",
  "rustix",
+ "serde_core",
+ "serde_json",
  "signal-hook",
  "tempfile",
  "thiserror",
@@ -217,12 +220,7 @@ dependencies = [
 name = "mpblaze-base-vector"
 version = "0.1.0"
 dependencies = [
- "blake3",
- "getrandom",
  "mpblaze-base",
- "serde_json",
- "tempfile",
- "thiserror",
 ]
 
 [[package]]

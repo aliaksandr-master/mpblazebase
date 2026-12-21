@@ -5,17 +5,11 @@ edition = "2024"
 rust-version = "1.100"
 description = "Embedded sharded vector database with exact search on MPBlazeBase"
 repository = "https://github.com/aliaksandr-master/mpblazebase"
-license = "MIT"
+license = "Apache-2.0"
+publish = false
 
 [lints]
 workspace = true
 
 [dependencies]
-mpblaze-base = { path = "..", version = "1.18.0" }
-blake3 = "=1.8.7"
-getrandom = "=0.4.3"
-serde_json = { version = "=1.0.157", features = ["raw_value"] }
-thiserror = "=2.0.21"
-
-[dev-dependencies]
-tempfile = "=3.27.0"
+mpblaze-base = { path = ".." }

@@ -1,4 +1,4 @@
-use crate::{Hit, Key, Metric, Search};
+use super::{Hit, Key, Metric, Search};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -27,6 +27,9 @@ struct Row {
 }
 
 impl Index {
+    pub(super) fn keys(&self) -> impl Iterator<Item = Key> {
+        self.records.keys().copied()
+    }
     pub(crate) fn len(&self) -> usize {
         self.records.len()
     }
@@ -150,7 +153,7 @@ impl<'a> Top<'a> {
         }
     }
 
-    pub(crate) fn scan(&mut self, index: &Index) {
+    pub(crate) fn scan(&mut self, index: &Index, eligible: &impl Fn(Key) -> bool) {
         if self.search.limit == 0 {
             return;
         }
@@ -159,6 +162,9 @@ impl<'a> Top<'a> {
         };
         let vectors = matrix.values.chunks_exact(self.query.len());
         for (row, vector) in matrix.rows.iter().zip(vectors) {
+            if !eligible(row.key) {
+                continue;
+            }
             let score = match self.search.metric {
                 Metric::Dot => dot(self.query, vector),
                 Metric::Cosine => cosine(self.query, vector, self.squared_norm, row.squared_norm),
@@ -236,19 +242,17 @@ fn distance(left: &[f32], right: &[f32]) -> f64 {
 }
 
 fn reduce(left: &[f32], right: &[f32], term: impl Fn(f64, f64) -> f64) -> f64 {
-    // Independent accumulators expose parallel arithmetic without CPU intrinsics.
+    // Compute products in blocks, then reduce in scalar coordinate order.
     const LANES: usize = 8;
     let (left_blocks, left_tail) = left.as_chunks::<LANES>();
     let (right_blocks, right_tail) = right.as_chunks::<LANES>();
     let mut total = 0.0;
-    if !left_blocks.is_empty() {
-        let mut sums = [0.0; LANES];
-        for (x, y) in left_blocks.iter().zip(right_blocks) {
-            for i in 0..LANES {
-                sums[i] += term(f64::from(x[i]), f64::from(y[i]));
-            }
+    for (x, y) in left_blocks.iter().zip(right_blocks) {
+        let products: [f64; LANES] =
+            std::array::from_fn(|i| term(f64::from(x[i]), f64::from(y[i])));
+        for product in products {
+            total += product;
         }
-        total = sums.iter().sum();
     }
     for (&x, &y) in left_tail.iter().zip(right_tail) {
         total += term(f64::from(x), f64::from(y));
@@ -257,31 +261,5 @@ fn reduce(left: &[f32], right: &[f32], term: impl Fn(f64, f64) -> f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{cosine, distance, dot};
-
-    #[test]
-    fn all_tails_and_multiple_blocks() {
-        for size in 1_u16..=24 {
-            let a = vec![2.0; usize::from(size)];
-            let b = vec![-1.0; usize::from(size)];
-            let n = f64::from(size);
-            assert_eq!(dot(&a, &b).to_bits(), (-2.0 * n).to_bits());
-            assert_eq!(distance(&a, &b).to_bits(), (9.0 * n).sqrt().to_bits());
-        }
-    }
-
-    #[test]
-    fn extreme_values_and_exact_self_similarity() {
-        for value in [f32::from_bits(1), 1.0, f32::MAX] {
-            let vector = [value; 11];
-            let square = dot(&vector, &vector);
-            assert!(square > 0.0 && square.is_finite());
-            assert_eq!(
-                cosine(&vector, &vector, square, square).to_bits(),
-                1.0_f64.to_bits()
-            );
-            assert!(distance(&vector, &[-value; 11]).is_finite());
-        }
-    }
-}
+#[path = "index.tests.rs"]
+mod tests;

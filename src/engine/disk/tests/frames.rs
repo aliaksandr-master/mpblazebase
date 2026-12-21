@@ -20,7 +20,7 @@ fn many_small_commits_share_one_read_and_stop_at_the_pinned_end() -> Result<()> 
     }
     assert!(!frames.advance()?);
     assert!(!frames.advance()?);
-    assert_eq!(frames.payload(), &[]);
+    assert_eq!(frames.payload(), &[0_u8; 0]);
     assert_eq!(file.0.read_calls.get(), 1);
     assert_eq!(file.0.read_end.get(), pinned.end);
     Ok(())
@@ -90,7 +90,7 @@ fn failed_read_or_truncation_poison_the_reader_and_clear_the_borrow() -> Result<
             file.0.error_once.set(true);
             assert!(matches!(frames.advance(), Err(Error::Io(_))));
         }
-        assert_eq!(frames.payload(), &[]);
+        assert_eq!(frames.payload(), &[0_u8; 0]);
         let calls = file.0.read_calls.get();
         assert!(matches!(frames.advance(), Err(Error::Corrupt)));
         assert_eq!(file.0.read_calls.get(), calls);

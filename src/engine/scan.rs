@@ -65,6 +65,10 @@ pub(super) struct SnapshotCache {
 }
 
 impl Guard<'_> {
+    pub(crate) const fn digest(&self) -> [u8; 32] {
+        self.prefix.digest()
+    }
+
     // Capture only pinned state. The worker holds its own Arc to the same owner.
     pub(super) fn for_worker(&self) -> impl FnOnce(&Partition) -> Guard<'_> + use<> {
         let pages = self.pages.clone();

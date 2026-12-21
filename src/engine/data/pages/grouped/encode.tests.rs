@@ -42,7 +42,7 @@ fn compare_groups(record: &Record, rows: &[Row], hint: LayoutHint, ends: &[usize
                 bytes.split_off(..plain.len()).ok_or(Error::Corrupt)?
             );
         }
-        assert_eq!(bytes, []);
+        assert_eq!(bytes, [0_u8; 0]);
         first = end;
     }
     assert_eq!(first, rows.len());

@@ -1,8 +1,8 @@
 //! The metadata partition is the commit log. A durable vector alone is invisible.
-use crate::{
+use super::{
     Error, Key, Layout, Result, catalog::Location, index::Index, validate_json, validate_vector,
 };
-use mpblaze_base::{
+use crate::{
     accelerators::{FileFactory, FileOptions},
     concurrency::Snapshots,
     engine::{Cell, Local, Partition, Row},
@@ -40,6 +40,7 @@ pub(crate) struct Shard {
     pair: Pair,
     last: u64,
     target: u64,
+    history: [u8; 32],
 }
 
 struct Pair {
@@ -50,9 +51,13 @@ struct Pair {
 }
 
 impl Shard {
+    pub(super) fn digest(&self) -> Result<[u8; 32]> {
+        Ok(crate::manifest::extend(self.history, &self.pair.metadata)?)
+    }
     pub fn open(location: Location, layout: Layout, creating: bool) -> Result<Self> {
         let mut index = Index::default();
         let mut last = 0;
+        let mut history = [0; 32];
         let pair = if let Some(head) = location.current(creating)? {
             let mut number = 0;
             loop {
@@ -61,6 +66,7 @@ impl Shard {
                 if number == head {
                     break pair;
                 }
+                history = crate::manifest::extend(history, &pair.metadata)?;
                 number += 1;
             }
         } else {
@@ -73,6 +79,7 @@ impl Shard {
             pair,
             last,
             target: layout.segment_bytes,
+            history,
         })
     }
 
@@ -91,10 +98,7 @@ impl Shard {
             self.rotate()?;
         }
         let result = self.pair.append(changes, &mut self.last);
-        if matches!(
-            result,
-            Err(Error::Storage(mpblaze_base::Error::Backpressure))
-        ) && self.pair.bytes != 0
+        if matches!(result, Err(Error::Storage(crate::Error::Backpressure))) && self.pair.bytes != 0
         {
             self.rotate()?;
             self.pair.append(changes, &mut self.last)?;
@@ -116,6 +120,7 @@ impl Shard {
 
     fn rotate(&mut self) -> Result<()> {
         let next = self.pair.number.checked_add(1).ok_or(Error::TooLarge)?;
+        self.history = self.digest()?;
         self.pair = Pair::open(&self.location, next, true)?;
         Ok(())
     }
@@ -291,3 +296,7 @@ fn apply(index: &mut Index, key: Key, bytes: &[u8], json: &str) -> Result<()> {
     index.put(key, &vector, json.to_owned());
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "storage.tests.rs"]
+mod tests;

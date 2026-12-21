@@ -352,6 +352,10 @@ impl Partition {
         Ok(self.state()?.last_ingest)
     }
 
+    pub(crate) const fn table_identity(&self) -> [u8; 16] {
+        self.header.table_id
+    }
+
     /// The canonical, fingerprinted schema of this partition.
     #[must_use]
     pub fn schema(&self) -> &crate::schema::Record {

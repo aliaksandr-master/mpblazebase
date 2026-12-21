@@ -111,6 +111,10 @@ pub(super) struct Prefix {
 }
 
 impl Prefix {
+    pub(super) const fn digest(self) -> Hash {
+        self.hash
+    }
+
     fn next(self, payload: &[u8]) -> Result<Self> {
         let len = payload.len() as u64;
         if len == 0 || len > FRAME_LIMIT {
