@@ -1,10 +1,10 @@
 # User Guide
 
-For the development build, see [six embedded engines, joins and denormalization](multi-model.md).
+For the new Rust APIs in 2.0.0, see [six embedded engines, joins and denormalization](multi-model.md).
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.23.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 2.0.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -61,7 +61,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.23.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Columnar partitions in versions 1.0.0 through 2.0.0 use [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 

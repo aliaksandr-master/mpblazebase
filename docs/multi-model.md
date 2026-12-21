@@ -2,7 +2,7 @@
 
 [Roadmap](../README.md#features) · [Stage](stages/multi-model.md) · [Feature](features/58-multi-model.md) · [Plan](plan/PLAN-0001-multi-model.md)
 
-**Development build.** One dependency, `mpblaze-base`, provides the six modules in this checkout. Run [the complete example](../clients/rust/examples/multimodel.rs) with `cargo run --example multimodel`. It creates private temporary files, verifies a ranked result, runs generated and dynamic joins and publishes a derived view. No daemon or runtime configuration is needed.
+**Experimental in 2.0.0.** Add `mpblaze-base = "=2.0.0"` under `[dependencies]` for all six engines. From the source tree, run [the complete example](../clients/rust/examples/multimodel.rs) with `cargo run --example multimodel`. It creates private temporary files, verifies a ranked result, runs generated and dynamic joins and publishes a derived view. No daemon or runtime configuration is needed.
 
 ## Choose a store
 

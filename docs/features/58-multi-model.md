@@ -1,8 +1,10 @@
 # Cross-engine queries and relationships
 
-**In progress · Unassigned** · [Stage](../stages/multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Delivery plan](../plan/PLAN-0001-multi-model.md) · [Roadmap](../../README.md#features)
+**Experimental · 2.0.0** · [Stage](../stages/multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Delivery plan](../plan/PLAN-0001-multi-model.md) · [Roadmap](../../README.md#features)
 
-## Available in the checkout
+## Implemented behavior in 2.0.0
+
+The [six-engine example](../../clients/rust/examples/multimodel.rs) binds typed local sources, checks generated and dynamic plans and publishes a derived view. [Join tests](../../src/relations.tests.rs) cover outer joins, repeated keys and bridge relationships. [Catalog tests](../../src/catalog.tests.rs) exercise type checks, cancellation and bounded output. Each store has an independent visibility boundary. The CLI and language adapters retain their previous profiles.
 
 Read the [Rust guide](../multi-model.md) for executable APIs, local measurements and limits. [Link declarations](../../src/relations/spec.rs) accept flat TOML. Engine opening, layout, projection and view refresh use Rust. The configuration and execution targets below include future work.
 
@@ -171,4 +173,4 @@ If eligibility depends on trade volume, move the reduction and eligibility test 
 - Check every metric at the threshold, dimensions around block boundaries, zero norms, ties, updates, deletes, invalid JSON and reopen after interruption. Compare generated and dynamic plans on identical pins.
 - Verify [snapshot and materialization rules](../architecture/ARCH-002-multi-model.md#visibility-and-recovery) under replacement, TTL, catalog reload, cancellation and interrupted publication.
 
-Verified: design examples only | Assumptions: declared schemas and qualified local roots | Check before sharing: executable examples and per-engine evidence.
+Verified: the [Rust example and tests](#implemented-behavior-in-200) cover the implemented subset | Assumptions: declared schemas and qualified local roots | Check before sharing: target hardware and planned configuration support.

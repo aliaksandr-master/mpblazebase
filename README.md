@@ -1,20 +1,20 @@
 # MPBlazeBase
 
-An embedded column store for Rust applications that keep time-series data on local disk. Append trades to a single file, partition them by UTC day or split a busy day across shards by exchange and symbol.
+An embedded Rust database for columnar data, key-value pairs, strict JSON documents, time series, dense vectors and full text. Start with one local store. Link independently placed stores by key when a query needs more than one.
 
 Created by [Aliaksandr Master](https://github.com/aliaksandr-master) · [Getting started](docs/getting-started.md) · [User guide](docs/user-guide.md) · [Development](docs/development.md) · [Apache-2.0](LICENSE)
 
 | Where | What to use |
 | --- | --- |
-| [crates.io](https://crates.io/crates/mpblaze-base/1.23.0) | Add `mpblaze-base = "=1.23.0"` to [your Rust application](docs/getting-started.md#use-the-library-in-your-own-application). |
-| [What's new in 1.23.0](docs/stages/ttl.md) | [Expire and restore rows](docs/user-guide.md#expire-and-restore-rows) on demand or expire them automatically on managed daily tables. Set a recovery window per [TOML rule](clients/rust/examples/ttl.toml). Explicit deletes stay outside TTL history. |
+| [crates.io](https://crates.io/crates/mpblaze-base/2.0.0) | Add `mpblaze-base = "=2.0.0"` to [your Rust application](docs/getting-started.md#use-the-library-in-your-own-application). |
+| [What's new in 2.0.0](docs/stages/multi-model.md) | Join stores across roots, combine ranked searches and publish derived results. Existing columnar files keep their format. |
 | [Performance results](docs/performance-plan.md#shard-scale-run) | Compare strict writes and candle aggregation across eight slots on 1, 10 and 100 million rows. |
 
 **Experimental.** Check [storage limits and verification](docs/stages/1.0.0.md) before relying on a deployment. Each file has its own commit point. Multi-file operations provide neither a global transaction nor a single snapshot across files.
 
-## Six engines in the development build
+## Six engines in one Rust crate
 
-Run [the six-engine example](clients/rust/examples/multimodel.rs) with `cargo run --example multimodel`. One Rust dependency provides columnar files, KV, strict documents, time series, exact vectors and full text. The [quick guide](docs/multi-model.md) covers storage choices, joins in both directions, sharding, recovery, generated execution and [local measurements](docs/multi-model.md#local-comparison). These APIs are under development in this checkout.
+Run [the six-engine example](clients/rust/examples/multimodel.rs) with `cargo run --example multimodel`. One Rust dependency provides columnar files, KV, strict documents, time series, exact vectors and full text. The [quick guide](docs/multi-model.md) covers storage choices, joins in both directions, sharding, recovery, generated execution and [local measurements](docs/multi-model.md#local-comparison). The new engines and catalog are experimental Rust APIs.
 
 ## Try it locally
 
@@ -72,7 +72,6 @@ Work accumulates on `dev`. A [release](docs/development.md#release-procedure) gr
 
 | Stage | What the application can do | Target | Status |
 | --- | --- | --- | --- |
-| [Embedded multi-model queries](docs/stages/multi-model.md) | Join independent engines by key. See the [architecture](docs/architecture/ARCH-002-multi-model.md) and [implementation plan](docs/plan/PLAN-0001-multi-model.md). | Unassigned | 🔵 In progress |
 | [Durable storage](docs/stages/1.0.0.md) | Create, append, sync, reopen and scan a typed partition from Rust. | 1.0.0 | 🟡 Experimental |
 | [Table routing](docs/stages/1.1.0.md) | Route rows by UTC day and receive a separate append result for each file. | 1.1.0 | 🟡 Experimental |
 | [Selective access](docs/stages/1.2.0.md) | Validate ordered writes, look up keys and project filtered ranges on one snapshot. | 1.2.0 | 🟡 Experimental |
@@ -97,6 +96,7 @@ Work accumulates on `dev`. A [release](docs/development.md#release-procedure) gr
 | [Local performance and sharding](docs/stages/1.21.0.md) | Schedule shards, compute candles, reuse indexes, batch writes and stream columns. | 1.21.0 | 🟡 Experimental |
 | [Managed reads and file performance](docs/stages/managed-reads.md) | Bound concurrent reads and compare local storage paths. | 1.22.0 | 🟡 Experimental |
 | [Retention at compaction](docs/stages/ttl.md) | Preview expiry, apply rules on rewrite and [recover TTL deletions](docs/features/57-ttl.md#restore-deleted-rows) within each rule's window. | 1.23.0 | 🟡 Experimental |
+| [Embedded multi-model queries](docs/stages/multi-model.md) | Join independent engines by key. See the [architecture](docs/architecture/ARCH-002-multi-model.md) and [implementation plan](docs/plan/PLAN-0001-multi-model.md). | 2.0.0 | 🟡 Experimental |
 
 ## Features
 
@@ -104,7 +104,6 @@ Each feature links to its contract, examples and [implementation evidence](docs/
 
 | Feature | Description | First target | Implementation status |
 | --- | --- | --- | --- |
-| [Cross-engine queries and relationships](docs/features/58-multi-model.md) | Link columnar, KV, document, time-series, vector and full-text sources with explicit cardinality and placement. | Unassigned | 🔵 In progress |
 | [Typed records and schemas](docs/features/01-schema.md) | Define field IDs, types, keys, version order and the schema fingerprint. | 1.0.0 | 🟡 Experimental |
 | [Storage profiles](docs/features/03-storage.md) | Select buffered, mapped or direct I/O from verified filesystem capabilities. | 1.0.0 | 🟡 Experimental |
 | [Columnar pages and codecs](docs/features/04-layout.md) | Store typed columns in independently encoded pages with extensible codec chains. | 1.0.0 | 🟡 Experimental |
@@ -164,6 +163,7 @@ Each feature links to its contract, examples and [implementation evidence](docs/
 | [Bounded ordering](docs/features/45-shard-reads.md#bounded-shard-pages) and [candles](docs/features/46-shard-aggregates.md#bounded-candles) | Limit fixed-width sort runs and stream paginated OHLCV. | 1.22.0 | 🟡 Experimental |
 | [Independent snapshots](docs/features/07-concurrency.md#publish-an-independent-snapshot) | Verify a new read-only file while retaining writer ownership. | 1.22.0 | 🟡 Experimental |
 | [TTL rules](docs/features/57-ttl.md) | Declare retention in [table TOML](docs/features/57-ttl.md#declare-rules-in-mpblazetoml) or Rust. Expire rows automatically, recover deletions or reset columns. | 1.23.0 | 🟡 Experimental |
+| [Cross-engine queries and relationships](docs/features/58-multi-model.md) | Link columnar, KV, document, time-series, vector and full-text sources with explicit cardinality and placement. | 2.0.0 | 🟡 Experimental |
 
 **Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable
 

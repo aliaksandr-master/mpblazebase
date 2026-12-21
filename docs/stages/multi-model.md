@@ -1,14 +1,16 @@
 # Embedded multi-model queries
 
-**In progress · Unassigned** · [Roadmap](../../README.md#release-stages) · [Feature contract](../features/58-multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Implementation plan](../plan/PLAN-0001-multi-model.md)
+**Experimental · 2.0.0** · [Roadmap](../../README.md#release-stages) · [Feature contract](../features/58-multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Implementation plan](../plan/PLAN-0001-multi-model.md)
 
-## Development build
+## Rust workflow in 2.0.0
 
-The [Rust quick guide](../multi-model.md) and [runnable example](../../clients/rust/examples/multimodel.rs) cover the first implementation. The release designation remains open. The sections below describe the wider target, including planner diagnostics beyond the current per-operator statistics.
+The [Rust quick guide](../multi-model.md) and [runnable example](../../clients/rust/examples/multimodel.rs) cover the first implementation. Existing columnar files need no conversion. Rebuild Rust applications with `mpblaze-base = "=2.0.0"`. Use a separate directory for each new store. The workspace vector prototype is a local re-export. Applications can import `mpblaze_base::vector` directly.
+
+Keep live indexes and matrices within RAM. Writes commit independently per shard. Rebuild materialized results when their source coverage changes. See the [measured lookup comparison](../multi-model.md#local-comparison) and [recovery limits](../multi-model.md#placement-and-recovery). The broader design includes future planner diagnostics beyond the current per-operator statistics.
 
 ## Workflow
 
-Start with one engine and a local path. Declare relationships when an application needs multiple sources. Query typed documents, vector and text indexes, time series, opaque values and existing columnar files through the same catalog. Inspect the chosen files, join order, candidate counts and resource limits.
+Start with one engine and a local path. Declare relationships when an application needs multiple sources. Query typed documents, vector and text indexes, time series, opaque values and existing columnar files through the same catalog. Inspect the chosen algorithm, estimated memory, selection reason and row count. File selection, join-order tracing and candidate counts are planned diagnostics.
 
 ## First usable workflow
 
@@ -32,6 +34,6 @@ Read both directions from the same declared relationship. A reverse lookup must 
 
 ## Release checks
 
-Follow the [milestone checks](../plan/PLAN-0001-multi-model.md#steps) and [shared release rules](../compatibility.md#release-checks). Keep this stage in progress until the relevant examples, tests, limitations and supported profiles are recorded. The [starting point](../plan/PLAN-0001-multi-model.md#starting-point) distinguishes core capabilities from development work and the vector prototype.
+Follow the [milestone checks](../plan/PLAN-0001-multi-model.md#steps) and [shared release rules](../compatibility.md#release-checks). Run `cargo run --example multimodel` and check for one matched trade. Exercise the [recovery tests](../../src/vector/mod.tests.rs) and [materialization tests](../../src/denormalize.tests.rs) with `make check`. The [starting point](../plan/PLAN-0001-multi-model.md#starting-point) distinguishes core capabilities from development work and the vector prototype.
 
-Verified: worked examples and existing lookup semantics | Assumptions: independently pinned local files | Check before sharing: runnable multi-source evidence.
+Verified: local Rust example, recovery and query tests | Assumptions: independently pinned local files | Check before sharing: target filesystem and working set.

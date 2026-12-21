@@ -14,7 +14,7 @@ rfc:
 <!-- codeit-doc:section scope -->
 ## Scope
 
-**Development in progress, no release assigned.** Deliver the [multi-model workflow](../stages/multi-model.md) in the existing workspace. The [architecture](../architecture/ARCH-002-multi-model.md) defines ownership and visibility. The [feature contract](../features/58-multi-model.md) defines query results. Each milestone below ends with an independently testable workflow. Several milestones may share a release.
+**First Rust implementation in 2.0.0.** Further milestones remain unversioned. Deliver the [multi-model workflow](../stages/multi-model.md) in the existing workspace. The [architecture](../architecture/ARCH-002-multi-model.md) defines ownership and visibility. The [feature contract](../features/58-multi-model.md) defines query results. Each milestone below ends with an independently testable workflow. Several milestones may share a release.
 
 The first useful result is a bidirectional lookup between a typed columnar file and a KV file on different roots. This exercises the common contract before optimizing multiple engines. A general transaction coordinator, distributed deployment, a SQL parser and approximate vector indexes are outside this plan.
 
@@ -29,7 +29,7 @@ The first useful result is a bidirectional lookup between a typed columnar file 
 | [Versioned rows](../stages/1.5.0.md), [mutations](../stages/1.6.0.md), [MultiGet](../features/36-multiget.md) | Resolve visibility before lookup. Preserve misses, repeated input slots and conflicts | A standalone KV API, typed key codecs and an enumerating lookup for non-unique relations |
 | [Snapshot guards](../../src/concurrency.rs), [independent snapshots](../features/07-concurrency.md#publish-an-independent-snapshot) | Pin a partition. Independent snapshot files are a development path | Pin several sources under one catalog revision and expose their actual visibility |
 | [Routing policies](../features/47-route-policies.md), [shard reads](../features/45-shard-reads.md), [candles](../features/46-shard-aggregates.md) | Daily roots, versioned routing, lane handoff, pruning, ordered merge and partial aggregates | Engine-independent placement and routing beyond daily keys, shared device limits and cross-layout execution |
-| [Managed memory](../features/56-managed-reads.md) on dev and local TTL work (`docs/features/57-ttl.md`) | Opt-in reservations and expiry on supported profiles | Account for joins, live indexes and output. Propagate expiry to derived results. Neither development path is a required 1.21.0 capability |
+| [Managed memory](../features/56-managed-reads.md) in 1.22.0 and [TTL](../features/57-ttl.md) in 1.23.0 | Opt-in reservations and expiry on supported profiles | Account for joins, live indexes and output. Propagate expiry to derived results. Neither development path is a required 1.21.0 capability |
 | [Typed views](../features/17-codegen.md) and [saved aggregate states](../features/18-materialization.md) | Existing generator, plan validation and coverage checks | Multi-source plans and stored joined rows with dependencies on every input |
 | Original vector prototype, now in [the core](../../src/vector/mod.rs) | Draft `mpblaze-base-vector` with automatic keys, separate partitions, dimension groups, exact ranking and worker controls | Qualify recovery and API semantics. Reconcile its private layout and publication protocol with the shared contracts. Add eligible-key search. Do not promise production support |
 
@@ -40,7 +40,7 @@ Use the [storage behavior baseline](../behavior/BS-001-storage-contracts.md) and
 
 ### First Rust implementation
 
-The [development guide](../multi-model.md) separates runnable behavior from the roadmap. The implementation uses one publishable crate and a workspace-only vector re-export. New dependencies on existing locked packages supply JSON, typed deserialization and the operating system random source. The analyst adapter reads the existing partition profile.
+The [Rust guide](../multi-model.md) separates runnable behavior from the roadmap. The implementation uses one publishable crate and a workspace-only vector re-export. New dependencies on existing locked packages supply JSON, typed deserialization and the operating system random source. The analyst adapter reads the existing partition profile.
 
 | Milestones | Evidence in this checkout | Remaining qualification |
 |---|---|---|
