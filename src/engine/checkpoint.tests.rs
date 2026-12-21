@@ -48,6 +48,14 @@ fn ttl_checkpoint_preserves_tail_gaps_and_empty_metadata() -> Result<()> {
         assert!(decode(&header, &payload[..len], 4).is_err());
     }
     assert!(encode_ttl(b"metadata", &[], &raw).is_err());
+    let mut invalid = payload;
+    invalid.push(1);
+    assert!(decode(&header, &invalid, 4).is_err());
+    invalid.resize(data::MAX_BYTES + 1, 0);
+    assert!(ttl_metadata(&invalid).is_err());
+    assert_eq!(rows(&[])?, 0);
+    assert!(rows(b"MPG1").is_err());
+    assert!(ttl_metadata(b"MPT1").is_err());
     let before = Header::requested(&options)?;
     assert!(options.enable_sealing().is_err());
     assert_eq!(before, Header::requested(&options)?);

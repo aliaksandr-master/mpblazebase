@@ -110,11 +110,16 @@ fn write_entry(out: &mut Out, entry: &Entry) -> Result<()> {
 
 pub(super) fn encode(ledger: &Ledger) -> Result<Vec<u8>> {
     let mut out = Out::default();
+    write_ledger(&mut out, ledger)?;
+    Ok(out.0)
+}
+
+fn write_ledger(out: &mut Out, ledger: &Ledger) -> Result<()> {
     out.byte(u8::from(ledger.managed))?;
     out.put(&ledger.revision.to_le_bytes())?;
     out.count(ledger.rules.len())?;
     for rule in &ledger.rules {
-        rules::write(&mut out, rule)?;
+        rules::write(out, rule)?;
     }
     out.count(ledger.events.len())?;
     for event in &ledger.events {
@@ -134,10 +139,10 @@ pub(super) fn encode(ledger: &Ledger) -> Result<Vec<u8>> {
         }
         out.count(event.entries.len())?;
         for entry in &event.entries {
-            write_entry(&mut out, entry)?;
+            write_entry(out, entry)?;
         }
     }
-    Ok(out.0)
+    Ok(())
 }
 
 fn read_event(input: &mut Input<'_>, schema: &Record) -> Result<Event> {
@@ -241,3 +246,7 @@ pub(super) fn decode(schema: &Record, bytes: &[u8]) -> Result<Ledger> {
         events,
     })
 }
+
+#[cfg(test)]
+#[path = "codec.tests.rs"]
+mod codec_tests;
