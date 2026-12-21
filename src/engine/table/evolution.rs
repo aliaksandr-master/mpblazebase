@@ -46,7 +46,7 @@ pub struct EvolvingDay {
 }
 
 fn options(def: &Definition, id: PartitionId) -> Result<(FileOptions, Binding)> {
-    if def.sealing {
+    if def.sealing || def.ttl.is_some() {
         return Err(Error::Unsupported);
     }
     let mut options = def.options(id)?;

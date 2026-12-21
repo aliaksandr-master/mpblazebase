@@ -139,6 +139,13 @@ impl Plan {
                 frames.payload(),
                 (revision.is_some() || self.order.is_some()).then_some(&mut operations),
             )?;
+            if pages.is_empty() {
+                usage.bytes = usage
+                    .bytes
+                    .checked_add(frames.payload().len())
+                    .ok_or(Error::Corrupt)?;
+                continue;
+            }
             let flat = crate::engine::grouped::flat(schema, pages)?;
             let group = data::decode(schema, &flat)?;
             usage = usage

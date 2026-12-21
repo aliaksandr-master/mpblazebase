@@ -167,6 +167,64 @@ fn changing_the_clock_to_another_valid_key_invalidates_the_route() -> Result<()>
 }
 
 #[test]
+fn documented_ttl_recovery_is_scoped_to_each_rule() -> Result<()> {
+    let chapter = include_str!("../../../docs/features/57-ttl.md");
+    let fragment = chapter
+        .split("```toml\n")
+        .skip(1)
+        .filter_map(|block| block.split_once("```"))
+        .map(|(source, _)| source)
+        .find(|source| source.contains("recovery_period"))
+        .ok_or(Error::InvalidSchema)?;
+    let document = Document::parse(fragment).map_err(|_| Error::InvalidSchema)?;
+    let rules = document
+        .get("ttl")
+        .and_then(Item::as_array_of_tables)
+        .ok_or(Error::InvalidSchema)?;
+    assert_eq!(rules.len(), 2);
+    let trades = rules.get(0).ok_or(Error::InvalidSchema)?;
+    let logs = rules.get(1).ok_or(Error::InvalidSchema)?;
+    assert_eq!(trades["name"].as_str(), Some("old_trades"));
+    assert_eq!(trades["recoverable"].as_bool(), Some(true));
+    assert_eq!(trades["recovery_period"].as_str(), Some("30d"));
+    assert_eq!(logs["name"].as_str(), Some("debug_logs"));
+    assert_eq!(logs["recoverable"].as_bool(), Some(false));
+    assert!(!logs.contains_key("recovery_period"));
+    Ok(())
+}
+
+#[test]
+fn daily_profile_binds_ttl_and_explicit_disable() -> Result<()> {
+    let mut settings = Settings::daily(".", ID, schema(), 7)?;
+    assert!(parse(&settings)?.ttl.is_none());
+    settings
+        .toml
+        .push_str("\n[[ttl]]\ndeadline = 'event_time + INTERVAL 1 DAY'\n");
+    let definition = parse(&settings)?;
+    assert_eq!(definition.ttl.as_ref().map(|rules| rules.len()), Some(1));
+    let disabled = format!("ttl = []\n{}", Settings::daily(".", ID, schema(), 7)?.toml);
+    assert_eq!(
+        decode(&disabled)?.1.ttl.as_ref().map(|rules| rules.len()),
+        Some(0)
+    );
+    Ok(())
+}
+
+#[test]
+fn daily_profile_rejects_invalid_ttl_without_fallback() -> Result<()> {
+    let settings = Settings::daily(".", ID, schema(), 7)?;
+    for fragment in [
+        "[[ttl]]\ndeadline = 'unknown + INTERVAL 1 DAY'",
+        "[[ttl]]\naction = 'delete'",
+        "[[ttl]]\ndeadline = 'event_time'\nrecoverable = true",
+        "[[ttl]]\ndeadline = 'event_time'\nfuture = true",
+    ] {
+        assert!(decode(&format!("{}\n{fragment}\n", settings.toml)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn required_settings_reject_unknown_keys_and_unsupported_profiles() -> Result<()> {
     let settings = Settings::daily(".", ID, schema(), 7)?;
     for section in [
@@ -287,5 +345,15 @@ fn every_generated_property_is_required_and_typed() -> Result<()> {
     ] {
         assert!(decode(&source.replace(from, to)).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn ttl_open_is_independent_of_current_recovery_deadline() -> Result<()> {
+    let mut original = Settings::daily(".", ID, schema(), 7)?;
+    original.toml.push_str("\n[[ttl]]\nname='old'\ndeadline='event_time'\nrecoverable=true\nrecovery_period='8000000000s'\n");
+    assert!(parse(&original).is_err());
+    let (_, stored) = Settings::from_toml(original.root, original.toml)?;
+    assert_eq!(stored.ttl.as_ref().map(|rules| rules.len()), Some(1));
     Ok(())
 }

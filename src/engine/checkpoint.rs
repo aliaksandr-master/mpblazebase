@@ -18,6 +18,7 @@ mod tests;
 
 const MAGIC: [u8; 4] = *b"MPC1";
 const SORTED: [u8; 4] = *b"MPS1";
+const TTL: [u8; 4] = *b"MPT1";
 type Position = (u64, u32);
 type Decoded<'a> = (&'a [u8], Vec<Mark>, Vec<Position>);
 
@@ -41,6 +42,74 @@ pub(super) fn prefix_size(count: usize) -> usize {
 
 pub(super) fn encode(origins: &[Position], inner: &[u8]) -> Result<Vec<u8>> {
     envelope(MAGIC, origins, inner)
+}
+
+pub(super) fn encode_ttl(metadata: &[u8], origins: &[Position], inner: &[u8]) -> Result<Vec<u8>> {
+    let len = 8_usize
+        .checked_add(metadata.len())
+        .and_then(|n| n.checked_add(prefix_size(origins.len())))
+        .and_then(|n| n.checked_add(inner.len()))
+        .ok_or(Error::Backpressure)?;
+    if len.saturating_add(if origins.is_empty() { 20 } else { 0 }) > data::MAX_BYTES
+        || origins.len() > data::MAX_CELLS
+        || origins.is_empty() != inner.is_empty()
+        || (!inner.is_empty() && !inner.starts_with(b"MPG1") && !inner.starts_with(b"MPM1"))
+    {
+        return Err(Error::Backpressure);
+    }
+    let mut bytes = Vec::with_capacity(len);
+    bytes.extend_from_slice(&TTL);
+    bytes.extend_from_slice(
+        &u32::try_from(metadata.len())
+            .map_err(|_| Error::Backpressure)?
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(metadata);
+    bytes.extend_from_slice(
+        Head {
+            magic: MAGIC,
+            count: U32::new(u32::try_from(origins.len()).map_err(|_| Error::Backpressure)?),
+        }
+        .as_bytes(),
+    );
+    for &(commit, operation) in origins {
+        bytes.extend_from_slice(
+            Origin {
+                commit: commit.into(),
+                operation: operation.into(),
+            }
+            .as_bytes(),
+        );
+    }
+    bytes.extend_from_slice(inner);
+    Ok(bytes)
+}
+
+fn ttl_parts(payload: &[u8]) -> Result<Option<(&[u8], &[u8])>> {
+    if !payload.starts_with(&TTL) {
+        return Ok(None);
+    }
+    if payload.len() > data::MAX_BYTES {
+        return Err(Error::Corrupt);
+    }
+    let len = u32::from_le_bytes(
+        payload
+            .get(4..8)
+            .ok_or(Error::Corrupt)?
+            .try_into()
+            .map_err(|_| Error::Corrupt)?,
+    ) as usize;
+    let end = 8_usize.checked_add(len).ok_or(Error::Corrupt)?;
+    let metadata = payload.get(8..end).ok_or(Error::Corrupt)?;
+    let inner = payload.get(end..).ok_or(Error::Corrupt)?;
+    if !inner.starts_with(&MAGIC) {
+        return Err(Error::Corrupt);
+    }
+    Ok(Some((metadata, inner)))
+}
+
+pub(super) fn ttl_metadata(payload: &[u8]) -> Result<Option<&[u8]>> {
+    Ok(ttl_parts(payload)?.map(|(metadata, _)| metadata))
 }
 
 pub(super) fn encode_archive(origins: &[Position], inner: &[u8]) -> Result<Vec<u8>> {
@@ -72,6 +141,9 @@ fn envelope(magic: [u8; 4], origins: &[Position], inner: &[u8]) -> Result<Vec<u8
 
 // The inner MPG1 has already passed delta::decode, including its row count.
 pub(super) fn rows(pages: &[u8]) -> Result<usize> {
+    if pages.is_empty() {
+        return Ok(0);
+    }
     let (page, _) = Head::ref_from_prefix(pages).map_err(|_| Error::Corrupt)?;
     Ok(page.count.get() as usize)
 }
@@ -115,6 +187,11 @@ fn positions(
 }
 
 fn decode<'a>(header: &Header, payload: &'a [u8], commit: u64) -> Result<Decoded<'a>> {
+    let ttl = ttl_parts(payload)?;
+    if ttl.is_some() && !header.ttl() {
+        return Err(Error::Corrupt);
+    }
+    let payload = ttl.map_or(payload, |(_, inner)| inner);
     let schema = &header.schema;
     let mutable = header.mutations();
     let sorted = payload.starts_with(&SORTED);
@@ -131,11 +208,18 @@ fn decode<'a>(header: &Header, payload: &'a [u8], commit: u64) -> Result<Decoded
     let (head, rest) = Head::ref_from_prefix(payload).map_err(|_| Error::Corrupt)?;
     let limit = data::MAX_CELLS / schema.fields.len();
     let count = head.count.get() as usize;
-    if !(1..=limit).contains(&count) {
+    if count > limit || (count == 0 && ttl.is_none()) {
         return Err(Error::Corrupt);
     }
     let (entries, body) =
         <[Origin]>::ref_from_prefix_with_elems(rest, count).map_err(|_| Error::Corrupt)?;
+    if count == 0 {
+        return if body.is_empty() {
+            Ok((&[], Vec::new(), Vec::new()))
+        } else {
+            Err(Error::Corrupt)
+        };
+    }
     if mutable != body.starts_with(b"MPM1") {
         return Err(Error::Corrupt);
     }
@@ -146,7 +230,7 @@ fn decode<'a>(header: &Header, payload: &'a [u8], commit: u64) -> Result<Decoded
     Ok((
         pages,
         marks,
-        positions(entries, commit, limit, mutable, sorted)?,
+        positions(entries, commit, limit, mutable || ttl.is_some(), sorted)?,
     ))
 }
 
@@ -177,6 +261,10 @@ impl Stream {
     ) -> Result<Decoded<'a>> {
         self.commit = self.commit.checked_add(1).ok_or(Error::Corrupt)?;
         self.groups += 1;
+        let ttl = payload.starts_with(&TTL);
+        if ttl && (!header.ttl() || self.groups != 1) {
+            return Err(Error::Corrupt);
+        }
         if self.sealed != payload.starts_with(&SORTED) || (self.sealed && self.groups != 1) {
             return Err(Error::Corrupt);
         }
@@ -188,13 +276,16 @@ impl Stream {
             ));
         }
         let (pages, marks, origins) = decode(header, payload, self.commit)?;
-        let expected = if self.groups == 1 {
+        let expected = if self.groups == 1 && self.checkpoint_rows != super::disk::EMPTY_CHECKPOINT
+        {
             self.checkpoint_rows
         } else {
             0
         };
         if origins.len() as u64 != expected
-            || (self.groups == 1 && self.commit != 1 && expected == 0)
+            || (self.groups == 1 && self.commit != 1 && expected == 0 && !ttl)
+            || (self.groups == 1 && self.checkpoint_rows == super::disk::EMPTY_CHECKPOINT && !ttl)
+            || (header.ttl() && self.groups == 1 && self.checkpoint_rows != 0 && !ttl)
         {
             return Err(Error::Corrupt);
         }
@@ -218,8 +309,15 @@ fn verify_bank(disk: &Disk<impl Backend>, header: &Header) -> Result<(Usage, Opt
     let mut stream = Stream::new(&disk.frames(disk.prefix())?);
     let mut stats = coverage::Stats::default();
     let usage = checked_prefix(disk, header, |payload| {
+        if let Some(metadata) = ttl_metadata(payload)? {
+            crate::engine::ttl::validate_metadata(header, metadata)?;
+        }
         let (pages, marks, _) = stream.next(header, payload, None)?;
-        let count = data::validate_payload(&header.schema, pages)?;
+        let count = if pages.is_empty() {
+            0
+        } else {
+            data::validate_payload(&header.schema, pages)?
+        };
         stats.update(count, &marks);
         Ok(count)
     })?;

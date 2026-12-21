@@ -97,7 +97,11 @@ impl<F: Backend> Reservation<F> {
         };
         let root = Root {
             prefix,
-            rows: self.layout.checkpoint_rows,
+            rows: if self.layout.checkpoint_rows == super::EMPTY_CHECKPOINT {
+                0
+            } else {
+                self.layout.checkpoint_rows
+            },
             payload_bytes: payload.len() as u64,
         };
         Ok(Prepared {
@@ -152,7 +156,7 @@ impl<F: Backend> Disk<F> {
         Pin {
             sealed: self.phase() == Phase::Sealed,
             start: self.layout.start(self.initial),
-            checkpoint_rows: self.checkpoint_rows(),
+            checkpoint_rows: self.layout.checkpoint_rows,
             epoch: self.epoch(),
             end: self.prefix(),
             bank,
@@ -225,6 +229,76 @@ impl<F: Backend> Disk<F> {
             return Err(Error::Conflict);
         }
         self.reserve_bank(payload_len, rows, self.layout.phase)
+    }
+
+    // A crash after the first slot sync can leave both banks protected.
+    // Finish the interrupted mirror only after validating both chains and
+    // the journal. Otherwise restore on an idle file would need an append.
+    pub(in crate::engine) fn finish_ttl_switch(
+        &mut self,
+        header: &crate::engine::Header,
+    ) -> Result<()> {
+        if self.retired_view().is_none() {
+            return Ok(());
+        }
+        crate::engine::checkpoint::verify(self, header)?;
+        let epoch = self.epoch().checked_add(1).ok_or(Error::OutOfSpace)?;
+        self.commit(
+            self.root,
+            Layout {
+                epoch,
+                ..self.layout
+            },
+        )
+    }
+
+    pub(in crate::engine) fn reserve_ttl(
+        &self,
+        epoch: u64,
+        payload_len: usize,
+        rows: usize,
+        logical: bool,
+    ) -> Result<Reservation<F>> {
+        self.require_open()?;
+        let header = crate::engine::Header::decode(&self.header, false)?;
+        if !header.ttl() {
+            return Err(Error::Unsupported);
+        }
+        if epoch != self.epoch() || (!logical && self.generation() == 0) {
+            return Err(Error::Conflict);
+        }
+        let bank = 1 - self.bank()?;
+        if self.pinned(bank)
+            || !(1..=FRAME_LIMIT).contains(&(payload_len as u64))
+            || rows > crate::engine::data::MAX_CELLS
+        {
+            return Err(Error::Backpressure);
+        }
+        let generation = self
+            .generation()
+            .checked_add(u64::from(logical))
+            .ok_or(Error::OutOfSpace)?;
+        let layout = Layout {
+            phase: self.layout.phase,
+            epoch: self.epoch().checked_add(2).ok_or(Error::OutOfSpace)?,
+            bank: Some(bank),
+            checkpoint_rows: if rows == 0 {
+                super::EMPTY_CHECKPOINT
+            } else {
+                rows as u64
+            },
+            base_generation: generation.checked_sub(1).ok_or(Error::Conflict)?,
+        };
+        if generation >= (1 << 40) {
+            return Err(Error::OutOfSpace);
+        }
+        Ok(Reservation {
+            file: Arc::clone(&self.file),
+            _lease: self.leases.claim()?,
+            start: layout.start(self.initial),
+            layout,
+            len: payload_len,
+        })
     }
 
     fn reserve_bank(

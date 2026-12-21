@@ -1,6 +1,7 @@
 #[path = "archive.tests.rs"]
 mod archive;
 mod daily;
+mod ttl;
 mod versioned;
 
 use super::{Batch, Error, FileFactory, Local, Result, Writer, options, read, trade};

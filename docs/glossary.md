@@ -45,6 +45,10 @@ A sequence through which all inputs for a specific range have been reconciled. L
 
 A durable terminal state that prohibits new data and permits static indexes and final statistics.
 
+#### E749. Time to live (TTL)
+
+A [retention rule](features/57-ttl.md) that makes data eligible for an action at compaction. A deadline or matching predicate alone does not change read visibility.
+
 ### F. Evolution
 
 #### F499. Projection

@@ -195,7 +195,11 @@ impl Partition {
             let payload = frames.payload();
             let (pages, marks, _) = stream.next(&self.header, payload, None)?;
             output.through = stream.commit;
-            let rows = interval.collect(self, pages, &marks, &mut output)?;
+            let rows = if pages.is_empty() {
+                0
+            } else {
+                interval.collect(self, pages, &marks, &mut output)?
+            };
             usage = usage
                 .extend(schema.fields.len(), rows, payload.len())
                 .map_err(|_| Error::Corrupt)?;

@@ -33,6 +33,58 @@ fn directory_flags() -> OFlags {
 }
 
 impl TableRoot {
+    /// Walk numeric UTC routes through pinned, local, no-follow descriptors.
+    /// The visitor can stop the walk without materializing a directory listing.
+    pub(in crate::engine) fn for_each_daily_partition(
+        &self,
+        mut visit: impl FnMut(u64) -> Result<bool>,
+    ) -> Result<()> {
+        use rustix::fs::{Dir, FileType};
+        let entries = Dir::read_from(self.directory()).map_err(io::Error::from)?;
+        for year in entries {
+            let year = year.map_err(io::Error::from)?;
+            let Ok(year_name) = year.file_name().to_str() else {
+                continue;
+            };
+            if year.file_type() != FileType::Directory || !digits(year_name, 4) {
+                continue;
+            }
+            let year_dir = child(self.directory(), year_name, false, true)?;
+            for month in Dir::read_from(&year_dir).map_err(io::Error::from)? {
+                let month = month.map_err(io::Error::from)?;
+                let Ok(month_name) = month.file_name().to_str() else {
+                    continue;
+                };
+                if month.file_type() != FileType::Directory || !digits(month_name, 2) {
+                    continue;
+                }
+                let month_dir = child(&year_dir, month_name, false, true)?;
+                for day in Dir::read_from(&month_dir).map_err(io::Error::from)? {
+                    let day = day.map_err(io::Error::from)?;
+                    let Ok(day_name) = day.file_name().to_str() else {
+                        continue;
+                    };
+                    if day.file_type() != FileType::RegularFile {
+                        continue;
+                    }
+                    let Some(day_name) = day_name.strip_suffix(".mpart") else {
+                        continue;
+                    };
+                    if !digits(day_name, 2) {
+                        continue;
+                    }
+                    let id = format!("{year_name}{month_name}{day_name}")
+                        .parse()
+                        .map_err(|_| Error::Corrupt)?;
+                    if !visit(id)? {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::engine::disk) fn stage_snapshot<T>(
         path: &Path,
         initialize: impl FnOnce(LocalFile) -> Result<T>,
@@ -104,6 +156,10 @@ impl TableRoot {
         let month = child(&year, month, create, read_only)?;
         Ok((month, file))
     }
+}
+
+fn digits(text: &str, width: usize) -> bool {
+    text.len() == width && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[derive(Clone, Copy)]

@@ -2,6 +2,64 @@ use super::super::{roots::BANK_BYTES, *};
 use super::Fake;
 use crate::engine::{Header, tests::trades};
 
+fn ttl_disk() -> Result<Disk<Sparse>> {
+    let mut options = trades::options();
+    options.enable_ttl()?;
+    Disk::initialize(Sparse::default(), &Header::requested(&options)?.encode()?)
+}
+
+#[test]
+fn ttl_empty_root_reopens_appends_and_rewrites_without_advancing_commit() -> Result<()> {
+    let mut disk = ttl_disk()?;
+    let candidate = disk.reserve_ttl(disk.epoch(), 1, 0, true)?.write(b"J")?;
+    disk.publish(candidate)?;
+    let mut disk = disk.file.reopen(true)?;
+    assert_eq!(
+        (disk.generation(), disk.frame_count(), disk.usage()?.rows),
+        (1, 1, 0)
+    );
+    assert_eq!(disk.checkpoint_rows(), 0);
+    disk.append(b"A", 1)?;
+    let mut disk = disk.file.reopen(true)?;
+    assert_eq!(
+        (disk.generation(), disk.frame_count(), disk.usage()?.rows),
+        (2, 2, 1)
+    );
+    let candidate = disk.reserve_ttl(disk.epoch(), 1, 0, false)?.write(b"K")?;
+    disk.publish(candidate)?;
+    let mut disk = disk.file.reopen(true)?;
+    assert_eq!(
+        (disk.generation(), disk.frame_count(), disk.usage()?.rows),
+        (2, 1, 0)
+    );
+    disk.append(b"B", 1)?;
+    let disk = disk.file.reopen(true)?;
+    assert_eq!((disk.generation(), disk.usage()?.rows), (3, 1));
+    Ok(())
+}
+
+#[test]
+fn ttl_first_logical_empty_commit_survives_each_publication_fault() -> Result<()> {
+    for step in 1..=8 {
+        for partial in [0, 16, SLOT_BYTES] {
+            let mut disk = ttl_disk()?;
+            disk.file.0.fail(step, partial);
+            let result = disk
+                .reserve_ttl(disk.epoch(), 1, 0, true)?
+                .write(b"J")
+                .and_then(|prepared| disk.publish(prepared));
+            assert!(result.is_err());
+            for stable in [true, false] {
+                let recovered = disk.file.reopen(stable)?;
+                assert!(recovered.generation() <= 1);
+                assert_eq!(recovered.usage()?.rows, 0);
+                assert_eq!(recovered.frame_count(), recovered.generation());
+            }
+        }
+    }
+    Ok(())
+}
+
 #[path = "seal.tests.rs"]
 mod seal;
 

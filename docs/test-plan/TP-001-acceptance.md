@@ -70,6 +70,13 @@ Use a deterministic scalar reference model, a simulated storage backend that can
 - Steps: Race two compactors with writes, hold an old reader, exhaust the reserve and interrupt sealing before and after each durable transition.
 - Expected result: No second partition file appears. No reachable extent is reused. Restart follows the last durable state and a sealed partition rejects all writes.
 
+#### E749. Retention at compaction
+
+- Verifies: PRD-001#E749, BS-001#E749
+- Preconditions: An MPT1 profile, pinned reader, late revisions and a fixed UTC cutoff.
+- Steps: Run the [TTL acceptance cases](../features/57-ttl.md#acceptance-checks) with automatic and manual compaction. Compare table TOML with typed rules across the seventh anniversary. Interrupt deletion, restore and purge, then reopen. Retry restore after a competing explicit delete and after a newer write.
+- Expected result: Each snapshot agrees with its reference rows. Recovery respects per-rule windows, never resurrects an explicit deletion and never duplicates a restored occurrence.
+
 ### F. Evolution
 
 #### F499. Compatible readers

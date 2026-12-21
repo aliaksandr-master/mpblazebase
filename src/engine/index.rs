@@ -100,6 +100,10 @@ impl Catalog {
             let stored = payload.len();
             let (payload, marks, tokens) = stream.next(header, payload, Some(&mut operations))?;
             starts.push((usage.rows, stream.commit));
+            if payload.is_empty() {
+                usage.bytes = usage.bytes.checked_add(stored).ok_or(Error::Corrupt)?;
+                continue;
+            }
             if !tokens.is_empty() {
                 origins = tokens;
             }

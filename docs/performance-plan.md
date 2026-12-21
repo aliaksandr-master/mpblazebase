@@ -67,6 +67,7 @@ Use the [release process](development.md#release-procedure) to group future work
 | Deferred experiment | Decision criterion |
 | --- | --- |
 | [Optional local transport](features/55-local-transport.md) | Is pipe transfer still dominant after column delivery? |
+| [Retention at compaction](stages/ttl.md) | Measure preview cost, rewrite bytes and writer p99 with no policy, sparse matches and full expiry. |
 
 ## Shard scale run
 

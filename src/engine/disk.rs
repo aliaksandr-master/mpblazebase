@@ -33,6 +33,7 @@ pub(super) const FRAME_OVERHEAD: u64 = 8 + DIGEST;
 const SLOT_BYTES: usize = 136;
 type Hash = [u8; 32];
 const SLOT_BODY: usize = SLOT_BYTES - size_of::<Hash>();
+pub(super) const EMPTY_CHECKPOINT: u64 = (1 << 20) - 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -355,7 +356,11 @@ impl<F: Backend> Disk<F> {
     }
 
     pub(super) fn checkpoint_rows(&self) -> u64 {
-        self.layout.checkpoint_rows
+        if self.layout.checkpoint_rows == EMPTY_CHECKPOINT {
+            0
+        } else {
+            self.layout.checkpoint_rows
+        }
     }
 
     pub(super) fn prefix(&self) -> Prefix {
@@ -461,8 +466,9 @@ impl<F: Backend> Disk<F> {
     // slot. Empty and torn slots are reported separately by root_diagnostics.
     pub(super) fn check_spare(&self, prefix: Prefix, usage: super::Usage) -> Result<()> {
         if prefix.generation + 1 == self.generation()
-            && let Slot::Valid(spare, _) = self.slots[1 - self.layout.index()]
+            && let Slot::Valid(spare, layout) = self.slots[1 - self.layout.index()]
             && spare.prefix.generation != self.generation()
+            && layout.bank == self.layout.bank
         {
             let expected = Root {
                 prefix,

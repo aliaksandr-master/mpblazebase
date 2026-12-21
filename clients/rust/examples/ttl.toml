@@ -1,0 +1,16 @@
+# Append this fragment to new raw daily settings with kind and created_at fields.
+# Retain deleted trades for recovery for 30 days after publication.
+[[ttl]]
+name = "old_trades"
+action = "delete"
+condition = "kind = 'trade' AND addYears(created_at, 7) < now64(9)"
+recoverable = true
+recovery_period = "30d"
+
+# Debug rows expire at three days with no recovery window.
+[[ttl]]
+name = "debug_logs"
+action = "delete"
+deadline = "created_at + INTERVAL 3 DAY"
+condition = "kind = 'debug'"
+recoverable = false

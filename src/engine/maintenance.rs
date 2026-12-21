@@ -53,6 +53,8 @@ pub struct CompactionReport {
     pub delta_groups: usize,
     pub input_rows: usize,
     pub retained_rows: usize,
+    /// Unique occurrences removed by TTL (or selected in a dry run).
+    pub ttl_deleted: usize,
     pub live_bytes: u64,
     pub output_bytes: u64,
     pub obsolete_bytes: u64,
@@ -184,6 +186,9 @@ impl Partition {
         defrag: bool,
     ) -> Result<CompactionReport> {
         self.require_compaction(self.header.partition)?;
+        if self.header.ttl() {
+            return self.rewrite_ttl(options, dry_run, automatic, defrag);
+        }
         let _job = self.rewrite.try_lock().map_err(|_| Error::Conflict)?;
         let guard = self.snapshot()?;
         let epoch = guard.generation();
@@ -285,7 +290,7 @@ impl Partition {
         Ok(())
     }
 
-    fn trim(&self) -> Result<u64> {
+    pub(super) fn trim(&self) -> Result<u64> {
         let state = self.state()?;
         state.writable()?;
         state.disk.trim()
@@ -301,7 +306,7 @@ impl Partition {
             return Ok(vec![Self::seal_file(path, dry_run)?.diagnostic()]);
         }
         let read_only = dry_run || matches!(command, Command::Analyze);
-        let disk = Disk::open(path, read_only)?;
+        let mut disk = Disk::open(path, read_only)?;
         let header = Header::decode(disk.header(), read_only)?;
         if !header.compactable() {
             return Err(Error::Unsupported);
@@ -309,6 +314,9 @@ impl Partition {
         let usage = inspect_usage(&disk, &header)?;
         if !read_only {
             disk.confirm_recovery()?;
+            if header.ttl() && !header.table_ttl() {
+                disk.finish_ttl_switch(&header)?;
+            }
         }
         Self::new(header, disk, usage, read_only).execute(command, Mode::Administrative, dry_run)
     }

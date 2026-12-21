@@ -13,6 +13,30 @@ use mpblaze_base::{
 };
 use std::path::Path;
 
+/// Type checks TTL recovery operations.
+pub fn ttl_recovery_contract<T: mpblaze_base::compaction::ttl::recovery::RecoveryControl>(
+    control: &T,
+    id: PartitionId,
+    operation: mpblaze_base::compaction::ttl::recovery::OperationId,
+    limit: std::num::NonZeroUsize,
+) {
+    use mpblaze_base::compaction::ttl::recovery::{DeletionEvent, RestoreReport, RestoreTarget};
+    let _: Result<Vec<DeletionEvent>> = control.history(id, Some(operation), limit);
+    let _: Result<RestoreReport> = control.restore(id, RestoreTarget::Operation(operation));
+    let _: Result<()> = control.release_protection(id, operation);
+    let _: Result<()> = control.purge_expired(id);
+}
+
+/// Type checks table TTL rule binding.
+pub fn ttl_binding_contract<T: mpblaze_base::compaction::ttl::TableRules>(
+    binder: &T,
+    settings: &mpblaze_base::config::Settings,
+    schema: &mpblaze_base::schema::Record,
+) {
+    let _: Result<Option<Vec<mpblaze_base::compaction::ttl::Rule>>> =
+        binder.bind_ttl(settings, schema);
+}
+
 /// Type checks snapshot-bound reads.
 pub fn reader_contract<'a, T: Reader>(
     reader: &'a T,

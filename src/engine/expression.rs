@@ -100,6 +100,36 @@ macro_rules! scalars {
 }
 data::numbers!(scalars);
 
+// Recovery copies use the same scalar encodings as keys, with an explicit
+// presence byte so nullable fields are distinguishable from zero and empty.
+pub(super) fn retained_row(row: &[Cell]) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    for cell in row {
+        let present = !matches!(cell, Cell::Null);
+        bytes.push(u8::from(present));
+        if present {
+            write_cell(&mut bytes, cell)?;
+        }
+    }
+    check_size(bytes.len())?;
+    Ok(bytes)
+}
+
+pub(super) fn restored_row(schema: &Record, mut bytes: &[u8]) -> Result<Row> {
+    let mut row = Row::with_capacity(schema.fields.len());
+    for field in &schema.fields {
+        row.push(match take(&mut bytes)? {
+            [0] if field.nullable => Cell::Null,
+            [1] => read_cell(Kind::parse(field)?, &mut bytes, Encoding::Key)?,
+            _ => return Err(Error::Corrupt),
+        });
+    }
+    if !bytes.is_empty() {
+        return Err(Error::Corrupt);
+    }
+    Ok(row)
+}
+
 impl Partition {
     /// Encode only the identity cells, in the order of [`Record::key_fields`].
     /// Integers use fixed-width little-endian bytes, booleans use one byte (0 or 1),
