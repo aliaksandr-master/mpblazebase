@@ -1,6 +1,6 @@
 # Embedded multi-model queries
 
-**Planned · Unassigned** · [Roadmap](../../README.md#release-stages) · [Feature contract](../features/58-multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Implementation plan](../plan/PLAN-0001-multi-model.md)
+**In progress · Unassigned** · [Roadmap](../../README.md#release-stages) · [Feature contract](../features/58-multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Implementation plan](../plan/PLAN-0001-multi-model.md)
 
 ## Development build
 
@@ -32,6 +32,6 @@ Read both directions from the same declared relationship. A reverse lookup must 
 
 ## Release checks
 
-Follow the [milestone checks](../plan/PLAN-0001-multi-model.md#steps) and [shared release rules](../compatibility.md#release-checks). Keep this stage planned until the relevant examples, tests, limitations and supported profiles are recorded. The [starting point](../plan/PLAN-0001-multi-model.md#starting-point) distinguishes core capabilities from development work and the vector prototype.
+Follow the [milestone checks](../plan/PLAN-0001-multi-model.md#steps) and [shared release rules](../compatibility.md#release-checks). Keep this stage in progress until the relevant examples, tests, limitations and supported profiles are recorded. The [starting point](../plan/PLAN-0001-multi-model.md#starting-point) distinguishes core capabilities from development work and the vector prototype.
 
 Verified: worked examples and existing lookup semantics | Assumptions: independently pinned local files | Check before sharing: runnable multi-source evidence.

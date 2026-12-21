@@ -73,6 +73,7 @@ Work accumulates on `dev`. A [release](docs/development.md#release-procedure) gr
 
 | Stage | What the application can do | Target | Status |
 | --- | --- | --- | --- |
+| [Embedded multi-model queries](docs/stages/multi-model.md) | Join independent engines by key. See the [architecture](docs/architecture/ARCH-002-multi-model.md) and [implementation plan](docs/plan/PLAN-0001-multi-model.md). | Unassigned | 🔵 In progress |
 | [Durable storage](docs/stages/1.0.0.md) | Create, append, sync, reopen and scan a typed partition from Rust. | 1.0.0 | 🟡 Experimental |
 | [Table routing](docs/stages/1.1.0.md) | Route rows by UTC day and receive a separate append result for each file. | 1.1.0 | 🟡 Experimental |
 | [Selective access](docs/stages/1.2.0.md) | Validate ordered writes, look up keys and project filtered ranges on one snapshot. | 1.2.0 | 🟡 Experimental |
@@ -97,7 +98,6 @@ Work accumulates on `dev`. A [release](docs/development.md#release-procedure) gr
 | [Local performance and sharding](docs/stages/1.21.0.md) | Schedule shards, compute candles, reuse indexes, batch writes and stream columns. | 1.21.0 | 🟡 Experimental |
 | [Managed reads and file performance](docs/stages/managed-reads.md) | Bound concurrent reads and compare local storage paths. | Unassigned | 🔵 In progress |
 | [Retention at compaction](docs/stages/ttl.md) | Preview expiry, apply rules on rewrite and [recover TTL deletions](docs/features/57-ttl.md#restore-deleted-rows) within each rule's window. | Unassigned | 🔵 In progress |
-| [Embedded multi-model queries](docs/stages/multi-model.md) | Join independent engines by key. See the [architecture](docs/architecture/ARCH-002-multi-model.md) and [implementation plan](docs/plan/PLAN-0001-multi-model.md). | Unassigned | ⚪ Planned |
 
 ## Features
 
@@ -105,6 +105,7 @@ Each feature links to its contract, examples and [implementation evidence](docs/
 
 | Feature | Description | First target | Implementation status |
 | --- | --- | --- | --- |
+| [Cross-engine queries and relationships](docs/features/58-multi-model.md) | Link columnar, KV, document, time-series, vector and full-text sources with explicit cardinality and placement. | Unassigned | 🔵 In progress |
 | [Typed records and schemas](docs/features/01-schema.md) | Define field IDs, types, keys, version order and the schema fingerprint. | 1.0.0 | 🟡 Experimental |
 | [Storage profiles](docs/features/03-storage.md) | Select buffered, mapped or direct I/O from verified filesystem capabilities. | 1.0.0 | 🟡 Experimental |
 | [Columnar pages and codecs](docs/features/04-layout.md) | Store typed columns in independently encoded pages with extensible codec chains. | 1.0.0 | 🟡 Experimental |
@@ -164,7 +165,6 @@ Each feature links to its contract, examples and [implementation evidence](docs/
 | [Bounded ordering](docs/features/45-shard-reads.md#bounded-shard-pages) and [candles](docs/features/46-shard-aggregates.md#bounded-candles) | Limit fixed-width sort runs and stream paginated OHLCV. | Unassigned | 🔵 In progress |
 | [Independent snapshots](docs/features/07-concurrency.md#publish-an-independent-snapshot) | Verify a new read-only file while retaining writer ownership. | Unassigned | 🔵 In progress |
 | [TTL rules](docs/features/57-ttl.md) | Declare retention in [table TOML](docs/features/57-ttl.md#declare-rules-in-mpblazetoml) or Rust. Expire rows automatically, recover deletions or reset columns. | Unassigned | 🔵 In progress |
-| [Cross-engine queries and relationships](docs/features/58-multi-model.md) | Link columnar, KV, document, time-series, vector and full-text sources with explicit cardinality and placement. | Unassigned | ⚪ Planned |
 
 **Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable
 

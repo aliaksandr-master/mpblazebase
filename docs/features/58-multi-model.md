@@ -1,6 +1,6 @@
 # Cross-engine queries and relationships
 
-**Planned · Unassigned** · [Stage](../stages/multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Delivery plan](../plan/PLAN-0001-multi-model.md) · [Roadmap](../../README.md#features)
+**In progress · Unassigned** · [Stage](../stages/multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Delivery plan](../plan/PLAN-0001-multi-model.md) · [Roadmap](../../README.md#features)
 
 ## Available in the checkout
 
