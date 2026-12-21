@@ -4,7 +4,7 @@ For the development build, see [six embedded engines, joins and denormalization]
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.21.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.23.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -61,7 +61,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.21.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.23.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -169,7 +169,7 @@ Compaction preserves visible values and logical version tokens. It discards supe
 
 ## Expire and restore rows
 
-On dev, create a raw daily table with `Settings::daily` or `Settings::daily_versioned`. Append the following to the generated `settings.toml` string before `Local.create(&settings)`. Here `created_at` is a UTC nanosecond timestamp. No SQL or external scheduler is required.
+In 1.23.0, create a raw daily table with `Settings::daily` or `Settings::daily_versioned`. Append the following to the generated `settings.toml` string before `Local.create(&settings)`. Here `created_at` is a UTC nanosecond timestamp. No SQL or external scheduler is required.
 
 ```toml
 [[ttl]]
@@ -794,7 +794,7 @@ Only successful exhaustion confirms the [whole scan](features/49-stream-pages.md
 
 ## Share a memory budget
 
-These [development APIs](stages/managed-reads.md) require the current Rust checkout. Create one pool for cooperating owners. Pass it by reference or clone it across threads. Set `query.index` to `pages` for indexed reads. Reuse the same managed snapshot to benefit from the cache.
+With the [experimental Rust APIs in 1.22.0](stages/managed-reads.md), create one pool for cooperating owners. Pass it by reference or clone it across threads. Set `query.index` to `pages` for indexed reads. Reuse the same managed snapshot to benefit from the cache.
 
 ```rust
 fn managed_count(file: &mpblaze_base::engine::Partition) -> mpblaze_base::Result<usize> {
@@ -824,6 +824,6 @@ For fixed-width shards construct `ShardWork { budget: &budget, sort_bytes: 26214
 
 ## Publish a file for another process
 
-On `dev`, a strict append-only writer can call `writer.publish_snapshot(path)?` with an unused path in a trusted directory outside table roots. Send the published name to a reader only after success. In the other process set `options.storage.read_only = true` and call `Local.open_file(path, &options)?` with the original profile. Each call creates an independent owner-readable file. The writer pauses during the copy. Later updates require a new name. The application owns retention and removal. Do not change permissions or edit the copy.
+A strict append-only writer can call `writer.publish_snapshot(path)?` with an unused path in a trusted directory outside table roots. Send the published name to a reader only after success. In the other process set `options.storage.read_only = true` and call `Local.open_file(path, &options)?` with the original profile. Each call creates an independent owner-readable file. The writer pauses during the copy. Later updates require a new name. The application owns retention and removal. Do not change permissions or edit the copy.
 
 Direct access to the writer's inode still conflicts. After `UnknownOutcome`, inspect and verify the destination before retrying. Do not replace a prior snapshot. See the [process example](../tests/published.rs) and [publication guarantees](features/07-concurrency.md#publish-an-independent-snapshot).

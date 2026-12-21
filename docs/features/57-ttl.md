@@ -2,7 +2,7 @@
 
 [Roadmap](../../README.md#features) · [Retention stage](../stages/ttl.md) · [Rust contract](../../src/compaction/ttl.rs) · [Compaction](10-compaction.md)
 
-## In progress on dev
+## Experimental in 1.23.0
 
 The [local engine](../../src/engine/ttl.rs) runs deletion, recovery and column resets on new raw append-only and mutable versioned profiles. See the [operating guide](../user-guide.md#expire-and-restore-rows). The table configuration and Rust API share one rule model based on [ClickHouse MergeTree TTL](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/mergetree#table_engine-mergetree-ttl). Expressions are limited to the supported functions and operators below. They are not SQL statements.
 
@@ -175,4 +175,4 @@ Current coverage includes [typed and TOML expressions](../../src/engine/ttl/poli
 - Pin a reader, expire all rows, interrupt each publication phase and reopen. Check both recovery slots, logical sequence, tokens, point reads, scans and aggregates against the selected root.
 - Verify delete precedence, default resets, forbidden key resets, repeated rollups with late input, partial and complete part expiry, conflicting destinations and rejected capabilities. A rejected policy must leave the previous revision and contents intact.
 
-Verified: local development tests linked above | Assumptions: UTC and partition-local publication | Check before sharing: release qualification and workload measurements.
+Verified: [1.23.0 examples and tests](../stages/ttl.md#verification) | Assumptions: UTC and partition-local publication | Check before sharing: target workload and recovery capacity.

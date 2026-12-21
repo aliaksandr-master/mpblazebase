@@ -32,7 +32,9 @@ Verified: local Rust tests | Assumptions: compatible local profile | Check befor
 
 ## Bounded shard pages
 
-The [managed batch](../stages/managed-reads.md) adds an opt-in [fixed-width reader](../../src/engine/table/shards/read/bounded.rs). Supply a [shared budget](56-managed-reads.md), sort capacity in bytes, optional private local directory and temporary byte quota in `ShardWork`. One lane visits all selected files. Their snapshots remain pinned. File, input and cell caps still apply. The requested page is reserved before sorting and belongs to the caller on return. A full returned vector still needs memory for all matches.
+**Experimental in Rust [1.22.0](../stages/managed-reads.md)**
+
+`ShardedTable::read_bounded` is an opt-in [fixed-width reader](../../src/engine/table/shards/read/bounded.rs). Supply a [shared budget](56-managed-reads.md), sort capacity in bytes, optional private local directory and temporary byte quota in `ShardWork`. One lane visits all selected files. Their snapshots remain pinned. File, input and cell caps still apply. The requested page is reserved before sorting and belongs to the caller on return. A full returned vector still needs memory for all matches.
 
 When the buffer fits twice the requested prefix, periodic selection discards rows that cannot enter that prefix. Otherwise a full run requires [external sorting](../../src/engine/table/shards/read/spill.rs). No directory means `Backpressure`. The two-file merge checks the combined logical disk quota before each flush. Quota exhaustion returns `OutOfSpace`. OS failures propagate as I/O errors. Each record carries its complete ordered position and a checksum bound to its slot. Pairwise merges use two input windows and one output window of 32 KiB each. Temporary files are opened exclusively and unlinked before any row is written. Closing the descriptors reclaims them on success, error, cancellation or process exit. A crash or failed unlink during creation can leave an empty file. No scratch data participates in recovery.
 

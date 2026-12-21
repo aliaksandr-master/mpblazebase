@@ -15,7 +15,7 @@ A release can include several workflows. Develop them on `dev` and assign a shar
 - **Older binaries.** An application compiled against an older core keeps working on its original profile. To keep several versions active, pin the common set of reader and writer capabilities. A writer must never emit a new required encoding or semantic change outside that set. Raising the floor is explicit, never a side effect of a library update. Create a separate target and verify it before any incompatible cutover.
 - **Clients.** A client declares the result and durability guarantees it needs. Each published adapter must continue to run its existing workflows at each stage. The same operation against the same snapshot must produce equivalent values or equivalent typed errors in every supporting client. A client may fall back to a slower equivalent path. It must surface unavailable operations.
 
-## Retention profiles on dev
+## Retention profiles in 1.23.0
 
 [TTL](features/57-ttl.md) adds mandatory MPT1 reader and writer support to a raw compactable file. Table ownership additionally requires MPW1, even when the effective policy is empty. The first MPT1 frame contains length-delimited metadata and a checkpoint with original operation positions. A reserved row count identifies an empty checkpoint in these profiles. Replacing the bank can advance the logical commit for expiry or restoration. An older reader or writer must reject these files. Existing profiles preserve their interpretation of both root slots.
 
@@ -111,6 +111,6 @@ Every stage must provide all of the following before it can be marked Ready.
 
 Verified: local release checks for experimental profiles | Assumptions: cooperative clients | Check before sharing: target storage and client versions.
 
-## Managed batch on dev
+## Managed reads in 1.22.0
 
-[Admission and cache](features/56-managed-reads.md), [external runs](features/45-shard-reads.md#bounded-shard-pages) and [snapshot copies](features/07-concurrency.md#publish-an-independent-snapshot) use additional Rust entry points. The existing public option literals, client operation registry, storage profiles and file format stay unchanged. Scratch files are private to a query. An exported snapshot uses the source profile and a separate inode. The [comparison](performance-plan.md#local-comparison) cross-reads and appends the strict fixture with both cores.
+[Admission and cache](features/56-managed-reads.md), [external runs](features/45-shard-reads.md#bounded-shard-pages) and [snapshot copies](features/07-concurrency.md#publish-an-independent-snapshot) use [experimental Rust entry points in 1.22.0](stages/managed-reads.md). The existing public option literals, client operation registry, storage profiles and file format stay unchanged. Scratch files are private to a query. An exported snapshot uses the source profile and a separate inode. The [comparison](performance-plan.md#local-comparison) cross-reads and appends the strict fixture with both cores.

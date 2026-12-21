@@ -27,4 +27,6 @@ Verified: local Rust tests | Assumptions: cooperative local access | Check befor
 
 ## Scattered reads
 
-In the [managed batch](../stages/managed-reads.md), the [job planner](../../src/engine/execution.rs) uses one worker if every follower is nonsequential. The pipeline can only submit those jobs on demand. A sequential follower preserves the normal worker cap and adaptive window. See the [scattered cursor test](../../src/engine/memory.tests.rs) and [paired measurements](../performance-plan.md#local-comparison).
+**Experimental in Rust [1.22.0](../stages/managed-reads.md)**
+
+The [job planner](../../src/engine/execution.rs) uses one worker if every follower is nonsequential. The pipeline can only submit those jobs on demand. A sequential follower preserves the normal worker cap and adaptive window. See the [scattered cursor test](../../src/engine/memory.tests.rs) and [paired measurements](../performance-plan.md#local-comparison).

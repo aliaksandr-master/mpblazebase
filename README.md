@@ -6,10 +6,9 @@ Created by [Aliaksandr Master](https://github.com/aliaksandr-master) · [Getting
 
 | Where | What to use |
 | --- | --- |
-| [crates.io](https://crates.io/crates/mpblaze-base/1.21.0) | Add `mpblaze-base = "=1.21.0"` to [your Rust application](docs/getting-started.md#use-the-library-in-your-own-application). |
-| [What's new in 1.21.0](docs/stages/1.21.0.md) | Shard policies, parallel reads and OHLCV, reusable indexes, adaptive writes, streaming columns and Apache-2.0. |
+| [crates.io](https://crates.io/crates/mpblaze-base/1.23.0) | Add `mpblaze-base = "=1.23.0"` to [your Rust application](docs/getting-started.md#use-the-library-in-your-own-application). |
+| [What's new in 1.23.0](docs/stages/ttl.md) | [Expire and restore rows](docs/user-guide.md#expire-and-restore-rows) on demand or expire them automatically on managed daily tables. Set a recovery window per [TOML rule](clients/rust/examples/ttl.toml). Explicit deletes stay outside TTL history. |
 | [Performance results](docs/performance-plan.md#shard-scale-run) | Compare strict writes and candle aggregation across eight slots on 1, 10 and 100 million rows. |
-| [Next batch on dev](docs/stages/managed-reads.md) | [Share memory](docs/user-guide.md#share-a-memory-budget), sort with temporary files and [publish consistent snapshots](docs/user-guide.md#publish-a-file-for-another-process). See the [SQLite comparison](docs/performance-plan.md#local-comparison). |
 
 **Experimental.** Check [storage limits and verification](docs/stages/1.0.0.md) before relying on a deployment. Each file has its own commit point. Multi-file operations provide neither a global transaction nor a single snapshot across files.
 
@@ -96,8 +95,8 @@ Work accumulates on `dev`. A [release](docs/development.md#release-procedure) gr
 | [Client MultiGet](docs/stages/1.19.0.md) | Read many Trade keys through one client request and one Rust snapshot. | 1.19.0 | 🟡 Experimental |
 | [Sharded writes](docs/stages/1.20.0.md) | Route a day by immutable key attributes and publish independent files in parallel. | 1.20.0 | 🟡 Experimental |
 | [Local performance and sharding](docs/stages/1.21.0.md) | Schedule shards, compute candles, reuse indexes, batch writes and stream columns. | 1.21.0 | 🟡 Experimental |
-| [Managed reads and file performance](docs/stages/managed-reads.md) | Bound concurrent reads and compare local storage paths. | Unassigned | 🔵 In progress |
-| [Retention at compaction](docs/stages/ttl.md) | Preview expiry, apply rules on rewrite and [recover TTL deletions](docs/features/57-ttl.md#restore-deleted-rows) within each rule's window. | Unassigned | 🔵 In progress |
+| [Managed reads and file performance](docs/stages/managed-reads.md) | Bound concurrent reads and compare local storage paths. | 1.22.0 | 🟡 Experimental |
+| [Retention at compaction](docs/stages/ttl.md) | Preview expiry, apply rules on rewrite and [recover TTL deletions](docs/features/57-ttl.md#restore-deleted-rows) within each rule's window. | 1.23.0 | 🟡 Experimental |
 
 ## Features
 
@@ -161,10 +160,10 @@ Each feature links to its contract, examples and [implementation evidence](docs/
 | [Page bounds and Bloom filters](docs/features/53-page-pruning.md) | Skip impossible page reads using verified bounds and optional membership filters. | 1.21.0 | 🟡 Experimental |
 | [Persisted index hints](docs/features/54-cold-index.md) | Load an optional verified index on reopen and rebuild stale acceleration data. | 1.21.0 | 🟡 Experimental |
 | [Negotiated buffer transport](docs/features/55-local-transport.md) | Shared memory deferred after measuring column delivery over pipes. | Unassigned | ⚪ Planned |
-| [Managed memory and page cache](docs/features/56-managed-reads.md) | Share reservations across reads and evict pinned-snapshot pages. | Unassigned | 🔵 In progress |
-| [Bounded ordering](docs/features/45-shard-reads.md#bounded-shard-pages) and [candles](docs/features/46-shard-aggregates.md#bounded-candles) | Limit fixed-width sort runs and stream paginated OHLCV. | Unassigned | 🔵 In progress |
-| [Independent snapshots](docs/features/07-concurrency.md#publish-an-independent-snapshot) | Verify a new read-only file while retaining writer ownership. | Unassigned | 🔵 In progress |
-| [TTL rules](docs/features/57-ttl.md) | Declare retention in [table TOML](docs/features/57-ttl.md#declare-rules-in-mpblazetoml) or Rust. Expire rows automatically, recover deletions or reset columns. | Unassigned | 🔵 In progress |
+| [Managed memory and page cache](docs/features/56-managed-reads.md) | Share reservations across reads and evict pinned-snapshot pages. | 1.22.0 | 🟡 Experimental |
+| [Bounded ordering](docs/features/45-shard-reads.md#bounded-shard-pages) and [candles](docs/features/46-shard-aggregates.md#bounded-candles) | Limit fixed-width sort runs and stream paginated OHLCV. | 1.22.0 | 🟡 Experimental |
+| [Independent snapshots](docs/features/07-concurrency.md#publish-an-independent-snapshot) | Verify a new read-only file while retaining writer ownership. | 1.22.0 | 🟡 Experimental |
+| [TTL rules](docs/features/57-ttl.md) | Declare retention in [table TOML](docs/features/57-ttl.md#declare-rules-in-mpblazetoml) or Rust. Expire rows automatically, recover deletions or reset columns. | 1.23.0 | 🟡 Experimental |
 
 **Status** · ⚪ Planned · 🔵 In progress · 🟡 Experimental · 🟢 Ready · 🟣 Stable
 
