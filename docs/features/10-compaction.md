@@ -30,7 +30,7 @@ Reclaim retired extents after all snapshots, both recovery slots, active mapping
 - Compare vertical and whole-row rewrites on wide, nullable, patched rows. Check a late change to a previously clean key.
 - Hold an old reader and exhaust the reserve. Verify safe deferral or a capacity error, no live overwrite and no second partition file.
 
-## TTL on dev
+## TTL in 1.23.0
 
 The [retention stage](../stages/ttl.md) adds opt-in [TTL rules](57-ttl.md). A rewrite that applies a logical expiry must publish that change with the new snapshot. Ordinary compaction continues to preserve logical contents.
 

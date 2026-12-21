@@ -2,7 +2,7 @@
 
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
-MPBlazeBase 1.22.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
+MPBlazeBase 1.23.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
 
 The examples below are functions you can add to the [first application](getting-started.md#use-the-library-in-your-own-application). They use its two-field trade schema unless stated otherwise. The [durable example](../clients/rust/examples/durable.rs) combines the operations in one executable.
 
@@ -59,7 +59,7 @@ For an open **partition**, check the engine features separately.
 
 Import `accelerators::{Capabilities, Capability}`. Call `file.file_profile()?` for the file revision and feature requirements. Use `file.negotiate(&[Capability::BatchScan])?` to require a capability before processing input. Partitions report `AppendOnly` or `Versioned` according to the file contract. Strict partitions also supply `Uncompressed`, `BatchScan`, `PageOffsetIndex` and `SelectionVector`. A schema with identity fields adds `PointGet` and `MultiGet`. A writable handle also supplies `ColumnarInsert` and `ForceSync`, plus `Presorted` and `OrderedAppend` when a sort key exists outside the MPM1 mutation profile. Unsupported requirements fail explicitly.
 
-Versions 1.0.0 through 1.22.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
+Versions 1.0.0 through 1.23.0 write [file format 2.0](stages/1.0.0.md#file-format-20). The earlier, unreleased format 1 prototype returns `Unsupported`. Keep original files intact. The optional day migration copies into a fresh file. There is no in-place conversion. The [compatibility contract](compatibility.md) distinguishes package versions, file revisions and schema versions.
 
 ## Design a schema
 
@@ -167,7 +167,7 @@ Compaction preserves visible values and logical version tokens. It discards supe
 
 ## Expire and restore rows
 
-On dev, create a raw daily table with `Settings::daily` or `Settings::daily_versioned`. Append the following to the generated `settings.toml` string before `Local.create(&settings)`. Here `created_at` is a UTC nanosecond timestamp. No SQL or external scheduler is required.
+In 1.23.0, create a raw daily table with `Settings::daily` or `Settings::daily_versioned`. Append the following to the generated `settings.toml` string before `Local.create(&settings)`. Here `created_at` is a UTC nanosecond timestamp. No SQL or external scheduler is required.
 
 ```toml
 [[ttl]]
@@ -177,24 +177,27 @@ recoverable = true
 recovery_period = "30d"
 ```
 
-This selects rows strictly older than seven calendar years. For expiry at the anniversary, replace the condition with `deadline = "created_at + INTERVAL 7 YEAR"`. See [two independent rules](../clients/rust/examples/ttl.toml). Recovery defaults to off.
+This selects rows strictly older than seven calendar years. For expiry at the anniversary, replace the condition with `deadline = "created_at + INTERVAL 7 YEAR"`. See [two independent rules](../clients/rust/examples/ttl.toml). Recovery defaults to off. Run `cargo run --locked --offline --profile dist --example ttl` from the repository root to [expire both kinds and recover only trades](../clients/rust/examples/ttl.rs).
 
 Keep the `DailyTable` open. Its worker waits one second between sweeps and retries busy days. Inspect `table.ttl_maintenance_status()?` for progress and errors. An open partition handle holds the file lock. Drop it to allow background expiry or call `file.run_ttl()?` on that handle. For an immediate sweep of a closed day use `table.run_ttl(day)?`. A standalone file requires `FileOptions::enable_ttl()`, policy installation and a call to compaction or `run_ttl`.
 
 Read the journal and choose a partition-local operation ID. The following restores the first listed operation. Check the report for conflicts or expired windows.
 
 ```rust
-use mpblaze_base::{
-    compaction::ttl::recovery::{RecoveryControl, RestoreTarget},
-    query::Table,
-};
-use std::num::NonZeroUsize;
+pub fn restore_first(table: &mpblaze_base::engine::DailyTable, day: u64) -> mpblaze_base::Result<()> {
+    use mpblaze_base::{
+        compaction::ttl::recovery::{RecoveryControl, RestoreTarget},
+        query::Table,
+    };
+    use std::num::NonZeroUsize;
 
-let file = table.open_partition(day)?;
-let events = file.history(day, None, NonZeroUsize::MIN)?;
-if let Some(event) = events.first() {
-    let report = file.restore(day, RestoreTarget::Operation(event.operation))?;
-    println!("{report:?}");
+    let file = table.open_partition(day)?;
+    let events = file.history(day, None, NonZeroUsize::MIN)?;
+    if let Some(event) = events.first() {
+        let report = file.restore(day, RestoreTarget::Operation(event.operation))?;
+        println!("{report:?}");
+    }
+    Ok(())
 }
 ```
 

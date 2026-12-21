@@ -2,7 +2,7 @@
 
 [Rust contract](../../src/config.rs) | [Roadmap](../../README.md)
 
-## TTL on dev
+## TTL in 1.23.0
 
 The [retention stage](../stages/ttl.md) supports top-level `[[ttl]]` entries in `mpblaze.toml` for [table-wide rules](57-ttl.md#declare-rules-in-mpblazetoml). They are required settings, never hints or standalone `[compaction]` options. Declare the section at creation on a raw daily table. Use root-level `ttl = []` to suspend expiry on reload. Existing unmanaged profiles reject upgrades by reload. See the [operating guide](../user-guide.md#expire-and-restore-rows).
 

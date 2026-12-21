@@ -26,6 +26,7 @@ The last comparison changes acknowledgment and grouping. It cannot establish an 
 | [1.20.0](stages/1.20.0.md) | Sharded writes · Can independent UTC files progress in parallel at equal durability? |
 | [1.21.0](stages/1.21.0.md) | Parallel reads, OHLCV, routing policies, indexing, ingestion and client column streams. |
 | [1.22.0](stages/managed-reads.md) | Managed reads, external sorting, bounded OHLCV and independent snapshots. |
+| [1.23.0](stages/ttl.md#verification) | Automatic TTL, recovery windows and a local expiry and restore measurement. |
 
 ## Experimental paths in 1.21.0
 

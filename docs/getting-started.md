@@ -2,7 +2,7 @@
 
 [MPBlazeBase](../README.md) · [User Guide](user-guide.md) · [Rust API example](../clients/rust/examples/durable.rs)
 
-Create a local trade log, append two trades, close the writer and read both trades back. This guide covers the experimental 1.22.0 release. It runs inside your Rust process. One regular file holds one append-only partition.
+Create a local trade log, append two trades, close the writer and read both trades back. This guide covers the experimental 1.23.0 release. It runs inside your Rust process. One regular file holds one append-only partition.
 
 ## Before you start
 
@@ -100,7 +100,7 @@ The [example](../clients/rust/examples/mutations.rs) patches trade 7 to 90 and d
 Add this entry under `[dependencies]` in the application's `Cargo.toml`. The package uses a hyphen and the Rust import uses an underscore.
 
 ```toml
-mpblaze-base = "=1.22.0"
+mpblaze-base = "=1.23.0"
 ```
 
 To use a local checkout instead, put the repository beside your binary project and use `mpblaze-base = { path = "../mpblazebase" }`. There is no server to start.

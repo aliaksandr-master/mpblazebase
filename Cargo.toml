@@ -10,6 +10,7 @@ publish = ["crates-io"]
 include = [
     "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/NOTICE",
     "/src/**/*.rs", "/tests/**/*.rs", "/clients/rust/examples/**/*.rs",
+    "/clients/rust/examples/ttl.toml",
     "/clients/python/mpblaze/__init__.py", "/clients/python/mpblaze/_wire.py",
     "/clients/python/pyproject.toml", "/clients/python/test_client.py",
     "/clients/python/example.py", "/clients/python/bench.py", "/clients/python/conformance.py",
@@ -70,6 +71,10 @@ zerocopy = { version = "=0.8.63", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+
+[[example]]
+name = "ttl"
+path = "clients/rust/examples/ttl.rs"
 
 [[example]]
 name = "durable"
