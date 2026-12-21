@@ -1,5 +1,7 @@
 # User Guide
 
+For the development build, see [six embedded engines, joins and denormalization](multi-model.md).
+
 [Getting Started](getting-started.md) · [Rust client](../clients/rust/README.md) · [Format and measurements](stages/1.0.0.md) · [Roadmap](../README.md)
 
 MPBlazeBase 1.21.0 is an experimental Rust library with strict and buffered writers. An application owns a file for each partition. A commit adds one or more nonempty batches. Append-only partitions retain duplicates. Versioned partitions expose one winner per key. The CLI inspects and verifies existing files.
@@ -177,24 +179,27 @@ recoverable = true
 recovery_period = "30d"
 ```
 
-This selects rows strictly older than seven calendar years. For expiry at the anniversary, replace the condition with `deadline = "created_at + INTERVAL 7 YEAR"`. See [two independent rules](../clients/rust/examples/ttl.toml). Recovery defaults to off.
+This selects rows strictly older than seven calendar years. For expiry at the anniversary, replace the condition with `deadline = "created_at + INTERVAL 7 YEAR"`. See [two independent rules](../clients/rust/examples/ttl.toml). Recovery defaults to off. Run `cargo run --locked --offline --profile dist --example ttl` from the repository root to [expire both kinds and recover only trades](../clients/rust/examples/ttl.rs).
 
 Keep the `DailyTable` open. Its worker waits one second between sweeps and retries busy days. Inspect `table.ttl_maintenance_status()?` for progress and errors. An open partition handle holds the file lock. Drop it to allow background expiry or call `file.run_ttl()?` on that handle. For an immediate sweep of a closed day use `table.run_ttl(day)?`. A standalone file requires `FileOptions::enable_ttl()`, policy installation and a call to compaction or `run_ttl`.
 
 Read the journal and choose a partition-local operation ID. The following restores the first listed operation. Check the report for conflicts or expired windows.
 
 ```rust
-use mpblaze_base::{
-    compaction::ttl::recovery::{RecoveryControl, RestoreTarget},
-    query::Table,
-};
-use std::num::NonZeroUsize;
+pub fn restore_first(table: &mpblaze_base::engine::DailyTable, day: u64) -> mpblaze_base::Result<()> {
+    use mpblaze_base::{
+        compaction::ttl::recovery::{RecoveryControl, RestoreTarget},
+        query::Table,
+    };
+    use std::num::NonZeroUsize;
 
-let file = table.open_partition(day)?;
-let events = file.history(day, None, NonZeroUsize::MIN)?;
-if let Some(event) = events.first() {
-    let report = file.restore(day, RestoreTarget::Operation(event.operation))?;
-    println!("{report:?}");
+    let file = table.open_partition(day)?;
+    let events = file.history(day, None, NonZeroUsize::MIN)?;
+    if let Some(event) = events.first() {
+        let report = file.restore(day, RestoreTarget::Operation(event.operation))?;
+        println!("{report:?}");
+    }
+    Ok(())
 }
 ```
 

@@ -2,6 +2,10 @@
 
 **Planned · Unassigned** · [Stage](../stages/multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Delivery plan](../plan/PLAN-0001-multi-model.md) · [Roadmap](../../README.md#features)
 
+## Available in the checkout
+
+Read the [Rust guide](../multi-model.md) for executable APIs, local measurements and limits. [Link declarations](../../src/relations/spec.rs) accept flat TOML. Engine opening, layout, projection and view refresh use Rust. The configuration and execution targets below include future work.
+
 ## Planned behavior
 
 Open an engine by path for standalone use. Add a catalog to query several sources together. Keep the same key comparison, schema validation and visibility rules in either mode. The configuration and query below illustrate the target contract. They are not inputs to the current CLI.

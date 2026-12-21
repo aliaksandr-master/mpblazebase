@@ -14,7 +14,7 @@ rfc:
 <!-- codeit-doc:section scope -->
 ## Scope
 
-**Planned, no release assigned.** Deliver the [multi-model workflow](../stages/multi-model.md) in the existing workspace. The [architecture](../architecture/ARCH-002-multi-model.md) defines ownership and visibility. The [feature contract](../features/58-multi-model.md) defines query results. Each milestone below ends with an independently testable workflow. Several milestones may share a release.
+**Development in progress, no release assigned.** Deliver the [multi-model workflow](../stages/multi-model.md) in the existing workspace. The [architecture](../architecture/ARCH-002-multi-model.md) defines ownership and visibility. The [feature contract](../features/58-multi-model.md) defines query results. Each milestone below ends with an independently testable workflow. Several milestones may share a release.
 
 The first useful result is a bidirectional lookup between a typed columnar file and a KV file on different roots. This exercises the common contract before optimizing multiple engines. A general transaction coordinator, distributed deployment, a SQL parser and approximate vector indexes are outside this plan.
 
@@ -31,12 +31,23 @@ The first useful result is a bidirectional lookup between a typed columnar file 
 | [Routing policies](../features/47-route-policies.md), [shard reads](../features/45-shard-reads.md), [candles](../features/46-shard-aggregates.md) | Daily roots, versioned routing, lane handoff, pruning, ordered merge and partial aggregates | Engine-independent placement and routing beyond daily keys, shared device limits and cross-layout execution |
 | [Managed memory](../features/56-managed-reads.md) on dev and local TTL work (`docs/features/57-ttl.md`) | Opt-in reservations and expiry on supported profiles | Account for joins, live indexes and output. Propagate expiry to derived results. Neither development path is a required 1.21.0 capability |
 | [Typed views](../features/17-codegen.md) and [saved aggregate states](../features/18-materialization.md) | Existing generator, plan validation and coverage checks | Multi-source plans and stored joined rows with dependencies on every input |
-| Local vector prototype (`vector/Cargo.toml`, `vector/src/database.rs`, `vector/src/storage.rs`, `vector/src/index.rs`) | Draft `mpblaze-base-vector` with automatic keys, separate partitions, dimension groups, exact ranking and worker controls | Qualify recovery and API semantics. Reconcile its private layout and publication protocol with the shared contracts. Add eligible-key search. Do not promise production support |
+| Original vector prototype, now in [the core](../../src/vector/mod.rs) | Draft `mpblaze-base-vector` with automatic keys, separate partitions, dimension groups, exact ranking and worker controls | Qualify recovery and API semantics. Reconcile its private layout and publication protocol with the shared contracts. Add eligible-key search. Do not promise production support |
 
 Use the [storage behavior baseline](../behavior/BS-001-storage-contracts.md) and [existing failure tests](../test-plan/TP-001-acceptance.md) as regression requirements. Record actual profiles, toolchain, fixture sizes, hardware and reference results before changing a path. Keep a single-threaded implementation as the correctness oracle.
 
 <!-- codeit-doc:section steps -->
 ## Steps
+
+### First Rust implementation
+
+The [development guide](../multi-model.md) separates runnable behavior from the roadmap. The implementation uses one publishable crate and a workspace-only vector re-export. New dependencies on existing locked packages supply JSON, typed deserialization and the operating system random source. The analyst adapter reads the existing partition profile.
+
+| Milestones | Evidence in this checkout | Remaining qualification |
+|---|---|---|
+| A-C | [Catalog and pinned adapters](../../src/catalog.tests.rs), [KV](../../src/kv.tests.rs), [device routing](../../src/routing.tests.rs) | Whole-catalog configuration, common resource reservations and measurements on independent devices |
+| D-F | [Join and set operators](../../src/relations.tests.rs), [closed schemas](../../src/doc.tests.rs), [paired vector files](../../src/vector/mod.tests.rs) | Cross-engine optimizer beyond binary links, larger migration workloads and wider crash injection |
+| G-H | [Series](../../src/timeseries.tests.rs), [text and rank fusion](../../src/fulltext.tests.rs) | Persistent rollup coverage and automatic invalidation across services |
+| I-J | [Generated and dynamic execution](../../clients/rust/examples/multimodel.rs), [full refresh](../../src/denormalize.tests.rs) | Generated multi-operator pipelines, incremental refresh and verification on a release candidate |
 
 ### Dependency map
 

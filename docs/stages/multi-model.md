@@ -2,6 +2,10 @@
 
 **Planned · Unassigned** · [Roadmap](../../README.md#release-stages) · [Feature contract](../features/58-multi-model.md) · [Architecture](../architecture/ARCH-002-multi-model.md) · [Implementation plan](../plan/PLAN-0001-multi-model.md)
 
+## Development build
+
+The [Rust quick guide](../multi-model.md) and [runnable example](../../clients/rust/examples/multimodel.rs) cover the first implementation. The release designation remains open. The sections below describe the wider target, including planner diagnostics beyond the current per-operator statistics.
+
 ## Workflow
 
 Start with one engine and a local path. Declare relationships when an application needs multiple sources. Query typed documents, vector and text indexes, time series, opaque values and existing columnar files through the same catalog. Inspect the chosen files, join order, candidate counts and resource limits.

@@ -13,6 +13,10 @@ Created by [Aliaksandr Master](https://github.com/aliaksandr-master) · [Getting
 
 **Experimental.** Check [storage limits and verification](docs/stages/1.0.0.md) before relying on a deployment. Each file has its own commit point. Multi-file operations provide neither a global transaction nor a single snapshot across files.
 
+## Six engines in the development build
+
+Run [the six-engine example](clients/rust/examples/multimodel.rs) with `cargo run --example multimodel`. One Rust dependency provides columnar files, KV, strict documents, time series, exact vectors and full text. The [quick guide](docs/multi-model.md) covers storage choices, joins in both directions, sharding, recovery, generated execution and [local measurements](docs/multi-model.md#local-comparison). These APIs are under development in this checkout.
+
 ## Try it locally
 
 From the repository root with the [local tools](docs/development.md#local-tools) on APFS or ext4, choose a new file in an existing directory.

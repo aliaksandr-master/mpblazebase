@@ -15,7 +15,7 @@ approved_on:
 <!-- codeit-doc:section overview -->
 ## Overview
 
-**Design draft.** [Current capabilities](../plan/PLAN-0001-multi-model.md#starting-point) are tracked separately from this target. See the [workflow](../stages/multi-model.md), [query contract](../features/58-multi-model.md) and [implementation sequence](../plan/PLAN-0001-multi-model.md#steps).
+**Design draft.** The [first Rust implementation](../multi-model.md) is available in this checkout. [Current capabilities](../plan/PLAN-0001-multi-model.md#starting-point) are tracked separately from this target. See the [workflow](../stages/multi-model.md), [query contract](../features/58-multi-model.md) and [implementation sequence](../plan/PLAN-0001-multi-model.md#steps).
 
 Store each fact in a representation suited to its workload. An application can open a single embedded engine with a local path. When it needs several engines, a catalog describes their schemas, key relationships and placement. A single query can rank vectors, filter typed documents and aggregate matching trades without embedding trade history in every document.
 
@@ -47,7 +47,7 @@ Rust application   |   optional client adapters
 <!-- codeit-doc:section context -->
 ## Context and scope
 
-The [embedded storage requirements](../prd/PRD-001-embedded-storage.md) and [partition architecture](ARCH-001-partition-storage.md) remain the baseline. Keep the existing `mpblaze-base` package, file profiles and direct Rust APIs usable without a catalog. The proposed `mpblaze` facade selects engines at build time in the same workspace. Suffixes here name roles. Final package names and release versions remain unassigned.
+The [embedded storage requirements](../prd/PRD-001-embedded-storage.md) and [partition architecture](ARCH-001-partition-storage.md) remain the baseline. Keep the existing `mpblaze-base` package, file profiles and direct Rust APIs usable without a catalog. The first implementation exposes modules of `mpblaze-base` with a workspace-only vector re-export. Suffixes here name roles. Independent package names and release versions remain unassigned.
 
 An application owns the local directories and selects a durability profile. Adapters in [clients](../../clients/README.md) negotiate supported operations. The core stays synchronous and independent of bindings and async runtimes. This design assumes local disks and cooperative owners. Distributed consensus, network storage, a SQL service and general cross-file transactions are outside the scope.
 
